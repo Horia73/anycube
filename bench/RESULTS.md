@@ -3708,3 +3708,58 @@ saves nothing: 0 or 1 move on thirteen solutions of sizes 5 to 21.
 anycube stagen bench/scrambles151515-20.txt --size 15 --more 0
 anycube stagen bench/scrambles151515-20.txt --size 15 --more 1
 ```
+
+## dwalton76's version of November 2026 (2026-12-01, read, not run)
+
+Two commits, the first since 2021: `2ac2f75` (committed 2026-11-19) and
+`92a9cb4` (2026-11-30). Nothing was run here: the tables behind his 5x5x5
+and 6x6x6 figures take 17 GB and 8.5 GB in memory and about 36 GB to
+build, and this Mac has 16 GB. The figures are the table of his README, on
+his own cubes; for the 2021 version that table and our runs of his solver
+(above, 2026-11-10) agreed to about 1%.
+
+| Size | His 2021 | His November 2026 | anycube v0.2.0 | Ours shorter by |
+|---|---:|---:|---:|---:|
+| 4 | 51.6 | 45.2 | 40.6 | 10% |
+| 5 | 78.9 | 73.9 | 67.3 | 9% |
+| 6 | 135.7 | 128.3 | 107.7 | 16% |
+| 7 | 193.8 | 178.6 | 152.3 | 15% |
+| 8 | 306.4 | 294.8 | 227.4 | 23% |
+| 9 | 368.6 | 355.4 | 301.4 | 15% |
+| 10 | 523.4 | 516.4 | 393.8 | 24% |
+
+What changed, from his `AGENTS.md` and
+`docs/555-phase1-search-and-table-ideas.md`:
+
+- The text tables (a state and its solving sequence per row) gave way to
+  arrays of distances by rank, searched in C on all threads.
+- 4x4x4: two joined phases (centres with the edge orientation, then pairing
+  with the centres), and up to 200 different reductions scored by their
+  3x3x3, the reductions one and two moves longer among them.
+- 5x5x5: all centres staged in one exact search. The bound is one table of
+  both orbits for one axis (which x and which t centres belong to L/R),
+  34.5 thousand million cells after 16 symmetries, 17 GB at four bits, read
+  for each of the three axes. He measured it at about 18 times faster than
+  the larger of the two orbit tables (ten cubes of 14 to 16 moves: 171 s
+  against more than 3,098 s on 22 threads). A whole reduction took a median
+  of 37 s on 12 cubes.
+- 6x6x6: a table of the left obliques against the right ones, 33.9 thousand
+  million cells, two bits each (distance modulo 3), 8.5 GB.
+- Tried by him on the centre search and removed, each for no gain: a table
+  of positions already searched, children ordered by their bound, a ball of
+  the states within 6 and within 8 moves of the goal met from the front.
+
+What it says about our own list. The table of both orbits for one axis is
+the one named above (2026-11-11, attempt 3: "only a table of both orbits
+could say no") and in `PLAN.md`. It exists now and does what was expected
+of it: the exact staging in tens of seconds instead of minutes. What it
+would buy here is known from 2026-11-15: the shortest staging is 16 moves
+on most cubes and the default mode is at 16.63 to 16.75 in 0.24 s, so at
+most 0.6 of a move, for 17 GB and tens of seconds a cube. Not for any mode
+on this Mac.
+
+Where his 5x5x5 stands against ours, stage by stage, from his own samples
+of 12 to 20 cubes (so to about a move; ours are the four cubes of the table
+of 2026-11-11, night): centres about 16 against 17.5, edges about 39
+against 32.75, 3x3x3 about 19 against 17.25. He is shorter only on the
+centres.

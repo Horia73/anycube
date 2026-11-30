@@ -12,7 +12,8 @@ Moves, lower is better:
 | Solver | 4 | 5 | 6 | 7 | 8 | 9 | 10 |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | **anycube v0.2.0** | **40.6** | **67.3** | **107.7** | **152.3** | **227.4** | **301.4** | **393.8** |
-| [dwalton76](https://github.com/dwalton76/rubiks-cube-NxNxN-solver) | 51.7 | 79.8 | 136.1 | 194.4 | 308.4 | 368.0 | 523.4 |
+| [dwalton76](https://github.com/dwalton76/rubiks-cube-NxNxN-solver), November 2026, his own figures | 45.2 | 73.9 | 128.3 | 178.6 | 294.8 | 355.4 | 516.4 |
+| dwalton76, 2021 version, run here | 51.7 | 79.8 | 136.1 | 194.4 | 308.4 | 368.0 | 523.4 |
 | [gullicube](https://github.com/rokicki/gullicube) | 97.3 | 166.3 | 273.7 | 396.3 | 566.0 | 703.0 | 890.3 |
 | [Chen Shuang](https://github.com/cs0x7f) | 44.5 | 70.6 | | | | | |
 
@@ -21,16 +22,24 @@ Seconds, lower is better:
 | Solver | 4 | 5 | 6 | 7 | 8 | 9 | 10 |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | **anycube v0.2.0** | 1.8 | **0.80** | **6.7** | **3.9** | **4.3** | **4.1** | **6.7** |
-| dwalton76 | 1.6 | 4.6 | 43 | 9.4 | 15.8 | 11.0 | 24.8 |
+| dwalton76, 2021 version | 1.6 | 4.6 | 43 | 9.4 | 15.8 | 11.0 | 24.8 |
 | gullicube | 9.8 | 8.1 | 8.5 | 4.2 | 8.9 | 6.0 | 10.5 |
 | Chen Shuang | **0.14** | 1.1 | | | | | |
 
 Chen Shuang's solvers are [TPR](https://github.com/cs0x7f/TPR-4x4x4-Solver)
 for the 4x4x4 and [cube555](https://github.com/cs0x7f/cube555) for the 5x5x5.
 Every solver starts at the first scramble of the same file. dwalton76's
-solver was run on fewer cubes than ours (100, 40, 10, 10, 5, 5 and 5 for
-sizes 4 to 10) and not above 10x10x10. Nobody else has reproduced these
+2021 version was run on fewer cubes than ours (100, 40, 10, 10, 5, 5 and 5
+for sizes 4 to 10) and not above 10x10x10. Nobody else has reproduced these
 numbers yet; a report of different results is welcome.
+
+dwalton76's version of November 2026
+([92a9cb4](https://github.com/dwalton76/rubiks-cube-NxNxN-solver/commit/92a9cb41b))
+has not been run here. The tables behind its 5x5x5 and 6x6x6 figures take
+17 GB and 8.5 GB in memory and about 36 GB to build, and this machine has
+16 GB. Its row is the table of his README, measured by him on his own
+cubes, and he gives no times for whole solves. For the 2021 version his
+README and our runs agreed to about 1%.
 
 gullicube was run on the first 3 cubes of each size, with its own time budget
 of about ten seconds. It counts in SSTM, the single slice turn metric (every
