@@ -4448,3 +4448,52 @@ python3 bench/compare-sizes.py "$old" "$new" four.tsv --warm-up --seed 7313100 4
 python3 bench/compare-five.py "$old" "$new" five.txt five.tsv --warm-up --allow-changes
 python3 bench/compare-sizes.py "$old" "$new" larger.tsv --warm-up --seed 7313100 --same-words 6:4 7:4 10:2
 ```
+
+### Adaptive depth on 5x5x5
+
+The fixed count of two was an intermediate setting. The final normal
+5x5x5 search in `247e19e` uses the 4x4x4 selection rule with a threshold
+of 18 moves and a limit of four candidates. It switches off this rule
+in fast and full modes and in the embedded 5x5x5 presets. The 4x4x4
+code and settings are unchanged from `649333c`.
+
+On the 128 development scrambles from seed 7312505, we searched the
+union of two rankings at depth 13. The four best running totals per
+cube gave 512 candidates. Their best answers averaged 66.617 turns.
+Ranking by reduction length first and requiring room for 18 moves
+gave 241 candidates in all and a mean of 66.586 turns. This matched
+the mean from extending all four shortest reductions on every cube.
+
+For [128 new positions](room555-paired.tsv) we repeated the paired
+test against `6ab62dc` with seed 7313905. All solutions were verified.
+The mean went from 66.633 to 66.625 turns, one turn saved in all.
+Five answers improved by one turn, four grew by one and 119 tied.
+That difference is too small to conclude that the rule shortens
+solutions in general. The time improvement was more consistent.
+
+| Metric | Baseline | Adaptive | Change |
+|---|---:|---:|---:|
+| Mean elapsed ms | 450.8 | 394.4 | -12.51% |
+| Median elapsed ms | 423.0 | 380.5 | -10.05% |
+| Mean processor ms | 3773.8 | 3261.5 | -13.6% |
+
+The adaptive build finished first in 116 of 128 pairs. Excluding
+the first four gives a 12.19% reduction in mean elapsed time. The
+equal-weight improvement was 6.26% on 5x5x5 and 15.24% on 4x4x4,
+or 10.75% across just those two sizes with equal weight per size.
+These measurements compare each setting to the same baseline.
+
+We also replayed the 128 scrambles from the earlier fixed-budget
+comparison (seed 7313105). The `adaptive_moves` column in
+[that file](finish555-paired.tsv) records this second run. Six of
+the seven cases that lost moves recovered their previous lengths.
+Against the original baseline, nine were shorter, two longer and
+117 tied, for a mean of 66.672 turns. Across both sets of 128, the
+pooled means were 66.684 and 66.648. Only the new set is used for
+the adaptive timing above.
+
+To repeat the adaptive comparison, use the commands above for
+5x5x5 with seed 7313905 and `247e19e` as `$new`. On this version,
+`--deep-room 0` restores the baseline ordering and budget on both
+4x4x4 and 5x5x5. For the intermediate 5x5x5 setting, add
+`--deeper 12:30,13:2` to that flag.
