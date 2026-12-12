@@ -311,7 +311,7 @@ fn late_options(size: usize, args: &[String]) -> anycube::lift::late::Options {
     }
     anycube::lift::late::Options::new(
         numeric_option(args, "--seeds", 4),
-        numeric_option(args, "--span", 9),
+        numeric_option(args, "--span", 8),
         numeric_option(args, "--slack", 1),
     ).unwrap_or_else(|e| fail(&e))
 }

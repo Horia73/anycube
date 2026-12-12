@@ -63,7 +63,7 @@ of up to 11 moves. A tie keeps the ordinary answer. Every returned answer
 is checked on the original stickers.
 
 * `--seeds 4` uses up to four of the original solver's answers (1 to 8).
-* `--span 9` sets both the largest cut and the longest replacement (1 to
+* `--span 8` sets both the largest cut and the longest replacement (1 to
   10). At 10 the number of forward paths grows by another factor of
   roughly 20 to 30.
 * `--slack 1` permits one extra move before the new finish (0 to 10),

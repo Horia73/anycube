@@ -241,6 +241,10 @@ On 4x4x4 and 5x5x5, select **Shorter** in the local app or pass
 search keeps the shortest solution it verifies on the starting stickers.
 See [search flags](docs/search-flags.md#projected-face-turns-on-the-4x4x4-and-5x5x5) for the optional searches and benchmark command.
 
+The CLI also offers [`solve --late-turns`](docs/commands.md#searching-across-the-last-wide-turn)
+on these two sizes. It reopens the last few moves before reduction
+and keeps a new ending only if it shortens the complete solution.
+
 Moves are written as on any cube: `U R F D L B`, `'` for a turn the other
 way, `2` for a half turn; `Rw` turns two layers and `3Rw` three.
 
