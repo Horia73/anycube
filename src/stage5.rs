@@ -58,9 +58,10 @@ pub struct Stage5 {
 /// "further than `NEAR_A`". Four bits per bucket, so most far states are
 /// recognised as far. Never more than the true distance.
 ///
-/// One move further out there are eighteen times as many states. They get
-/// one bit each in a second part of the table: set for every state within
-/// `NEAR_A + 1` moves, so a clear bit says "further than that".
+/// Alongside this lower bound, two blocked Bloom filters answer whether
+/// a state might be within seven or eight moves. Three bits of a single
+/// word must all be set. Collisions only admit extra branches. Keeping
+/// the lower bound intact also lets the 7x7x7 search use it as before.
 ///
 /// States that are images of one another under the sixteen symmetries that
 /// keep the R/L axis are equally far, so only one of each kind is stored
@@ -72,18 +73,50 @@ const NEAR_A_STATES: usize = 20_561_744;
 /// that stored every one of them found: a check on the reduction.
 const WITHIN_SIX: usize = 17_168_476;
 const BUCKETS: usize = 1 << 27;
-/// Bits of the part that reaches one move further.
-const SHELL: usize = 1 << 31;
-const NEAR_BYTES: usize = BUCKETS / 2 + SHELL / 8;
+/// Layout on disk: packed distances, then two arrays of little-endian words.
+#[derive(Clone, Copy)]
+struct Filter {
+    offset: usize,
+    words: usize,
+}
+
+const SEVEN: Filter = Filter { offset: BUCKETS / 2, words: 1 << 22 };
+const EIGHT: Filter = Filter { offset: SEVEN.end(), words: 1 << 25 };
+const NEAR_BYTES: usize = EIGHT.end();
+
+impl Filter {
+    const fn end(self) -> usize {
+        self.offset + self.words * 8
+    }
+
+    #[inline(always)]
+    fn hash(key: u64) -> u64 {
+        (key ^ (key >> 19)).wrapping_mul(0xC2B2_AE3D_27D4_EB4F)
+    }
+
+    // High bits address a word, three disjoint groups of low bits select bits in it.
+    #[inline(always)]
+    fn word(self, hash: u64) -> usize {
+        (hash >> (u64::BITS - self.words.ilog2())) as usize
+    }
+
+    #[inline(always)]
+    fn mask(hash: u64) -> u64 {
+        (1u64 << (hash & 63)) | (1u64 << (hash >> 6 & 63)) | (1u64 << (hash >> 12 & 63))
+    }
+
+    #[inline(always)]
+    fn contains(self, table: &[u8], hash: u64) -> bool {
+        let pos = self.offset + self.word(hash) * 8;
+        let word = u64::from_le_bytes(table[pos..pos + 8].try_into().unwrap());
+        let mask = Self::mask(hash);
+        word & mask == mask
+    }
+}
 
 #[inline(always)]
 fn bucket(key: u64) -> usize {
     (key.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 37) as usize & (BUCKETS - 1)
-}
-
-#[inline(always)]
-fn shell_bit(key: u64) -> usize {
-    (key.wrapping_mul(0xC2B2_AE3D_27D4_EB4F) >> 33) as usize & (SHELL - 1)
 }
 
 /// Every map of the x and t positions that commutes with the moves up to
@@ -128,18 +161,25 @@ fn gen_near(bx: &BitPerm, bt: &BitPerm, syms: &[(MaskMap, MaskMap)]) -> Vec<u8> 
             table[b >> 1] = (table[b >> 1] & !(15 << shift)) | d << shift;
         }
     };
-    let shell: Vec<AtomicU64> = (0..SHELL / 64).into_par_iter().map(|_| AtomicU64::new(0)).collect();
+    let mut seven = vec![0u64; SEVEN.words];
+    let mut mark7 = |key| {
+        let h = Filter::hash(key);
+        seven[SEVEN.word(h)] |= Filter::mask(h);
+    };
+    let shell: Vec<AtomicU64> = (0..EIGHT.words).into_par_iter().map(|_| AtomicU64::new(0)).collect();
     let mark = |key: u64| {
-        let b = shell_bit(key);
-        let (cell, bit) = (&shell[b >> 6], 1u64 << (b & 63));
-        if cell.load(Relaxed) & bit == 0 {
-            cell.fetch_or(bit, Relaxed);
+        let h = Filter::hash(key);
+        let b = Filter::mask(h);
+        let cell = &shell[EIGHT.word(h)];
+        if cell.load(Relaxed) & b != b {
+            cell.fetch_or(b, Relaxed);
         }
     };
     // Level by level; a neighbour of a state is one level nearer, as near, or one further.
     let goal = canonical(syms, GOAL_RL, GOAL_RL);
     put(goal, 0);
     mark(goal);
+    mark7(goal);
     let (mut before, mut level) = (Vec::new(), vec![goal]);
     let mut states = 1;
     // How many states one stored state stands for.
@@ -162,6 +202,7 @@ fn gen_near(bx: &BitPerm, bt: &BitPerm, syms: &[(MaskMap, MaskMap)]) -> Vec<u8> 
         next.retain(|k| before.binary_search(k).is_err() && level.binary_search(k).is_err());
         for &k in &next {
             put(k, depth as u8);
+            mark7(k);
         }
         next.par_iter().for_each(|&k| mark(k));
         states += next.len();
@@ -174,11 +215,14 @@ fn gen_near(bx: &BitPerm, bt: &BitPerm, syms: &[(MaskMap, MaskMap)]) -> Vec<u8> 
     assert_eq!(within_six, WITHIN_SIX, "states of phase A within six moves of the goal");
     assert_eq!(states, NEAR_A_STATES, "states of phase A within {} moves of the goal, up to symmetry", NEAR_A);
     // One move further: every neighbour of the last level. The ones that
-    // are nearer have their bit already.
-    level.par_iter().for_each(|&k| neighbours(k).for_each(|n| mark(n)));
+    // are nearer have their bits already.
+    level.par_iter().for_each(|&k| neighbours(k).for_each(&mark));
     let set: u64 = shell.par_iter().map(|c| c.load(Relaxed).count_ones() as u64).sum();
-    eprintln!("  5x5x5 phase A near table: {} states within {} moves, {:.1}% of the bits for {} moves set", states, NEAR_A, set as f64 * 100.0 / SHELL as f64, NEAR_A + 1);
-    table.reserve(SHELL / 8);
+    eprintln!("  5x5x5 phase A near table: {} states within {} moves, {:.1}% of the bits for {} moves set", states, NEAR_A, set as f64 * 100.0 / (EIGHT.words * 64) as f64, NEAR_A + 1);
+    table.reserve(NEAR_BYTES - table.len());
+    for c in seven {
+        table.extend_from_slice(&c.to_le_bytes());
+    }
     for c in shell {
         table.extend_from_slice(&c.into_inner().to_le_bytes());
     }
@@ -306,7 +350,7 @@ impl Stage5 {
             .collect();
         let syms = a_symmetries();
         assert_eq!(syms.len(), 16, "symmetries of phase A");
-        let near = load_or_gen(&dir.join("stage555-near8.bin"), NEAR_BYTES, || gen_near(&bx, &bt, &syms));
+        let near = load_or_gen(&dir.join("stage555-bloom8.bin"), NEAR_BYTES, || gen_near(&bx, &bt, &syms));
         let x_images = rank8.unrank.par_iter().map(|&x| {
             let (mut least, mut matches) = (u32::MAX, 0u16);
             for (i, (sx, _)) in syms.iter().enumerate() {
@@ -716,53 +760,44 @@ impl Stage5 {
         let xs = self.x_moves.apply(x);
         let ts = self.t_moves.apply(t);
         let mut mv = [0u8; 36];
-        let mut cnt = 0;
+        let mut live = 0;
         let mut moves = self.follow[last as usize];
         while moves != 0 {
-            mv[cnt] = moves.trailing_zeros() as u8;
-            cnt += 1;
+            mv[live] = moves.trailing_zeros() as u8;
+            live += 1;
             moves &= moves - 1;
         }
-        // Keep the x rank for the joint table, but only look up distances
-        // for canonical moves. Both transposed rows are indexed by move.
-        let mut xr = [0usize; 36];
-        let mut h = [0u8; 36];
-        for i in 0..cnt {
-            let m = mv[i] as usize;
-            xr[i] = self.rank8.rank(xs[m]);
-            h[i] = self.ax[xr[i]].max(self.at[self.rank8.rank(ts[m])]);
-        }
-        let mut live = 0;
-        for i in 0..cnt {
-            if h[i] <= max {
-                xr[live] = xr[i];
-                mv[live] = mv[i];
-                live += 1;
-            }
-        }
-        // Both orbits together, near the goal: the distance itself, or one
-        // move further out whether the goal is within reach at all.
-        if rem - 1 <= NEAR_A + 1 {
-            let exact = rem - 1 <= NEAR_A;
-            let mut at = [0usize; 36];
-            for i in 0..live {
-                let key = self.near_key(xr[i], ts[mv[i] as usize]);
-                at[i] = if exact { bucket(key) } else { shell_bit(key) };
+        // A node has rem - 1 moves left after the turn. Compute all keys
+        // before any probes so the processor can overlap the memory reads.
+        // Farther out all single-orbit bounds are at most eight.
+        if rem <= NEAR_A + 2 {
+            let count = live;
+            live = 0;
+            let mut hashes = [0u64; 36];
+            for i in 0..count {
+                let m = mv[i] as usize;
+                let key = self.near_key(self.rank8.rank(xs[m]), ts[m]);
+                hashes[i] = if rem > NEAR_A { Filter::hash(key) } else { bucket(key) as u64 };
             }
             let mut ok = [false; 36];
-            for i in 0..live {
-                ok[i] = if exact {
-                    (self.near[at[i] >> 1] >> ((at[i] & 1) * 4)) & 15 <= max
-                } else {
-                    (self.near[BUCKETS / 2 + (at[i] >> 3)] >> (at[i] & 7)) & 1 == 1
-                };
+            if rem > NEAR_A {
+                let filter = if rem == NEAR_A + 1 { SEVEN } else { EIGHT };
+                for i in 0..count {
+                    ok[i] = filter.contains(&self.near, hashes[i]);
+                }
+            } else {
+                for i in 0..count {
+                    let k = hashes[i] as usize;
+                    ok[i] = (self.near[k >> 1] >> ((k & 1) * 4)) & 15 <= max;
+                }
             }
-            let all = live;
-            live = 0;
-            for i in 0..all {
+            for i in 0..count {
                 if ok[i] {
-                    mv[live] = mv[i];
-                    live += 1;
+                    let m = mv[i] as usize;
+                    if self.a_bound(xs[m], ts[m]) <= max {
+                        mv[live] = mv[i];
+                        live += 1;
+                    }
                 }
             }
         }
@@ -847,6 +882,28 @@ mod tests {
             let mask = x | ((255 - x) << 8) | ((x ^ 0x55) << 16);
             assert_eq!(stage.x_moves.apply(mask), std::array::from_fn(|m| stage.bx.apply(m as u8, mask)));
             assert_eq!(stage.t_moves.apply(mask), std::array::from_fn(|m| stage.bt.apply(m as u8, mask)));
+        }
+    }
+
+    #[test]
+    fn filters_keep_every_prefix_of_short_walks_from_the_goal() {
+        let stage = Stage5::load();
+        let mut seed = 193u64;
+        for _ in 0..4096 {
+            let (mut x, mut t) = (GOAL_RL, GOAL_RL);
+            for depth in 0..=8 {
+                let key = stage.near_key(stage.rank8.rank(x), t);
+                let hash = Filter::hash(key);
+                assert!(EIGHT.contains(&stage.near, hash));
+                if depth <= 7 {
+                    assert!(SEVEN.contains(&stage.near, hash));
+                    assert!(stage.a_close(x, t) <= depth);
+                }
+                seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+                let m = ((seed >> 32) % 36) as u8;
+                x = stage.bx.apply(m, x);
+                t = stage.bt.apply(m, t);
+            }
         }
     }
 

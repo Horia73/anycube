@@ -33,8 +33,12 @@ The 5x5x5 solver has its own tables, 2.1 GB, generated in about two minutes on
 8 cores: `phase4-555-*.bin` (850 MB, phase P), `phase5-555*.bin` (600 MB,
 phase E), `phase2-555.bin` (331 MB, centres), `phase3-555-sym.bin` (175 MB,
 phase C, one entry per class under its 16 symmetries) and four small ones. It
-also uses `stage555-near8.bin` (320 MB, 30 s: the first centre phase near
-its goal) and the tables of the 3x3x3. `--joint` needs two more,
+also uses `stage555-bloom8.bin` (352 MiB) and the tables of the 3x3x3.
+The first 64 MiB hold lower bounds for the first centre phase. Two blocked
+Bloom filters (32 and 256 MiB) screen the last seven and eight moves.
+Upgrading generates this file once and leaves the older 320 MiB
+`stage555-near8.bin` untouched. Older builds still use that file.
+`--joint` needs two more,
 `centres555-x.bin` and `centres555-t.bin` (300 MB each, 100 s to generate).
 
 The 6x6x6 and 7x7x7 solvers add about 0.7 GB (`axes-*.bin`, `stage666-*.bin`,

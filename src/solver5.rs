@@ -61,7 +61,7 @@ impl Params5 {
         Params5 {
             staged: 400,
             stage_extra: 2,
-            stage_budget: 200_000,
+            stage_budget: 50_000,
             joint_extra: None,
             labellings: 8,
             c_keep: 2000,
@@ -80,7 +80,7 @@ impl Params5 {
         Params5 {
             staged: 1200,
             stage_extra: 3,
-            stage_budget: 1_000_000,
+            stage_budget: 250_000,
             joint_extra: None,
             labellings: 16,
             c_keep: 20000,
@@ -98,7 +98,7 @@ impl Params5 {
         Params5 {
             staged: 4000,
             stage_extra: 3,
-            stage_budget: 10_000_000,
+            stage_budget: 2_500_000,
             joint_extra: None,
             labellings: 16,
             c_keep: 20000,

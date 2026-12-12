@@ -30,7 +30,7 @@ only for a solution of 18 or fewer.
 | `--time` | 0 | 0 | 0 | milliseconds the solve aims at; 0 is no limit. With a limit the steps stop by the clock, and the same cube gives another solution on another run |
 | `--staged` | 400 | 1200 | 4000 | centre stagings kept |
 | `--extra` | 2 | 3 | 3 | lengths of the first centre phase searched past its shortest |
-| `--a-budget` | 200000 | 1000000 | 10000000 | positions each of those lengths may take from the second on; a length that does not fit is searched in part; 0 is no limit |
+| `--a-budget` | 50000 | 250000 | 2500000 | positions each of those lengths may take from the second on; a length that does not fit is searched in part; 0 is no limit |
 | `--labellings` | 8 | 16 | 16 | ways of splitting the wings tried per staging |
 | `--c-keep` | 2000 | 20000 | 20000 | results phase C aims for |
 | `--p-keep` | 300 | 700 | 2000 | results phase P aims for |
