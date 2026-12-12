@@ -141,6 +141,7 @@ struct Frame {
 }
 
 /// A solution so far, in the moves of the original cube.
+#[derive(Clone)]
 struct Partial {
     moves: Vec<u8>,
     frame: usize,
@@ -150,6 +151,14 @@ struct Partial {
     root: usize,
     /// Index of the shared centre staging this path continues.
     stage: usize,
+}
+
+mod audit;
+pub use audit::Audit;
+
+enum Study<'a> {
+    Alternatives(&'a mut Vec<Vec<u8>>),
+    AfterC(&'a mut audit::Pool),
 }
 
 pub struct Solver5 {
@@ -217,7 +226,7 @@ impl Solver5 {
     pub(crate) fn solve_with_alternatives(
         &self, facelets: &[u8], p: &Params5, alternatives: &mut Vec<Vec<u8>>,
     ) -> Result<Solution5, String> {
-        self.run(&[(facelets.to_vec(), 0)], p, true, None, Some(alternatives)).map(|x| x.1)
+        self.run(&[(facelets.to_vec(), 0)], p, true, None, Some(Study::Alternatives(alternatives))).map(|x| x.1)
     }
 
     fn run(
@@ -226,7 +235,7 @@ impl Solver5 {
         p: &Params5,
         finish: bool,
         given: Option<(&[Vec<u8>], bool)>,
-        alternatives: Option<&mut Vec<Vec<u8>>>,
+        mut study: Option<Study>,
     ) -> Result<(usize, Solution5), String> {
         let g = &tables5().geometry;
         let t0 = Instant::now();
@@ -349,7 +358,10 @@ impl Solver5 {
         let mut c_keep = p.c_keep;
         let after_p = loop {
             let found = self.edges.phase_c(&starts_of(&from, 1), p.labellings, &limits(c_keep, 10, 0.4));
-            let after_c = extend(&from, 1, found);
+            let mut after_c = extend(&from, 1, found);
+            if let Some(Study::AfterC(pool)) = &mut study {
+                pool.select(&mut after_c, &staged)?;
+            }
             lap("phase C", after_c.len(), shortest(&after_c));
             // Phase P, with either of the two other axes turning freely.
             let found = self.edges.phase_p(&starts_of(&after_c, 2), &limits(p.p_keep, 10, 0.7));
@@ -372,7 +384,7 @@ impl Solver5 {
                     Ok((x.root, Solution5 { moves: x.moves.clone(), lens }))
                 }
                 None if p.time_ms == 0 => Err("no reduction found".to_string()),
-                None => self.run(cubes, &Params5 { time_ms: 0, ..p.clone() }, finish, given, alternatives),
+                None => self.run(cubes, &Params5 { time_ms: 0, ..p.clone() }, finish, given, study),
             };
         }
         // The 3x3x3 that is left.
@@ -401,7 +413,7 @@ impl Solver5 {
             // A step cut short by the clock left the next one nothing to work with.
             return match p.time_ms {
                 0 => Err("no reduction found".to_string()),
-                _ => self.run(cubes, &Params5 { time_ms: 0, ..p.clone() }, finish, given, alternatives),
+                _ => self.run(cubes, &Params5 { time_ms: 0, ..p.clone() }, finish, given, study),
             };
         };
         lap("3x3x3", 1, cubes[x.root].1 + x.moves.len() + sol3.len());
@@ -409,7 +421,10 @@ impl Solver5 {
             let map = &self.frames[x.frame].to_orig;
             x.moves.iter().copied().chain(end.iter().map(|&m| map[m as usize])).collect::<Vec<u8>>()
         };
-        if let Some(alts) = alternatives {
+        if let Some(Study::AfterC(pool)) = &mut study {
+            pool.record(x);
+        }
+        if let Some(Study::Alternatives(alts)) = study {
             let mut order: Vec<_> = (0..reduced.len()).collect();
             order.sort_by_key(|&k| (left[k].0 + found[k].len(), left[k].0));
             alts.extend(order.into_iter().take(8).map(|k| assemble(&reduced[k], &found[k])));

@@ -78,3 +78,31 @@ ordinary length, final length, seed count, distinct new arrivals before
 the cap, elapsed ms, extra search ms and the returned moves. The timings
 exclude building the index and loading the ordinary tables. Extra time
 starts after the ordinary search has supplied its alternatives.
+
+## Testing which 5x5x5 prefixes to keep
+
+```sh
+anycube bench5 bench/scrambles555-200.txt --limit 10 --audit-c 80000 --out replay.tsv 2> audit.log
+```
+
+This is an offline experiment. It first solves each position normally.
+It then raises the target number of candidates after phase C from
+`--c-keep` (normally 20,000) to the value of `--audit-c`. Staging and
+all searches after C use the original settings. Each search completes
+a group of candidates at a time, so the actual count can exceed the
+target.
+
+When the expanded solve wins, a third run uses the ordinary settings.
+If the winning phase C prefix was missing, it replaces the last entry
+of the ordinary pool. The solver checks that the same centre staging is
+available and that the number of phase C entries stays fixed. It replays
+all complete solutions on the original stickers. Use this without a
+deadline or externally supplied stagings.
+
+Each `audit-c` line on stderr gives the ordinary, expanded and replay
+lengths (0 for a skipped replay), replacement flag, ordinary and expanded
+pool sizes, then lengths through phase C for the first two winners.
+The regular TSV contains the better of ordinary and replay, with total
+time for the experiment. Choosing the prefix requires knowing the wider
+answer in advance. This measures the effect of one particular selection
+with hindsight and does not predict the accuracy of a learned selector.
