@@ -1123,15 +1123,7 @@ impl Walk<'_> {
             .collect();
         // The score at which the level is full, with room for states reached twice.
         let most = self.width + self.width / 2;
-        let mut tally = vec![0usize; 1 << 16];
-        for &x in &scores {
-            tally[x as usize] += 1;
-        }
-        let (mut cut, mut total) = (0, tally[0]);
-        while total < most && cut < u16::MAX as usize - 1 {
-            cut += 1;
-            total += tally[cut];
-        }
+        let cut = crate::search::beam_cut(&scores, most) as usize;
         let mut next: Vec<(u32, u32, Node, u32, u8)> = (0..scores.len())
             .into_par_iter()
             .filter(|&j| scores[j] as usize <= cut)

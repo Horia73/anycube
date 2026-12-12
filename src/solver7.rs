@@ -336,7 +336,7 @@ impl<'a> Chain<'a> {
                 (0..2).map(move |quarter| Partial { cand: x.cand, moves: x.moves.clone(), frame: x.frame + quarter, ends: x.ends.clone() })
             })
             .collect();
-        let found = e5.phase_p(&self.starts_of(&from), &limits(p.p_keep, 10, 0.7));
+        let found = e5.phase_p_with_entries(&self.starts_of(&from), &limits(p.p_keep, 10, 0.7), p.p_entry);
         let after_p = self.extend(&from, found);
         // Phase E.
         let found = e5.phase_e(&self.starts_of(&after_p), &limits(p.e_keep, 2, 0.9));
@@ -432,11 +432,21 @@ impl Params7 {
         }
     }
 
-    /// The default. The matching is one search from every staging, so
-    /// its beam can be wide: its length still falls at 300,000 states,
-    /// where the staging's has stopped at 100,000.
+    /// Carry more distinct matchings and inner reductions into the
+    /// edge searches. Both orbits can take setup moves before pairing.
     pub fn normal() -> Params7 {
-        Params7 { beam: 100_000, match_beam: 300_000, ..Params7::fast() }
+        let fast = Params7::fast();
+        Params7 {
+            beam: 75_000,
+            match_beam: 200_000,
+            more: 2,
+            match_more: 2,
+            matchings: 64,
+            reductions: 40,
+            inner: Params5 { p_entry: 1, c_keep: 1200, p_keep: 1000, e_keep: 180, ..fast.inner },
+            outer: Params5 { p_entry: 2, p_keep: 3000, e_keep: 300, deeper: vec![(12, 30), (13, 4)], ..fast.outer },
+            ..fast
+        }
     }
 }
 

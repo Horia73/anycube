@@ -479,6 +479,13 @@ fn bench_widths(args: &[String]) {
     println!("given the projected {}-turn word, {}/{} recovered and sticker-verified, {} hit the search budget, {:.3} s total", len, solved, total, total-solved, start.elapsed().as_secs_f64());
 }
 
+fn pairing_entry(args: &[String], name: &str, default: usize) -> usize {
+    match opt(args, name).map_or(Some(default), |s| s.parse().ok()) {
+        Some(depth @ 0..=2) => depth,
+        _ => fail(&format!("{} must be 0, 1 or 2", name)),
+    }
+}
+
 fn params6(args: &[String]) -> anycube::solver6::Params6 {
     use anycube::solver6::Params6;
     let num = |name: &str, default: usize| opt(args, name).and_then(|s| s.parse().ok()).unwrap_or(default);
@@ -492,6 +499,7 @@ fn params6(args: &[String]) -> anycube::solver6::Params6 {
     let o = &d.outer;
     let outer = anycube::solver5::Params5 {
         labellings: num("--labellings", o.labellings),
+        p_entry: pairing_entry(args, "--p-entry", o.p_entry),
         c_keep: num("--c-keep", o.c_keep),
         p_keep: num("--p-keep", o.p_keep),
         e_keep: num("--e-keep", o.e_keep),
@@ -921,10 +929,7 @@ fn params5(args: &[String]) -> anycube::solver5::Params5 {
             Some(n) => Some(n.parse().unwrap_or_else(|_| usage())),
         },
         labellings: num("--labellings", d.labellings),
-        p_entry: match num("--p-entry", d.p_entry) {
-            depth @ 0..=2 => depth,
-            _ => fail("--p-entry must be 0, 1 or 2"),
-        },
+        p_entry: pairing_entry(args, "--p-entry", d.p_entry),
         c_keep: num("--c-keep", d.c_keep),
         p_keep: num("--p-keep", d.p_keep),
         e_keep: num("--e-keep", d.e_keep),
@@ -3245,6 +3250,7 @@ fn params7(args: &[String]) -> anycube::solver7::Params7 {
         matchings: num("--matchings", d.matchings),
         inner: anycube::solver5::Params5 {
             labellings: num("--inner-labellings", d.inner.labellings),
+            p_entry: pairing_entry(args, "--inner-p-entry", d.inner.p_entry),
             c_keep: num("--inner-c", d.inner.c_keep),
             p_keep: num("--inner-p", d.inner.p_keep),
             e_keep: num("--inner-e", d.inner.e_keep),
@@ -3253,6 +3259,7 @@ fn params7(args: &[String]) -> anycube::solver7::Params7 {
         reductions: num("--reductions", d.reductions),
         outer: anycube::solver5::Params5 {
             labellings: num("--labellings", d.outer.labellings),
+            p_entry: pairing_entry(args, "--p-entry", d.outer.p_entry),
             c_keep: num("--c-keep", d.outer.c_keep),
             p_keep: num("--p-keep", d.outer.p_keep),
             e_keep: num("--e-keep", d.outer.e_keep),

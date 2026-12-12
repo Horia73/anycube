@@ -606,6 +606,14 @@ impl Stage7 {
         }
     }
 
+    /// The last pair of rows of a general cube also finishes the
+    /// outer x centres and fixes the parities of both wing orbits.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn finish_rows(&self, s5: &Stage5, cubes: &[(Vec<u8>, usize)], beam: usize, cap: usize, salt: u32, more: usize) -> Vec<(usize, Vec<u8>)> {
+        let roots: Vec<_> = cubes.iter().map(|(f, late)| (self.node45(f), *late)).collect();
+        beam_roots(&Step45 { s: self, s5 }, &roots, |n| self.score45(s5, n), beam, cap, 60, salt, &|_| true, more)
+    }
+
     /// How the beam search of step 4 ranks states. The two halves of the job
     /// share few moves, so the bound is weak: what the inner centres need
     /// (counted twice) and what the triples need.
@@ -716,6 +724,11 @@ impl Problem for Step2<'_> {
     }
 
     #[inline(always)]
+    fn solved(&self, n: &[u32; 3]) -> bool {
+        self.done(n)
+    }
+
+    #[inline(always)]
     fn prefetch(&self, n: &[u32; 3]) {
         let d = &self.s.diff2;
         fetch(&d[0], (n[0] ^ n[2]) as usize);
@@ -774,6 +787,11 @@ impl Problem for Step45<'_> {
     }
 
     #[inline(always)]
+    fn solved(&self, n: &Node45) -> bool {
+        n.n.a == n.n.o && n.n.o == n.n.b && self.bound(n) == 0
+    }
+
+    #[inline(always)]
     fn prefetch(&self, n: &Node45) {
         Step4 { s: self.s, s5: self.s5, free: false }.prefetch(&n.n);
         self.s5.b_fetch(n.xo as usize, n.n.o as usize, n.odd);
@@ -809,6 +827,11 @@ impl Problem for Step12<'_> {
 
     fn done(&self, n: &[u32; 5]) -> bool {
         n[0] == GOAL_RL && n[1] == GOAL_RL && n[2] == n[3] && n[3] == n[4]
+    }
+
+    #[inline(always)]
+    fn solved(&self, n: &[u32; 5]) -> bool {
+        self.done(n)
     }
 
     #[inline(always)]
@@ -875,6 +898,11 @@ impl Problem for Step4<'_> {
     /// The tables are exact, so a bound of 0 is the goal.
     fn done(&self, _: &Node4) -> bool {
         true
+    }
+
+    #[inline(always)]
+    fn solved(&self, n: &Node4) -> bool {
+        n.a == n.o && n.o == n.b && self.s.inner4(self.s5, n, self.free) == 0
     }
 
     #[inline(always)]

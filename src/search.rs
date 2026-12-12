@@ -305,8 +305,9 @@ pub fn fetch_at<T>(entry: &T) {
 const AHEAD: usize = 48;
 
 /// Smallest score that admits the requested number of candidates. The
-/// sentinel is always excluded. Two byte-wide counts cover the full u16
-/// range without clearing a 256 KiB histogram per worker and level.
+/// sentinel is always excluded. Count scores below 256 directly and
+/// group the rest by their high byte. The cube searches normally need
+/// only the first pass, even with millions of skipped moves.
 pub(crate) fn beam_cut(scores: &[u16], most: usize) -> u16 {
     const LAST: u16 = u16::MAX - 1;
     if most == 0 {
@@ -315,34 +316,22 @@ pub(crate) fn beam_cut(scores: &[u16], most: usize) -> u16 {
     if scores.len() < most {
         return LAST;
     }
-    let bins = |high: Option<u16>| {
-        scores.par_chunks(1 << 16).map(|chunk| {
-            let mut counts = [0usize; 256];
-            match high {
-                None => {
-                    for &s in chunk {
-                        counts[(s >> 8) as usize] += 1;
-                    }
-                }
-                Some(hi) => {
-                    for &s in chunk {
-                        if s >> 8 == hi {
-                            counts[(s & 255) as usize] += 1;
-                        }
-                    }
-                }
-            }
-            counts
-        }).reduce(|| [0; 256], |mut a, b| {
-            for (x, y) in a.iter_mut().zip(b) {
-                *x += y;
-            }
-            a
-        })
-    };
+    let counts = scores.par_chunks(1 << 16).map(|chunk| {
+        let mut bins = [0usize; 512];
+        for &s in chunk {
+            let i = if s < 256 { s } else { 256 + (s >> 8) };
+            bins[i as usize] += 1;
+        }
+        bins
+    }).reduce(|| [0; 512], |mut a, b| {
+        for (x, y) in a.iter_mut().zip(b) {
+            *x += y;
+        }
+        a
+    });
     let mut left = most;
-    let mut select = |counts: [usize; 256]| {
-        for (i, count) in counts.into_iter().enumerate() {
+    let mut select = |counts: &[usize]| {
+        for (i, &count) in counts.iter().enumerate() {
             if left <= count {
                 return i as u16;
             }
@@ -350,8 +339,18 @@ pub(crate) fn beam_cut(scores: &[u16], most: usize) -> u16 {
         }
         unreachable!("the candidate rank is within the score array")
     };
-    let hi = select(bins(None));
-    ((hi << 8) | select(bins(Some(hi)))).min(LAST)
+    let bucket = select(&counts);
+    if bucket < 256 {
+        return bucket;
+    }
+    let hi = bucket - 256;
+    let mut low = [0usize; 256];
+    for &s in scores {
+        if s >> 8 == hi {
+            low[(s & 255) as usize] += 1;
+        }
+    }
+    ((hi << 8) | select(&low)).min(LAST)
 }
 
 /// Level by level, only the `width` states with the lowest `score` are
