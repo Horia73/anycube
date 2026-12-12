@@ -113,11 +113,11 @@ impl SolverN {
     /// The staging of a whole cube as given (`stage_centres`): an odd cube
     /// onto the faces of the centres' own colours.
     pub fn stage(&self, g: &Geometry, f: &[u8]) -> Result<Vec<usize>, String> {
-        self.stage_centres(g, f, g.n % 2 == 1, &self.staging)
+        Ok(self.stage_centres(g, f, g.n % 2 == 1, &self.staging)?.swap_remove(0))
     }
 
-    /// Moves that bring every centre of the cube onto a face of its own
-    /// axis, in the moves of the cube as given here.
+    /// Nonempty list of stagings in the moves of the original cube,
+    /// shortest first. The first matching may use several of them.
     ///
     /// `own`: the centres go onto the faces of their own colours' axes, as
     /// they must where the cube says which colour belongs on which face
@@ -125,7 +125,7 @@ impl SolverN {
     /// one). Otherwise (an even cube with nothing solved yet) any colour
     /// axis may end on any pair of faces, and the cube is held accordingly
     /// afterwards.
-    pub(crate) fn stage_centres(&self, g: &Geometry, f: &[u8], own: bool, p: &Staging) -> Result<Vec<usize>, String> {
+    pub(crate) fn stage_centres(&self, g: &Geometry, f: &[u8], own: bool, p: &Staging) -> Result<Vec<Vec<usize>>, String> {
         let n = g.n;
         let trace = std::env::var_os("CUBEN_TRACE").is_some();
         let (odd, half, last) = (n % 2 == 1, n / 2, n - 1);
@@ -176,7 +176,10 @@ impl SolverN {
                 }
             }
         }
-        cands.into_iter().min_by_key(|c| c.moves.len()).map(|c| c.moves).ok_or_else(|| "no staging found".to_string())
+        if cands.is_empty() {
+            return Err("no staging found".to_string());
+        }
+        Ok(cands.into_iter().map(|c| c.moves).collect())
     }
 
     /// One step for all the cubes carried: the continuations shortest in total.

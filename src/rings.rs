@@ -529,8 +529,35 @@ impl Ring {
         Ok(n)
     }
 
-    /// All columns of a short row in one search: the choice of signs it
-    /// came from, the moves, and how many of them are its ending.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn short_outer(g: &Geometry) -> bool {
+        g.n.saturating_sub(4) <= WHOLE
+    }
+
+    /// Match the outer row from all staged cubes in the same eight
+    /// lanes. A staging joins as many levels late as its extra cost.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn match_stagings(&self, g: &Geometry, f: &[u8], stages: &[Vec<usize>]) -> Option<(usize, Vec<u8>)> {
+        let least = stages.first()?.len();
+        let mut roots = Vec::new();
+        for moves in stages {
+            let mut staged = f.to_vec();
+            g.apply_seq(&mut staged, moves);
+            let root = self.node(&staged).ok()?;
+            // Earlier roots have already failed the zero-turn test.
+            // A one-turn delay therefore still ties or beats their best.
+            if moves.len() - least <= 1 && self.matched(&staged) {
+                return Some((roots.len(), Vec::new()));
+            }
+            roots.push((root, moves.len() - least));
+        }
+        let dist = self.pair_tables();
+        let choices = self.choices(&dist, &roots[0].0);
+        self.whole(&roots, &dist, &choices).map(|(i, moves, _)| (i, moves))
+    }
+
+    /// All columns of a short row in one search. The result names the
+    /// starting cube, its matching moves and the length of the exact ending.
     ///
     /// One beam search per choice of signs, all of them a level at a time.
     /// A search by itself ends as often as not among states that are one
@@ -539,30 +566,38 @@ impl Ring {
     /// the states of each with at most two pairs of centres left are tried
     /// for an ending of a few moves, and the shortest matching of all the
     /// choices is kept. They stop a level after the first one.
-    fn whole(&self, root: &Node, dist: &[[[Vec<u8>; 2]; 3]], choices: &[(u32, [usize; 3])]) -> Option<(usize, Vec<u8>, usize)> {
+    fn whole(&self, roots: &[(Node, usize)], dist: &[[[Vec<u8>; 2]; 3]], choices: &[(u32, [usize; 3])]) -> Option<(usize, Vec<u8>, usize)> {
         let short = Short::new(self, dist);
         let ending = Ending::new(&short);
-        let from = short.ranks(root);
-        let mut lanes: Vec<Lane> = choices.iter().enumerate().map(|(choice, &(_, signs))| Lane::new(&short, choice, signs, from)).collect();
+        let from: Vec<_> = roots.iter().map(|(node, late)| (short.ranks(node), *late)).collect();
+        let mut lanes: Vec<Lane> = choices.iter().map(|&(_, signs)| Lane::new(&short, signs)).collect();
+        let cost = |i: usize, moves: &[u8]| roots[i].1 + moves.len();
         let mut best: Option<(usize, Vec<u8>, usize)> = None;
         let mut since = 0;
         // Should no ending of a few moves turn up: the first states tried, for a longer one.
         let mut early: Vec<Start> = Vec::new();
         for len in 1..=LONGEST {
+            for (i, &(ranks, late)) in from.iter().enumerate() {
+                if late == len - 1 {
+                    for lane in &mut lanes {
+                        lane.add_root(i, ranks);
+                    }
+                }
+            }
             lanes.par_iter_mut().for_each(Lane::advance);
             let starts: Vec<Start> = lanes.iter().flat_map(Lane::starts).collect();
-            let mut cap = best.as_ref().map_or(usize::MAX, |b| b.1.len());
+            let mut cap = best.as_ref().map_or(usize::MAX, |b| cost(b.0, &b.1));
             if let Some(done) = starts.iter().find(|s| s.apart == 0) {
                 if len < cap {
-                    (best, cap) = (Some((done.choice, done.moves.clone(), 0)), len);
+                    (best, cap) = (Some((done.root, done.moves.clone(), 0)), len);
                 }
             }
             for depth in 0..=EASY {
                 if len + depth + 1 >= cap {
                     break;
                 }
-                if let Some((choice, moves)) = ending.search(&starts, depth, u64::MAX) {
-                    best = Some((choice, moves, depth + 1));
+                if let Some((root, moves)) = ending.search(&starts, depth, u64::MAX) {
+                    best = Some((root, moves, depth + 1));
                     break;
                 }
             }
@@ -570,7 +605,7 @@ impl Ring {
                 Some(found) => {
                     since += 1;
                     // What comes later is longer by now, or will be.
-                    if len + 1 >= found.1.len() || since > LONGER {
+                    if len + 1 >= cost(found.0, &found.1) || since > LONGER {
                         break;
                     }
                 }
@@ -584,11 +619,11 @@ impl Ring {
         // No ending of a few moves anywhere: longer ones from the first
         // states that were tried, the shortest matching first.
         best.or_else(|| {
-            let shortest = early.iter().map(|s| s.moves.len()).min()?;
+            let shortest = early.iter().map(|s| cost(s.root, &s.moves)).min()?;
             (shortest + EASY + 2..=LONGEST).find_map(|total| {
                 (EASY + 1..=END).find_map(|depth| {
-                    let of: Vec<Start> = early.iter().filter(|s| s.moves.len() + depth + 1 == total).cloned().collect();
-                    ending.search(&of, depth, END_BUDGET).map(|(choice, moves)| (choice, moves, depth + 1))
+                    let of: Vec<Start> = early.iter().filter(|s| cost(s.root, &s.moves) + depth + 1 == total).cloned().collect();
+                    ending.search(&of, depth, END_BUDGET).map(|(root, moves)| (root, moves, depth + 1))
                 })
             })
         })
@@ -717,8 +752,8 @@ impl Ring {
     fn together(&self, root: &Node) -> Option<(Vec<u8>, String)> {
         let dist = self.pair_tables();
         let choices = self.choices(&dist, root);
-        if let Some((number, moves, ending)) = self.whole(root, &dist, &choices) {
-            return Some((moves, format!("choice {}, the last {} an ending", number, ending)));
+        if let Some((_, moves, ending)) = self.whole(&[(*root, 0)], &dist, &choices) {
+            return Some((moves, format!("the last {} an ending", ending)));
         }
         let all: Vec<usize> = (0..self.level.len()).collect();
         choices.iter().enumerate().find_map(|(number, &(_, signs))| {
@@ -752,12 +787,11 @@ impl Ring {
         // All columns at once: the shortest on a row of three, and on a
         // row of four or five that is the first to be matched.
         let whole = || {
-            let found = self.whole(&root, &dist, &choices)?;
+            let found = self.whole(&[(root, 0)], &dist, &choices)?;
             if trace {
                 eprintln!(
-                    "    row {}: all columns at once, choice {}, {} moves (the last {} an ending), {:.1} s",
+                    "    row {}: all columns at once, {} moves (the last {} an ending), {:.1} s",
                     self.row,
-                    found.0,
                     found.1.len(),
                     found.2,
                     clock.elapsed().as_secs_f64()
@@ -1310,7 +1344,6 @@ impl<'a> Short<'a> {
 /// can be looked at on the way.
 struct Lane<'a> {
     short: &'a Short<'a>,
-    choice: usize,
     signs: [usize; 3],
     /// Per slot: `Short::after` for the sign of its axis.
     after: Vec<&'a [u8]>,
@@ -1325,10 +1358,20 @@ struct Lane<'a> {
 }
 
 impl<'a> Lane<'a> {
-    fn new(short: &'a Short<'a>, choice: usize, signs: [usize; 3], from: Ranks) -> Lane<'a> {
+    fn new(short: &'a Short<'a>, signs: [usize; 3]) -> Lane<'a> {
         let rows = 4900 * short.ring.moves.len();
         let after = (0..short.slots).map(|i| &short.after[(2 * i + signs[i % 3]) * rows..][..rows]).collect();
-        Lane { short, choice, signs, after, level: vec![(from, FAR)], trail: Vec::new(), flat: (FAR, 0), over: false }
+        Lane { short, signs, after, level: Vec::new(), trail: Vec::new(), flat: (FAR, 0), over: false }
+    }
+
+    fn add_root(&mut self, i: usize, ranks: Ranks) {
+        self.level.push((ranks, FAR));
+        if let Some(step) = self.trail.last_mut() {
+            // FAR marks a root, whose parent field holds its staging index.
+            step.push((i as u32, FAR));
+        } else {
+            debug_assert_eq!(i, self.level.len() - 1);
+        }
     }
 
     /// One move further: the `WIDTH` states with the lowest scores, each
@@ -1414,11 +1457,15 @@ impl<'a> Lane<'a> {
             let mut moves = Vec::with_capacity(self.trail.len());
             let mut at = i;
             for step in self.trail.iter().rev() {
-                moves.push(step[at].1);
-                at = step[at].0 as usize;
+                let (parent, m) = step[at];
+                at = parent as usize;
+                if m == FAR {
+                    break;
+                }
+                moves.push(m);
             }
             moves.reverse();
-            Start { choice: self.choice, signs: self.signs, moves, at: self.level[i].0, apart }
+            Start { root: at, signs: self.signs, moves, at: self.level[i].0, apart }
         })
         .collect()
     }
@@ -1429,7 +1476,7 @@ impl<'a> Lane<'a> {
 /// how many centres are still apart from the one under them.
 #[derive(Clone)]
 struct Start {
-    choice: usize,
+    root: usize,
     signs: [usize; 3],
     moves: Vec<u8>,
     at: Ranks,
@@ -1518,7 +1565,7 @@ impl<'a> Ending<'a> {
     }
 
     /// A matching that continues one of the starts with exactly `depth`
-    /// moves and a separating turn, with the choice of signs it belongs to:
+    /// moves and a separating turn, with the starting cube it belongs to:
     /// of several, the one from the earliest start. A try gives up after
     /// `budget` positions.
     fn search(&self, starts: &[Start], depth: usize, budget: u64) -> Option<(usize, Vec<u8>)> {
@@ -1537,7 +1584,7 @@ impl<'a> Ending<'a> {
                 let mut moves = s.moves.clone();
                 moves.extend(&run.path);
                 moves.push(self.short.ring.moves[self.turns[t]]);
-                (s.choice, moves)
+                (s.root, moves)
             })
         })
     }
@@ -1703,6 +1750,24 @@ mod tests {
         f
     }
 
+    #[test]
+    fn a_later_staging_keeps_its_own_path_and_prefix_cost() {
+        let g = Geometry::new(8);
+        let ring = Ring::new(&g, 1);
+        let mut easy = g.solved();
+        g.apply(&mut easy, 19);
+        assert!(!ring.matched(&easy));
+        let hard = staged(&g, 15);
+        let roots = [(ring.node(&hard).unwrap(), 0), (ring.node(&easy).unwrap(), 1)];
+        let dist = ring.pair_tables();
+        let choices = ring.choices(&dist, &roots[0].0);
+        let (root, path, _) = ring.whole(&roots, &dist, &choices).unwrap();
+        assert_eq!(root, 1);
+        assert_eq!(path.len(), 1);
+        g.apply(&mut easy, path[0] as usize);
+        assert!(ring.matched(&easy));
+    }
+
     /// The last row of an even cube (four centres) and of an odd one
     /// (three), all columns in one search with its ending. (A row of five
     /// is searched the same way and falls back on one cube in ten.)
@@ -1724,7 +1789,7 @@ mod tests {
                 })
                 .collect();
             let choices: Vec<(u32, [usize; 3])> = (0..8usize).map(|bits| (0, [bits & 1, bits >> 1 & 1, bits >> 2])).collect();
-            let (_, moves, ending) = ring.whole(&root, &dist, &choices).expect("a matching");
+            let (_, moves, ending) = ring.whole(&[(root, 0)], &dist, &choices).expect("a matching");
             assert!(ending <= EASY + 1 && moves.len() < 45);
             g.apply_seq(&mut f, &moves.iter().map(|&m| m as usize).collect::<Vec<_>>());
             assert!(ring.matched(&f));

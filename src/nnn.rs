@@ -294,8 +294,16 @@ impl SolverN {
         // An even cube with nothing solved yet has no faces of its own: its
         // centres may end on any faces, an axis to a pair.
         let none = |what: &str, layers: &[usize]| format!("no {} found for the centres of layers {:?}", what, layers);
-        let staged = self.stage_centres(g, &w.f, odd || !matched, &self.staging)?;
-        for &m in &staged {
+        let stages = self.stage_centres(g, &w.f, odd || !matched, &self.staging)?;
+        // Keep the staging choice open until the outer row has been
+        // matched. A longer staging can give a much shorter matching.
+        let first_row = if matched && n >= 8 && crate::rings::Ring::short_outer(g) && stages.len() > 1 {
+            crate::rings::Ring::new(g, 1).match_stagings(g, &w.f, &stages)
+        } else {
+            None
+        };
+        let staged = &stages[first_row.as_ref().map_or(0, |(i, _)| *i)];
+        for &m in staged {
             g.apply(&mut w.f, m);
             w.moves.push(w.to_given[m]);
         }
@@ -342,7 +350,16 @@ impl SolverN {
         // steps of the 6x6x6 solver do the work for less (see below).
         let as_six = matched && !odd;
         if matched {
-            for a in 1..if as_six { first - 1 } else { first } {
+            let start = if let Some((_, moves)) = first_row {
+                w.apply_ours(&moves);
+                if trace {
+                    eprintln!("  outer row matched across {} stagings in {} moves, {} so far", stages.len(), moves.len(), w.moves.len());
+                }
+                2
+            } else {
+                1
+            };
+            for a in start..if as_six { first - 1 } else { first } {
                 let moves = crate::rings::Ring::new(g, a).solve(g, &w.f)?;
                 w.apply_ours(&moves);
                 if trace {
