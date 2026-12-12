@@ -875,6 +875,36 @@ struct Grow<'a> {
     cuts: Vec<bool>,
 }
 
+/// A step of `alike` follows a reference column and at most two new
+/// columns, each in both rows. Only these orbits vary within the step.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct Moving([u32; 6]);
+
+impl Moving {
+    fn read(n: &Node, orbits: &[usize]) -> Self {
+        let mut values = [0; 6];
+        for (i, &j) in orbits.iter().enumerate() {
+            values[i] = n[j];
+        }
+        Self(values)
+    }
+
+    fn restore(&self, mut n: Node, orbits: &[usize]) -> Node {
+        for (i, &j) in orbits.iter().enumerate() {
+            n[j] = self.0[i];
+        }
+        n
+    }
+}
+
+/// One group and two pairs per new column. Each table has at most
+/// 70^4 entries. Save the offsets computed for prefetch until scoring.
+#[derive(Default)]
+struct ScoreOffsets {
+    groups: [[u32; 3]; 2],
+    pairs: [[u32; 3]; 4],
+}
+
 /// The pairs of axes a table of `Ring::two_axes` is made for.
 const TWO: [(usize, usize); 3] = [(0, 1), (1, 2), (0, 2)];
 
@@ -940,21 +970,45 @@ impl Grow<'_> {
         Some(all == 0)
     }
 
-    /// Asks for the table entries that the score and the bound of a state read (`search::fetch`).
+    /// Prefetch a child of a step of `alike` before scoring its siblings.
     #[inline(always)]
-    fn prefetch(&self, n: &Node) {
+    fn prefetch(&self, n: &Node) -> ScoreOffsets {
+        let mut offsets = ScoreOffsets::default();
         let rank = |j: usize, axis: usize| self.ring.rank8[(n[j] >> (8 * axis) & 255) as usize] as usize;
-        for (group, dist) in self.groups.iter().zip(&self.dist) {
-            for axis in 0..3 {
-                fetch(&dist[axis], group.iter().rev().fold(0, |at, &j| at * 70 + rank(j, axis)));
+        for (i, (group, dist)) in self.groups.iter().zip(&self.dist).enumerate() {
+            for (axis, table) in dist.iter().enumerate() {
+                let index = group.iter().rev().fold(0, |at, &j| at * 70 + rank(j, axis));
+                fetch(table, index);
+                offsets.groups[i][axis] = index as u32;
             }
         }
-        for (x, y, tables) in &self.twos {
+        for (i, (x, y, tables)) in self.twos.iter().enumerate() {
             let at: [usize; 3] = std::array::from_fn(|axis| rank(*x, axis) * 70 + rank(*y, axis));
             for t in 0..3 {
-                fetch(&tables[t], at[TWO[t].0] * 4900 + at[TWO[t].1]);
+                let index = at[TWO[t].0] * 4900 + at[TWO[t].1];
+                fetch(&tables[t], index);
+                offsets.pairs[i][t] = index as u32;
             }
         }
+        offsets
+    }
+
+    #[inline(always)]
+    fn score_at(&self, offsets: &ScoreOffsets) -> u32 {
+        let mut sum = 0;
+        for (tables, indices) in self.dist.iter().zip(&offsets.groups) {
+            for (table, &index) in tables.iter().zip(indices) {
+                sum += table[index as usize] as u32;
+            }
+        }
+        for ((_, _, tables), indices) in self.twos.iter().zip(&offsets.pairs) {
+            let mut most = 0;
+            for (table, &index) in tables.iter().zip(indices) {
+                most = most.max(table[index as usize]);
+            }
+            sum += most as u32;
+        }
+        sum
     }
 
     /// The score of a step of `Ring::alike`: what each axis needs by itself
@@ -1134,37 +1188,35 @@ impl Walk<'_> {
         let (grow, salt) = (self.grow, self.salt);
         let (ids, count) = (&grow.ids, grow.ids.len());
         let level = &self.level;
-        let scores: Vec<u16> = level
-            .par_chunks(256)
-            .flat_map_iter(|chunk| {
-                let mut out = vec![u16::MAX; chunk.len() * count];
-                let mut kids: Vec<(usize, Node)> = Vec::with_capacity(count);
-                for ((n, last), row) in chunk.iter().zip(out.chunks_mut(count)) {
-                    kids.clear();
-                    for k in 0..count {
-                        if *last == FAR || !skip54(*last, ids[k]) {
-                            let kid = grow.next(n, k);
-                            grow.prefetch(&kid);
-                            kids.push((k, kid));
-                        }
-                    }
-                    for (k, kid) in &kids {
-                        row[*k] = grow.score(kid).min(u16::MAX as u32 - 1) as u16;
+        let mut scores = vec![u16::MAX; level.len() * count];
+        scores.par_chunks_mut(256 * count).zip(level.par_chunks(256)).for_each(|(out, chunk)| {
+            let mut kids = Vec::with_capacity(count);
+            for ((n, last), row) in chunk.iter().zip(out.chunks_mut(count)) {
+                kids.clear();
+                for (k, &m) in ids.iter().enumerate() {
+                    if *last == FAR || !skip54(*last, m) {
+                        let kid = grow.next(n, k);
+                        kids.push((k, grow.prefetch(&kid)));
                     }
                 }
-                out
-            })
-            .collect();
+                for (k, offsets) in &kids {
+                    row[*k] = grow.score_at(offsets).min(u16::MAX as u32 - 1) as u16;
+                }
+            }
+        });
         // The score at which the level is full, with room for states reached twice.
         let most = self.width + self.width / 2;
         let cut = crate::search::beam_cut(&scores, most) as usize;
-        let mut next: Vec<(u32, u32, Node, u32, u8)> = (0..scores.len())
+        // Keep the full hash to sample ties exactly as before. The orbits
+        // are sorted, so comparing only the changing words preserves both
+        // the order and equality of full nodes, even on a hash collision.
+        let mut next: Vec<(u32, u32, Moving, u32, u8)> = (0..scores.len())
             .into_par_iter()
             .filter(|&j| scores[j] as usize <= cut)
             .map(|j| {
                 let (i, k) = (j / count, j % count);
                 let to = grow.next(&level[i].0, k);
-                (scores[j] as u32, mixed(&to, salt), to, i as u32, ids[k])
+                (scores[j] as u32, mixed(&to, salt), Moving::read(&to, &grow.orbits), i as u32, ids[k])
             })
             .collect();
         if next.len() > most {
@@ -1176,7 +1228,7 @@ impl Walk<'_> {
         next.truncate(self.width);
         self.trail.push(next.iter().map(|x| (x.3, x.4)).collect());
         self.scores = next.iter().map(|x| x.0).collect();
-        self.level = next.iter().map(|x| (x.2, x.4)).collect();
+        self.level = next.par_iter().map(|x| (x.2.restore(level[x.3 as usize].0, &grow.orbits), x.4)).collect();
     }
 
     /// The moves that led to a state of the length reached.
@@ -1793,6 +1845,36 @@ mod tests {
             assert!(ending <= EASY + 1 && moves.len() < 45);
             g.apply_seq(&mut f, &moves.iter().map(|&m| m as usize).collect::<Vec<_>>());
             assert!(ring.matched(&f));
+        }
+    }
+
+    #[test]
+    fn compact_row_candidates_preserve_states_order_and_scores() {
+        for n in [10, 13] {
+            let g = Geometry::new(n);
+            let ring = Ring::new(&g, 1);
+            let root = ring.node(&staged(&g, 987 + n as u64)).unwrap();
+            let deepest = *ring.level.iter().max().unwrap();
+            let like = ring.level.iter().position(|&d| d == deepest).unwrap();
+            for level in 3..=deepest {
+                let new: Vec<_> = (0..ring.len()).filter(|&j| j != like && ring.level[j] == level).collect();
+                if new.is_empty() {
+                    continue;
+                }
+                let grow = ring.step(level, like, &new);
+                let mut full = Vec::new();
+                let mut small = Vec::new();
+                for k in 0..grow.ids.len() {
+                    let child = grow.next(&root, k);
+                    assert_eq!(grow.score_at(&grow.prefetch(&child)), grow.score(&child));
+                    full.push(child);
+                    small.push(Moving::read(&child, &grow.orbits));
+                }
+                full.sort_unstable();
+                small.sort_unstable();
+                let restored: Vec<_> = small.iter().map(|x| x.restore(root, &grow.orbits)).collect();
+                assert_eq!(restored, full);
+            }
         }
     }
 
