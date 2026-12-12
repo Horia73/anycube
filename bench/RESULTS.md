@@ -4016,3 +4016,163 @@ P entry and their previous finishing effort. The first cases of
 `scrambles666-100.txt`, `scrambles777-100.txt` and `scrambles888-20.txt`
 retained their previous words and phase lengths (106, 152 and 224 moves).
 These checks cover shared paths only.
+
+## Shared searches on 4x4x4 and larger cubes (2026-12-12)
+
+The baseline for both rounds was `b90a3dd`, which already includes the
+December 5x5x5 changes. The first round used 100,000 states per level
+for centre staging on sizes 8 and up. [The second round](#balancing-length-and-time)
+reports the current defaults and the combined change. The builds used
+`cargo build --locked --no-default-features --release` on an M1 Pro.
+The [paired observations](large-cubes-paired.tsv) use fresh random-move
+scrambles of length 50 times the size. Each seed is the base seed plus
+the size. The order alternated by batch. A batch contains four cases
+through size 7, two for sizes 8 and 9 and one for the larger sizes.
+Times are elapsed seconds per solve with cached tables, excluding solver
+construction. Other applications were running on the machine.
+
+The first table reports arithmetic means. The three counts show how often the
+new word was shorter, equal or longer. Each solver checked its own output.
+The baseline verifier also replayed both words on the original stickers
+before the script recorded a pair.
+
+| Size | Cases | Old turns | New turns | Change | Shorter / equal / longer | Old s | New s | Change |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 4 | 48 | 40.333 | 40.208 | -0.31% | 7 / 39 / 2 | 1.494 | 1.022 | -31.6% |
+| 6 | 24 | 109.042 | 108.500 | -0.50% | 13 / 2 / 9 | 5.280 | 2.180 | -58.7% |
+| 7 | 20 | 152.200 | 150.400 | -1.18% | 16 / 1 / 3 | 2.989 | 2.278 | -23.8% |
+| 8 | 16 | 225.688 | 221.375 | -1.91% | 12 / 0 / 4 | 2.774 | 2.365 | -14.8% |
+| 9 | 10 | 299.500 | 292.700 | -2.27% | 7 / 0 / 3 | 3.458 | 3.054 | -11.7% |
+| 10 | 4 | 398.500 | 384.750 | -3.45% | 4 / 0 / 0 | 6.577 | 5.029 | -23.5% |
+| 13 | 4 | 694.250 | 686.500 | -1.12% | 2 / 1 / 1 | 12.358 | 13.303 | +7.6% |
+| 17 | 3 | 1253.000 | 1227.667 | -2.02% | 2 / 0 / 1 | 29.455 | 28.756 | -2.4% |
+
+Of 129 new solutions, 63 were shorter, 43 had equal length and 23 were
+longer. The new solver finished sooner on 103 cases. The 6x6x6 baseline
+included two slow cases at 19.8 s and 21.1 s. The median time for that
+size fell from 3.785 s to 1.927 s.
+
+The samples at sizes 10, 13 and 17 are small. Individual scrambles can
+move the mean considerably. These measurements do not establish an
+optimal move count or a 10% reduction in moves.
+
+### Search changes and controls
+
+- The 4x4x4 filter stores joint wing, centre and parity signatures for
+  exactly seven turns. All 1,024 legal suffixes in the four-orientation
+  test passed the filter. With the previous prefix ordering the filter
+  preserved lengths on 24 development scrambles. The new search also
+  allows commuting moves across the phase boundary and spends its
+  deeper 3x3x3 effort on 64 reductions at depth 12 and 28 at depth 13.
+- On 6x6x6, a single beam for the last centre step lost too much
+  diversity. Six groups shared the work. On 20 development cases from
+  seed 8542206 the fixed first colour pair averaged 109.10 moves and
+  choosing the pair in the search averaged 108.40. The old solver
+  averaged 109.80. On 20 more cases from seed 8543206 the automatic
+  colour choice cost 0.30 extra moves relative to the old solver.
+  The final version searches all nine combinations of the first colour
+  pair and physical axis, ranking the prefixes with a bound on the next
+  step. We used another seed for the table.
+- On 7x7x7, staging and matching accept two further lengths. More
+  matchings enter the inner edge search. The inner and outer pairing
+  phases allow one and two setup turns respectively.
+- Larger even cubes share the 6x6x6 row searches across all starts.
+  On the second axis the last 7x7x7 row search also places the outer
+  ring and fixes its wing parity. The edge steps carry up to 16 full
+  cubes between orbits and include the prefix length in the next search.
+- The first revision still selected the shortest staging before matching
+  a short outer row. On eight 8x8x8 cases from seed 8542208 this gave
+  226.125 moves against 224.875 for the old solver. We then let all
+  retained stagings compete in the first row search on sizes 8 and 9.
+  Their first-round measurements use new seeds.
+
+### Reproduction
+
+The [comparison script](compare-sizes.py) takes paths to the baseline
+and candidate release binaries and writes a new TSV file. The recorded
+batches were timed as the individual solvers were completed. The
+commands below select the cases in the first table. Use `19fa06b` for
+`$new` to reproduce the first round and `ba82055` for the second
+round. The timing for each pair comes from a single run.
+
+```sh
+python3 bench/compare-sizes.py "$old" "$new" first.tsv 4:48 7:20 10:4 13:2 17:1
+python3 bench/compare-sizes.py "$old" "$new" second.tsv --seed 8543200 8:16 9:10 13:2 17:2
+python3 bench/compare-sizes.py "$old" "$new" third.tsv --seed 8544200 6:24
+```
+
+### Balancing length and time
+
+A change of 1% in mean moves counts as much as 1% in mean elapsed
+time. We compute this for each size separately, using the same cases
+for both means. Negative values mean an improvement.
+
+```text
+combined = (new_mean_moves / old_mean_moves + new_mean_seconds / old_mean_seconds) / 2 - 1
+```
+
+We tried halving the staging beam on [25 first-round cases](staging-widths.tsv).
+Both solvers used the new row and edge searches. We timed the narrower
+search separately after the first round, so this comparison helped
+choose a setting. Elapsed times can also vary with machine load.
+
+| Size | Cases | Turns 100k | Turns 50k | Change | Seconds 100k | Seconds 50k | Change | Combined |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 8 | 8 | 223.000 | 220.125 | -1.29% | 2.236 | 1.979 | -11.49% | -6.39% |
+| 9 | 6 | 292.333 | 290.500 | -0.63% | 3.191 | 2.364 | -25.92% | -13.27% |
+| 10 | 4 | 384.750 | 380.000 | -1.23% | 5.029 | 3.696 | -26.51% | -13.87% |
+| 13 | 4 | 686.500 | 687.250 | +0.11% | 13.303 | 11.684 | -12.17% | -6.03% |
+| 17 | 3 | 1227.667 | 1224.667 | -0.24% | 28.756 | 26.369 | -8.30% | -4.27% |
+
+The smaller beam won on the combined measure at every tested size.
+The largest loss of mean solution quality was 0.75 turns on size 13.
+A wider search keeps different intermediate cubes and can leave more
+work for the following phases. The default is now 50,000. Both
+`solve` and `benchn` accept `--beam 100000` for the wider search.
+
+#### Default settings against the baseline
+
+Sizes 4, 6 and 7 keep their first-round settings and measurements.
+For sizes 8 and up, the [second round](large-cubes-balanced.tsv) uses
+new scrambles, alternating execution order and the same independent
+replay checks as the first round. The first eight new cases on size 9
+gave only a 1.37% decrease in elapsed time. We added another seed for
+size 9 and the larger sizes. Each position has the same weight within
+its size.
+
+| Size | Cases | Old turns | New turns | Change | Old s | New s | Change | Combined | Shorter / equal / longer |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 4 | 48 | 40.333 | 40.208 | -0.31% | 1.494 | 1.022 | -31.60% | -15.95% | 7 / 39 / 2 |
+| 6 | 24 | 109.042 | 108.500 | -0.50% | 5.280 | 2.180 | -58.72% | -29.61% | 13 / 2 / 9 |
+| 7 | 20 | 152.200 | 150.400 | -1.18% | 2.989 | 2.278 | -23.77% | -12.48% | 16 / 1 / 3 |
+| 8 | 12 | 225.000 | 221.667 | -1.48% | 2.817 | 2.194 | -22.11% | -11.79% | 7 / 1 / 4 |
+| 9 | 24 | 299.750 | 292.125 | -2.54% | 3.190 | 2.723 | -14.66% | -8.60% | 17 / 1 / 6 |
+| 10 | 8 | 395.250 | 383.875 | -2.88% | 6.481 | 4.234 | -34.67% | -18.77% | 8 / 0 / 0 |
+| 13 | 6 | 695.667 | 690.333 | -0.77% | 14.102 | 12.066 | -14.43% | -7.60% | 4 / 0 / 2 |
+| 17 | 5 | 1239.200 | 1226.000 | -1.07% | 25.526 | 24.324 | -4.71% | -2.89% | 2 / 0 / 3 |
+
+Of the 147 pairs in the table, 74 had shorter solutions, 44 tied
+and 29 had longer solutions. Elapsed time fell in 118 pairs.
+Giving each of the eight sizes equal weight yields a 1.34% decrease
+in moves and a 25.58% decrease in elapsed time, for a combined 13.46%.
+For the five sizes from 8 through 17 the corresponding decreases
+are 1.75%, 18.11% and 9.93%. These averages describe this mix of sizes.
+They use the arithmetic mean of the per-size changes, so a group of
+five 17x17x17 cases weighs as much as the 48 cases on the 4x4x4.
+
+On size 17 the first three cases took 4.40% longer on average.
+The two additional cases took 16.13% less time. Three of the five
+solutions were longer despite a lower mean length. More data would
+be needed to estimate the benefit on this size reliably.
+
+```sh
+python3 bench/compare-sizes.py "$old" "$new" balanced.tsv --seed 8545200 8:12 9:8 10:4 13:4 17:3
+python3 bench/compare-sizes.py "$old" "$new" extended.tsv --seed 8546200 9:16 10:4 13:2 17:2
+```
+
+To compare just the two beam widths in alternating order, use the same
+candidate binary twice and override the width on each side.
+
+```sh
+python3 bench/compare-sizes.py "$new" "$new" widths.tsv --old-beam 100000 --new-beam 50000 8:8 9:6 10:4
+```
