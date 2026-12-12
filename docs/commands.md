@@ -46,3 +46,35 @@ To make new scrambles or look at a cube:
 ```
 
 The flags behind `--mode` are in [search-flags.md](search-flags.md).
+
+## Searching across the last wide turn
+
+```sh
+anycube solve --size 5 --late-turns "Rw U Fw2 Lw B2 Dw"
+anycube bench-late bench/scrambles555-200.txt --size 5 --limit 20 --out late.tsv
+```
+
+This experiment takes an ordinary solve of a 4x4x4 or 5x5x5 and reopens
+several moves before its last wide turn. The replacement can break up
+centres and edges. A backwards index matches the last five turns, then a
+replay checks centres, edges and parity. Up to 256 distinct reduced cubes
+in order of prefix length get a new two-phase finish with a first phase
+of up to 11 moves. A tie keeps the ordinary answer. Every returned answer
+is checked on the original stickers.
+
+* `--seeds 4` uses up to four of the original solver's answers (1 to 8).
+* `--span 9` sets both the largest cut and the longest replacement (1 to
+  10). At 10 the number of forward paths grows by another factor of
+  roughly 20 to 30.
+* `--slack 1` permits one extra move before the new finish (0 to 10),
+  still limited by the span.
+
+Use `fast`, `normal` (default) or `full` as the base mode. Supply a
+scramble or `--state` to `solve`. Use one hold and omit `--time` and
+the other ending searches. The index is built once per process.
+
+The tab-separated output of `bench-late` contains the zero-based case,
+ordinary length, final length, seed count, distinct new arrivals before
+the cap, elapsed ms, extra search ms and the returned moves. The timings
+exclude building the index and loading the ordinary tables. Extra time
+starts after the ordinary search has supplied its alternatives.

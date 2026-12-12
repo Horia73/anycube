@@ -103,3 +103,34 @@ fn shorter_accepts_stickers_and_replays_the_printed_solution() {
     let after = facelets(4, &format!("{scramble} {}", solution.trim()));
     assert!(after.as_bytes().chunks(16).all(|face| face.iter().all(|&c| c == face[0])));
 }
+
+#[test]
+fn late_turns_check_search_limits_before_loading_tables() {
+    for args in [
+        ["--size", "3", "--seeds", "4"],
+        ["--size", "4", "--span", "11"],
+        ["--size", "5", "--seeds", "0"],
+        ["--size", "5", "--slack", "bad"],
+        ["--size", "5", "--mode", "shorter"],
+    ] {
+        let mut cmd = vec!["solve", "--late-turns", "U"];
+        cmd.extend(args);
+        let out = anycube(&cmd);
+        assert!(!out.status.success());
+        assert!(out.stdout.is_empty());
+    }
+}
+
+#[test]
+fn late_turns_use_the_same_cube_as_moves_or_stickers() {
+    let scramble = "Rw U Fw2";
+    let state = facelets(4, scramble);
+    let moves = anycube(&["solve", "--size", "4", "--late-turns", scramble, "--span", "3", "--mode", "fast"]);
+    let stickers = anycube(&["solve", "--late-turns", "--state", &state, "--mode", "fast", "--span", "3"]);
+    assert!(moves.status.success(), "{}", String::from_utf8_lossy(&moves.stderr));
+    assert!(stickers.status.success(), "{}", String::from_utf8_lossy(&stickers.stderr));
+    assert_eq!(moves.stdout, stickers.stdout);
+    let solution = String::from_utf8(moves.stdout).unwrap();
+    let after = facelets(4, &format!("{scramble} {}", solution.trim()));
+    assert!(after.as_bytes().chunks(16).all(|face| face.iter().all(|&c| c == face[0])));
+}

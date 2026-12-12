@@ -3,6 +3,7 @@
 //! assign widths and, where necessary, restore turns invisible to the core.
 //! On a 4x4x4 a verified reduction supplies one choice of virtual middle edges.
 
+pub mod late;
 mod shell;
 mod widths;
 pub use widths::Widths;
