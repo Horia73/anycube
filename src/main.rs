@@ -150,6 +150,10 @@ fn solve(args: &[String]) {
 /// in the model of any size.
 fn given(size: usize, state: Option<&str>, args: &[String]) -> Vec<u8> {
     let g = anycube::cuben::Geometry::new(size);
+    given_on(&g, state, args)
+}
+
+fn given_on(g: &anycube::cuben::Geometry, state: Option<&str>, args: &[String]) -> Vec<u8> {
     match state {
         Some(s) => g.from_string(s).unwrap_or_else(|e| fail(&e)),
         None => {
@@ -190,22 +194,22 @@ fn move_text(args: &[String]) -> String {
     tokens.join(" ")
 }
 
+/// Avoid loading the search tables for an empty or cancelled scramble.
+/// Parse the parameters and validate any sticker input before this check.
+fn already_solved(solved: bool) -> bool {
+    if solved {
+        println!();
+        eprintln!("0 moves (already solved)");
+    }
+    solved
+}
+
 fn solve5(state: Option<&str>, args: &[String]) {
     use anycube::c5::tables5;
     let g = &tables5().geometry;
-    let facelets = match state {
-        Some(s) => g.from_string(s).unwrap_or_else(|e| fail(&e)),
-        None => {
-            let moves = g.parse_moves(&move_text(args)).unwrap_or_else(|e| fail(&e));
-            let mut f = g.solved();
-            g.apply_seq(&mut f, &moves);
-            f
-        }
-    };
+    let facelets = given_on(g, state, args);
     let p = params5(args);
-    if g.is_solved(&facelets) {
-        println!();
-        eprintln!("0 moves (already solved)");
+    if already_solved(g.is_solved(&facelets)) {
         return;
     }
     let t0 = Instant::now();
@@ -525,20 +529,16 @@ fn params6(args: &[String]) -> anycube::solver6::Params6 {
 }
 
 fn solve6(state: Option<&str>, args: &[String]) {
+    let g = anycube::cuben::Geometry::new(6);
+    let mut facelets = given_on(&g, state, args);
+    let p = params6(args);
+    if already_solved(g.is_solved(&facelets)) {
+        return;
+    }
     let t0 = Instant::now();
     let solver = anycube::solver6::Solver6::load();
-    let g = &solver.s6.g;
-    let mut facelets = match state {
-        Some(s) => g.from_string(s).unwrap_or_else(|e| fail(&e)),
-        None => {
-            let moves = g.parse_moves(&move_text(args)).unwrap_or_else(|e| fail(&e));
-            let mut f = g.solved();
-            g.apply_seq(&mut f, &moves);
-            f
-        }
-    };
     let t1 = Instant::now();
-    match solver.solve(&facelets, &params6(args)) {
+    match solver.solve(&facelets, &p) {
         Ok(sol) => {
             g.apply_seq(&mut facelets, &sol.moves.iter().map(|&m| m as usize).collect::<Vec<_>>());
             if !g.is_solved(&facelets) {
@@ -563,18 +563,13 @@ fn solve6(state: Option<&str>, args: &[String]) {
 
 /// Sizes from 8 up: the general solver.
 fn solven(size: usize, state: Option<&str>, args: &[String]) {
-    let t0 = Instant::now();
     let g = anycube::cuben::Geometry::new(size);
+    let mut facelets = given_on(&g, state, args);
+    if already_solved(g.is_solved(&facelets)) {
+        return;
+    }
+    let t0 = Instant::now();
     let solver = anycube::nnn::SolverN::load();
-    let mut facelets = match state {
-        Some(s) => g.from_string(s).unwrap_or_else(|e| fail(&e)),
-        None => {
-            let moves = g.parse_moves(&move_text(args)).unwrap_or_else(|e| fail(&e));
-            let mut f = g.solved();
-            g.apply_seq(&mut f, &moves);
-            f
-        }
-    };
     let t1 = Instant::now();
     match solver.solve(&g, &facelets) {
         Ok(sol) => {
@@ -867,20 +862,16 @@ fn row(args: &[String]) {
 }
 
 fn solve7(state: Option<&str>, args: &[String]) {
+    let g = anycube::cuben::Geometry::new(7);
+    let mut facelets = given_on(&g, state, args);
+    let p = params7(args);
+    if already_solved(g.is_solved(&facelets)) {
+        return;
+    }
     let t0 = Instant::now();
     let solver = anycube::solver7::Solver7::load();
-    let g = &solver.s7.g;
-    let mut facelets = match state {
-        Some(s) => g.from_string(s).unwrap_or_else(|e| fail(&e)),
-        None => {
-            let moves = g.parse_moves(&move_text(args)).unwrap_or_else(|e| fail(&e));
-            let mut f = g.solved();
-            g.apply_seq(&mut f, &moves);
-            f
-        }
-    };
     let t1 = Instant::now();
-    match solver.solve(&facelets, &params7(args)) {
+    match solver.solve(&facelets, &p) {
         Ok(sol) => {
             g.apply_seq(&mut facelets, &sol.moves.iter().map(|&m| m as usize).collect::<Vec<_>>());
             if !g.is_solved(&facelets) {
@@ -1007,10 +998,14 @@ fn solve3(cube: &Cube, state: Option<&str>, args: &[String]) {
 }
 
 fn solve4(cube: &Cube, state: Option<&str>, args: &[String]) {
+    let p = params(args);
+    if already_solved(cube.is_solved()) {
+        return;
+    }
     let t0 = Instant::now();
     let solver = Solver::new();
     let t1 = Instant::now();
-    match solver.solve(cube, &params(args)) {
+    match solver.solve(cube, &p) {
         Ok(sol) => {
             check_solution(4, state, args, &format_moves(&sol.moves));
             println!("{}", format_moves(&sol.moves));

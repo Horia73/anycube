@@ -152,9 +152,21 @@ fn the_centre_search_requires_at_least_one_continuation() {
 }
 
 #[test]
-fn cancelled_turns_on_a_five_do_not_start_the_search() {
-    let out = anycube(&["solve", "--size", "5", "Rw U U' Rw'"]);
-    assert!(out.status.success());
-    assert_eq!(out.stdout, b"\n");
-    assert!(String::from_utf8_lossy(&out.stderr).contains("already solved"));
+fn cancelled_turns_on_larger_cubes_do_not_start_the_search() {
+    for size in ["4", "5", "6", "7", "8", "9", "13"] {
+        let out = anycube(&["solve", "--size", size, "Rw U U' Rw'"]);
+        assert!(out.status.success(), "size {size}");
+        assert_eq!(out.stdout, b"\n");
+        assert!(String::from_utf8_lossy(&out.stderr).contains("already solved"));
+    }
+}
+
+#[test]
+fn the_larger_cubes_validate_pairing_depth_before_loading_tables() {
+    for (size, flag) in [("6", "--p-entry"), ("7", "--p-entry"), ("7", "--inner-p-entry")] {
+        let out = anycube(&["solve", "--size", size, "Rw Rw'", flag, "3"]);
+        assert!(!out.status.success());
+        assert!(out.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&out.stderr).contains(flag));
+    }
 }
