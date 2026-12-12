@@ -1,7 +1,10 @@
 """Alternate two release builds of anycube on batches of four 5x5 scrambles.
 
 Run in the repository with prebuilt tables. Both bench5 processes verify all
-their answers. Stop at the first difference in the words or phase lengths.
+their answers. Stop at the first difference in the words or phase lengths
+unless --allow-changes is set. In that case record both lengths and replay
+the new words with the old binary after timing finishes. Use --keep-best
+to save the shorter answer per scramble in the format of anycube verify.
 """
 import argparse
 import csv
@@ -48,29 +51,57 @@ def main():
     parser.add_argument("scrambles", type=Path)
     parser.add_argument("out", type=Path)
     parser.add_argument("--limit", type=int)
+    parser.add_argument("--allow-changes", action="store_true")
+    parser.add_argument("--keep-best", type=Path, metavar="PATH")
     args = parser.parse_args()
+    if args.keep_best and args.keep_best.resolve() in {args.scrambles.resolve(), args.out.resolve()}:
+        parser.error("--keep-best must be a separate file")
     lines = [s for s in args.scrambles.read_text().splitlines() if s.strip()][:args.limit]
     if not lines:
         parser.error("Provide at least one scramble")
     data = []
+    lengths = []
+    replay = []
+    winners = []
     names = ["wall_ms", "cpu_ms", "centres_cpu_ms", "phase_c_cpu_ms"]
     with tempfile.TemporaryDirectory() as tmp, args.out.open("w", newline="") as out:
         src = Path(tmp) / "batch.txt"
         dst = Path(tmp) / "answers.tsv"
         write = csv.writer(out, delimiter="\t", lineterminator="\n").writerow
-        write(["case", "first", "moves"] + [f"{b}_{k}" for b in ["old", "new"] for k in names])
+        moves = ["old_moves", "new_moves"] if args.allow_changes else ["moves"]
+        write(["case", "first"] + moves + [f"{b}_{k}" for b in ["old", "new"] for k in names])
         for start in range(0, len(lines), 4):
             src.write_text("\n".join(lines[start:start + 4]) + "\n")
             order = ["old", "new"] if start % 8 == 0 else ["new", "old"]
             binaries = {"old": args.baseline, "new": args.candidate}
             results = {b: list(measure(binaries[b], src, dst)) for b in order}
             for i, ((a, old), (b, new)) in enumerate(zip(results["old"], results["new"])):
-                if a != b:
+                if not args.allow_changes and a != b:
                     raise ValueError(f"Different solutions at case {start + i}: {a}, {b}")
                 data.append(old + new)
-                write([start + i, order[0], a[1]] + data[-1])
+                pair = [int(a[1]), int(b[1])]
+                lengths.append(pair)
+                scramble = lines[start + i]
+                replay.append(f"{scramble}\t{b[2]}\n")
+                if args.keep_best:
+                    winner = b if pair[1] < pair[0] else a
+                    winners.append(f"{scramble}\t{winner[2]}\n")
+                write([start + i, order[0]] + pair[:len(moves)] + data[-1])
             out.flush()
-            print(f"{len(data)} identical solutions", flush=True)
+            print(f"{len(data)} paired solutions", flush=True)
+        if args.allow_changes:
+            src.write_text("".join(replay))
+            subprocess.run([args.baseline, "verify", "--size", "5", src], check=True)
+            old, new = map(statistics.mean, zip(*lengths))
+            won = sum(a > b for a, b in lengths)
+            lost = sum(a < b for a, b in lengths)
+            print(f"moves {old:.3f} -> {new:.3f} ({new / old - 1:+.2%})")
+            print(f"shorter {won}, equal {len(data) - won - lost}, longer {lost}")
+        if args.keep_best:
+            src.write_text("".join(winners))
+            subprocess.run([args.baseline, "verify", "--size", "5", src], check=True)
+            args.keep_best.write_text(src.read_text())
+            print(f"best of both {statistics.mean(map(min, lengths)):.3f} moves")
     means = list(map(statistics.mean, zip(*data)))
     for k, old, new in zip(names, means, means[len(names):]):
         print(f"{k} {old:.1f} -> {new:.1f} ({new / old - 1:+.1%})")
