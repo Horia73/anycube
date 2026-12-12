@@ -145,6 +145,8 @@ What keeps the solutions short:
 
 - Centres (`src/stage5.rs`): the R/L centres go to the R and L faces with all
   36 moves, then an exact table puts the U/D and F/B centres on their axes.
+  Several shortest paths in that table can give the edge search
+  different positions at the same cost. Normal mode tries up to eight.
   Staging all centres in one step (`src/centres5.rs`) is exact and shorter,
   15 moves against 17 on the one cube measured, but took 340 s for it.
 - Edges (`src/edges5.rs`), three phases:

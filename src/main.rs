@@ -906,6 +906,10 @@ fn params5(args: &[String]) -> anycube::solver5::Params5 {
         staged: num("--staged", d.staged),
         stage_extra: num("--extra", d.stage_extra),
         stage_budget: num("--a-budget", d.stage_budget as usize) as u64,
+        b_choices: match num("--b-choices", d.b_choices) {
+            0 => fail("--b-choices must be positive"),
+            n => n,
+        },
         joint_extra: match opt(args, "--joint") {
             None => d.joint_extra,
             Some("off") => None,

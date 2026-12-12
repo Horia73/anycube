@@ -34,6 +34,8 @@ pub struct Params5 {
     /// shortest and the next; 0 for no limit. A length that does not fit
     /// is searched in part.
     pub stage_budget: u64,
+    /// Number of distinct shortest phase-B continuations per phase-A result.
+    pub b_choices: usize,
     /// Stage the centres in one step as well, searching this many lengths
     /// past the shortest staging. Exact but takes minutes; off in every mode.
     pub joint_extra: Option<usize>,
@@ -64,6 +66,7 @@ impl Params5 {
             staged: 400,
             stage_extra: 2,
             stage_budget: 50_000,
+            b_choices: 1,
             joint_extra: None,
             labellings: 8,
             p_entry: 0,
@@ -84,6 +87,7 @@ impl Params5 {
             staged: 1200,
             stage_extra: 3,
             stage_budget: 250_000,
+            b_choices: 8,
             joint_extra: None,
             labellings: 16,
             p_entry: 2,
@@ -100,7 +104,7 @@ impl Params5 {
     /// The edge search used as a step of larger cubes has its own cost
     /// trade-off. Keep its original P roots and finishing effort.
     pub(crate) fn embedded() -> Params5 {
-        Params5 { p_entry: 0, deeper: vec![(12, 30), (13, 8)], ..Self::normal() }
+        Params5 { b_choices: 1, p_entry: 0, deeper: vec![(12, 30), (13, 8)], ..Self::normal() }
     }
 
     /// As long as it takes.
@@ -109,6 +113,7 @@ impl Params5 {
             staged: 4000,
             stage_extra: 3,
             stage_budget: 2_500_000,
+            b_choices: 8,
             joint_extra: None,
             labellings: 16,
             p_entry: 2,
@@ -295,7 +300,9 @@ impl Solver5 {
         let per_cube = (p.staged / cubes.len()).max(8);
         let mut staged: Vec<(usize, Staged)> = Vec::new();
         for (root, (facelets, _)) in cubes.iter().enumerate() {
-            let found = self.stage.stage(facelets, p.stage_extra, 100_000, per_cube, p.stage_budget, until(0.15))?;
+            let found = self.stage.stage_with_choices(
+                facelets, p.stage_extra, 100_000, (per_cube, p.b_choices), p.stage_budget, until(0.15),
+            )?;
             staged.extend(found.into_iter().map(|s| (root, s)));
         }
         lap("centres", staged.len(), staged.iter().map(|s| s.1.moves.len()).min().unwrap_or(0));

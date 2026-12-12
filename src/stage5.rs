@@ -379,21 +379,50 @@ impl Stage5 {
         (x * N_UD + t) * 2 + c.c4.wing_parity() as usize
     }
 
-    /// An optimal phase-B solution, by walking down the exact table.
-    fn solve_b(&self, c: &Cube5) -> Vec<u8> {
-        let mut idx = self.b_index(c);
-        let mut out = Vec::new();
-        while self.b[idx] > 0 {
-            let (x, t, p) = (idx / 2 / N_UD, idx / 2 % N_UD, idx % 2);
-            let next = B_MOVES.iter().enumerate().find_map(|(k, &m)| {
-                let j = (self.x_mv[x][k] as usize * N_UD + self.t_mv[t][k] as usize) * 2 + (p ^ flips_parity(m) as usize);
-                (self.b[j] + 1 == self.b[idx]).then_some((m, j))
-            });
-            let (m, j) = next.expect("the phase-B table is consistent");
-            out.push(m);
-            idx = j;
+    #[inline]
+    fn b_next(&self, idx: usize, k: usize) -> usize {
+        let (x, t, p) = (idx / 2 / N_UD, idx / 2 % N_UD, idx % 2);
+        (self.x_mv[x][k] as usize * N_UD + self.t_mv[t][k] as usize) * 2 + (p ^ flips_parity(B_MOVES[k]) as usize)
+    }
+
+    /// Keep the original descent first, then other shortest paths that
+    /// leave different full cubes for the edge search. The table already
+    /// fixes the length, so only moves decreasing its distance are needed.
+    fn b_choices(&self, cube: &Cube5, limit: usize) -> Vec<(Cube5, Vec<u8>)> {
+        let idx = self.b_index(cube);
+        let first = self.b_descent(idx);
+        let mut end = *cube;
+        end.apply_seq(&first);
+        let mut pool = vec![(end, first)];
+        if limit > 1 {
+            self.more_b(cube, idx, &mut Vec::with_capacity(self.b[idx] as usize), limit, &mut pool);
         }
-        out
+        pool
+    }
+
+    fn more_b(&self, cube: &Cube5, idx: usize, path: &mut Vec<u8>, limit: usize, pool: &mut Vec<(Cube5, Vec<u8>)>) {
+        if self.b[idx] == 0 {
+            let mut end = *cube;
+            end.apply_seq(path);
+            if pool.iter().all(|(other, _)| *other != end) {
+                pool.push((end, path.clone()));
+            }
+            return;
+        }
+        for (k, &m) in B_MOVES.iter().enumerate() {
+            if path.last().is_some_and(|&last| skip_move(last, m)) {
+                continue;
+            }
+            let next = self.b_next(idx, k);
+            if self.b[next] + 1 == self.b[idx] {
+                path.push(m);
+                self.more_b(cube, next, path, limit, pool);
+                path.pop();
+                if pool.len() >= limit {
+                    break;
+                }
+            }
+        }
     }
 
     /// The shortest ways found to stage the centres of a cube given as 150
@@ -419,6 +448,20 @@ impl Stage5 {
         extra: usize,
         limit: usize,
         keep: usize,
+        budget: u64,
+        deadline: Option<Instant>,
+    ) -> Result<Vec<Staged>, String> {
+        self.stage_with_choices(facelets, extra, limit, (keep, 1), budget, deadline)
+    }
+
+    /// Keep a fixed total number of stagings but allow more than one
+    /// shortest continuation per phase-A result.
+    pub(crate) fn stage_with_choices(
+        &self,
+        facelets: &[u8],
+        extra: usize,
+        limit: usize,
+        (keep, choices): (usize, usize),
         budget: u64,
         deadline: Option<Instant>,
     ) -> Result<Vec<Staged>, String> {
@@ -559,18 +602,29 @@ impl Stage5 {
         let mix = |a: &[u8]| a.iter().fold(0xCBF2_9CE4_8422_2325u64, |h, &m| (h ^ m as u64).wrapping_mul(0x100_0000_01B3));
         all.sort_by_cached_key(|s| (s.0, mix(&s.2), s.1));
         all.truncate(keep);
-        Ok(all
+        // A tie goes to the first continuation of each prefix before any
+        // second ones. If the pool is full, alternatives at its longest
+        // length cannot enter it. Avoid generating them in the first place.
+        let cutoff = if all.len() == keep { all.last().map(|s| s.0) } else { None };
+        let mut staged: Vec<_> = all
             .into_par_iter()
-            .map(|(len, f, a)| {
+            .flat_map_iter(|(len, f, a)| {
                 let (cube, map) = &roots[f];
                 let mut c = *cube;
                 c.apply_seq(&a);
-                let b = self.solve_b(&c);
-                let moves: Vec<u8> = a.iter().chain(b.iter()).map(|&m| map[m as usize] as u8).collect();
-                assert_eq!(moves.len(), len, "phase B is as long as its table said");
-                Staged { moves, len_a: a.len() }
+                let count = if Some(len) == cutoff { 1 } else { choices };
+                self.b_choices(&c, count).into_iter().enumerate().map(move |(order, (_, b))| {
+                    let moves: Vec<u8> = a.iter().chain(&b).map(|&m| map[m as usize] as u8).collect();
+                    assert_eq!(moves.len(), len, "phase B is as long as its table said");
+                    (order, Staged { moves, len_a: a.len() })
+                })
             })
-            .collect())
+            .collect();
+        if choices > 1 {
+            staged.sort_by_key(|(order, s)| (s.moves.len(), *order));
+            staged.truncate(keep);
+        }
+        Ok(staged.into_iter().map(|(_, s)| s).collect())
     }
 
     /// The length of phase B after a phase-A solution.
@@ -698,13 +752,16 @@ impl Stage5 {
     /// sixteen places on U, D, F and B (x orbit, t orbit) and the parity of
     /// the wing permutation.
     pub fn phase_b(&self, x_ud: u32, t_ud: u32, odd: bool) -> Vec<u8> {
-        let mut idx = (self.ranks.rank16[x_ud as usize] as usize * N_UD + self.ranks.rank16[t_ud as usize] as usize) * 2
+        let idx = (self.ranks.rank16[x_ud as usize] as usize * N_UD + self.ranks.rank16[t_ud as usize] as usize) * 2
             + odd as usize;
-        let mut out = Vec::new();
+        self.b_descent(idx)
+    }
+
+    fn b_descent(&self, mut idx: usize) -> Vec<u8> {
+        let mut out = Vec::with_capacity(self.b[idx] as usize);
         while self.b[idx] > 0 {
-            let (x, t, p) = (idx / 2 / N_UD, idx / 2 % N_UD, idx % 2);
             let next = B_MOVES.iter().enumerate().find_map(|(k, &m)| {
-                let j = (self.x_mv[x][k] as usize * N_UD + self.t_mv[t][k] as usize) * 2 + (p ^ flips_parity(m) as usize);
+                let j = self.b_next(idx, k);
                 (self.b[j] + 1 == self.b[idx]).then_some((m, j))
             });
             let (m, j) = next.expect("the phase-B table is consistent");
@@ -883,6 +940,33 @@ mod tests {
             assert_eq!(stage.x_moves.apply(mask), std::array::from_fn(|m| stage.bx.apply(m as u8, mask)));
             assert_eq!(stage.t_moves.apply(mask), std::array::from_fn(|m| stage.bt.apply(m as u8, mask)));
         }
+    }
+
+    #[test]
+    fn equally_short_b_paths_offer_distinct_staged_cubes() {
+        let stage = Stage5::load();
+        let mut cube = Cube5::solved();
+        let mut seed = 121u64;
+        let mut multiple = false;
+        for _ in 0..96 {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+            cube.apply(B_MOVES[(seed >> 32) as usize % B_MOVES.len()]);
+            let choices = stage.b_choices(&cube, 8);
+            let d = stage.b[stage.b_index(&cube)] as usize;
+            assert!((1..=8).contains(&choices.len()));
+            assert_eq!(stage.b_choices(&cube, 1), choices[..1]);
+            assert_eq!(stage.b_choices(&cube, 2), choices[..choices.len().min(2)]);
+            for (i, (end, path)) in choices.iter().enumerate() {
+                let mut after = cube;
+                after.apply_seq(path);
+                assert_eq!(&after, end);
+                assert_eq!(d, path.len());
+                assert!(Stage5::is_staged(end));
+                assert!(choices[..i].iter().all(|(other, _)| other != end));
+            }
+            multiple |= choices.len() > 1;
+        }
+        assert!(multiple);
     }
 
     #[test]

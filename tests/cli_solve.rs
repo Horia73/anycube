@@ -142,3 +142,11 @@ fn phase_p_entry_limit_is_checked_before_search() {
     assert!(bad.stdout.is_empty());
     assert!(String::from_utf8_lossy(&bad.stderr).contains("--p-entry must be 0, 1 or 2"));
 }
+
+#[test]
+fn the_centre_search_requires_at_least_one_continuation() {
+    let bad = anycube(&["solve", "--size", "5", "Rw F", "--b-choices", "0"]);
+    assert!(!bad.status.success());
+    assert!(bad.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&bad.stderr).contains("--b-choices must be positive"));
+}
