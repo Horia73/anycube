@@ -649,6 +649,27 @@ tabel de 4 MB (aceleași drumuri, 10% mai mult timp de procesor); filtrarea
 mutărilor cu tabelele mici twist+felie și flip+felie; la 4x4x4, căutarea
 exactă peste reduceri (−0,2 pentru 5 s în plus).
 
+## 5x5x5, alegerile dintre faze (2026-12-12)
+
+Două drumuri la fel de scurte pentru centre pot lăsa muchiile
+în poziții diferite. Păstrăm până la opt continuări optime ale fazei B
+pentru același început. Limita totală rămâne 1.200 în modul normal.
+La trecerea din C în P încercăm și una sau două mutări care păstrează
+separarea aripilor. [Rezultatele pe faze](bench/choices555-ablation.tsv)
+și [comparația completă](bench/choices555-paired.tsv) sunt pe loturi separate.
+
+Căutarea comună B+C din 11 noiembrie a vizitat 336 de milioane de
+poziții pentru primul cub și a egalat rezultatul în două faze.
+O direcție diferită pentru următorul experiment este să măsurăm
+ce ar putea câștiga o rețea care alege continuările după A. Pentru
+fiecare cub, împărțim continuările B în loturi disjuncte. Rezolvăm
+fiecare lot până la capăt și păstrăm traseele care au câștigat.
+Le reintroducem apoi în căutarea obișnuită, înlocuind tot atâtea
+trasee din cele 1.200, după modelul `--audit-c`. Câștigul care rămâne
+la buget fix ne spune cât merită să investim în această selecție.
+Pentru antrenare și evaluare separăm cuburile inițiale, inclusiv
+toate orientările aceluiași cub.
+
 ## Despre tabelele lui dwalton76
 
 Pentru 4x4x4 are opt tabele cu între 840 și 5,9 milioane de rânduri, ca text:

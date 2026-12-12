@@ -3908,3 +3908,111 @@ With `baseline` and `a` pointing to the two binaries, use the generated
 ```sh
 python3 bench/compare-five.py "$baseline" "$a" /tmp/late5.txt /tmp/ordinary555-paired.tsv --limit 96
 ```
+
+## Keeping more ways to finish the 5x5x5 centres and enter edge pairing (2026-12-12)
+
+At the end of the first centre phase, the solver used to follow a
+single shortest path in the table for phase B. Several paths can have
+the same length and leave different wing positions. Normal and full
+modes now consider up to eight distinct outcomes per prefix. They share
+the same total pool as before. At equal length each prefix gets a
+first choice before any gets a second.
+
+At the end of phase C a split can have too few edge classes available
+for pairing in either frame. The solver can now turn U or D a quarter
+turn before committing to the restricted moves of P. On the first
+2048 splits another split-preserving move may precede the quarter
+turn. These turns count towards the total. The solver still tries
+direct pairing.
+
+Two blocked Bloom filters screen branches seven and eight moves from
+the end of phase A. A miss rules out the branch. A hit allows the rest
+of the search to check it. Fewer visited positions change how much of
+a level fits the budget. The normal preset now uses 250,000 positions
+per sampled level. It deepens four 3x3x3 endings to depth 13 instead
+of eight. [Search controls](../docs/search-flags.md#5x5x5) include
+separate switches for the centre and edge changes.
+
+### Which choices helped in development?
+
+Each comparison keeps all other settings fixed on identical inputs.
+Lengths count outer block turns. All inputs have 250 random turns.
+The [development cases](choices555-ablation.tsv) give the shortest
+cumulative length at each phase, which can come from different paths.
+The last column of each group is the length of the returned solution.
+
+| Change | Seed | Cubes | Before | After | Shorter | Equal | Longer |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Direct pairing to two entry moves, one B choice | 19852026 | 80 | 67.400 | 67.1125 | 18 | 59 | 3 |
+| One to eight B choices, two entry moves | 881205 | 40 | 67.200 | 66.550 | 20 | 17 | 3 |
+
+On the 40 positions, both searches averaged 16.675 for their shortest
+staging. The shortest total through C fell from 23.275 to 22.775 and
+the shortest reduction from 49.60 to 49.05. Two further trials on that
+sample did not enter the presets.
+Allowing a further move in B gave the same 66.550 mean. With a single
+B choice, trying up to three entry turns on the first 128 splits and
+two on the first 4096 gave 67.075.
+
+To repeat the two comparisons, generate the indicated number of scrambles
+with the seeds above and run `bench5` on each file twice. For the first
+use `--b-choices 1` with `--p-entry 0` and `--p-entry 2`. For the second,
+use `--p-entry 2` with `--b-choices 1` and `--b-choices 8`.
+
+### Fresh positions
+
+Two separate samples each compared the previous normal preset at
+`fbf710a` with a release build on 200 fresh 250-turn scrambles.
+[The first sample](entry555-paired.tsv), seed 57121981, tested
+`89b72dd` before the new B choices. Mean elapsed time fell from 646.3 to
+529.8 ms and mean length from 67.420 to 67.185. The second sample below tests
+all changes together. Use the same-input comparison above to isolate
+the effect of extra B choices.
+
+[The second sample](choices555-paired.tsv), seed 713611, tested
+`92ea862`. Both experiments used an Apple M1 Pro with 16 GB of RAM,
+release builds with `--locked --no-default-features` and prebuilt tables.
+The binaries ran in alternating order by groups of four. Time excludes
+loading. CPU sums the five phase timers with `CUBE5_TRACE=1`. The
+intervals resample 25 paired blocks of eight, 5,000 times with seed 1411.
+
+| Mean per solve | Previous | New | Decrease | Bootstrap 95% interval |
+|---|---:|---:|---:|---:|
+| Moves (OBTM) | 67.175 | 66.595 | 0.86% | 0.65% to 1.07% |
+| Elapsed ms | 605.6 | 486.9 | 19.60% | 17.69% to 21.48% |
+| CPU ms | 4747.8 | 3653.8 | 23.04% | 21.05% to 24.94% |
+| Centres CPU ms | 1171.8 | 674.4 | 42.44% | 37.23% to 47.52% |
+
+94 solutions were shorter, 79 tied and 27 were longer. The
+largest improvement was 4 moves and the largest loss was 2.
+Median elapsed time went from 589 to 482.5 ms and the 95th percentile
+from 789 to 659 ms. The target of a 10% reduction in moves on these
+positions is about 60.46 moves.
+
+Both runs checked every solution on stickers. The previous binary
+also replayed every new word. Keeping the better word from the two
+runs averaged 66.435 moves and requires both searches. The optional
+`--keep-best` file contains those verified scramble and solution pairs.
+
+```sh
+"$old" scrambles --size 5 --count 200 --length 250 --seed 713611 > /tmp/choices555.txt
+python3 bench/compare-five.py "$old" "$new" /tmp/choices555.txt /tmp/choices555-paired.tsv \
+  --allow-changes --keep-best /tmp/choices555-best.tsv
+"$old" verify --size 5 /tmp/choices555-best.tsv
+```
+
+### Controls
+
+With direct pairing, one B choice and whole centre levels
+(`--mode fast --extra 1 --a-budget 0`), all moves and phase lengths
+matched the previous build on the first 12 cases of seed 881205.
+The release build also reproduced the eight-choice prototype on all
+40 of that seed. The first case gave the same word with one thread.
+The new filter file took about 10 s to regenerate here. Two independent
+generations matched byte for byte.
+
+The 5x5x5 stages embedded in larger solvers keep one B choice, direct
+P entry and their previous finishing effort. The first cases of
+`scrambles666-100.txt`, `scrambles777-100.txt` and `scrambles888-20.txt`
+retained their previous words and phase lengths (106, 152 and 224 moves).
+These checks cover shared paths only.
