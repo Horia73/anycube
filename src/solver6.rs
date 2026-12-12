@@ -937,7 +937,7 @@ pub struct Params6 {
     pub tries: usize,
     /// Wing splits of each staging that are taken through step 3.
     pub splits: usize,
-    /// With 0, choose the first colour pair in one shared search.
+    /// With 0, choose the first colour pair and axis in one search.
     /// With 1 to 6, run that many separate searches with the cube held
     /// differently. The 6x6x6 has no fixed centres, so any pair of
     /// opposite colours can lie on any axis.

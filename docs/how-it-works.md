@@ -181,9 +181,10 @@ What keeps the solutions short:
 ## 6x6x6 and 7x7x7
 
 The 6x6x6 has no fixed centres. Normal mode lets the first search
-choose which opposite colours to treat as R and L. It renames the
-colours while keeping the physical turns in the original frame.
-The last centre step distributes the shortest prefixes across
+choose a pair of opposite colours and an axis for that pair. The nine
+starts share a beam. Each result keeps its frame so the solver can
+translate the turns back to the original cube. The last centre step
+distributes the shortest prefixes across
 up to six beam searches. Each candidate enters at the level given by
 its cost relative to the cheapest in its group. The resulting staged
 cubes compete again when the solver splits the inner wings.

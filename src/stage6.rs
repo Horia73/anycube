@@ -358,23 +358,29 @@ impl Stage6 {
     /// `stage_steps` with the widths of the steps given one by one.
     pub fn stage_wide(&self, s5: &Stage5, facelets: &[u8], wide: &Wide, steps: std::ops::Range<usize>) -> Vec<Staged6> {
         let start = Staged6 { moves: Vec::new(), lens: [0; 3] };
-        self.stage_from(s5, vec![(start, facelets.to_vec())], wide, steps).into_iter().map(|c| c.0).collect()
+        self.stage_from(s5, vec![(start, facelets.to_vec(), 0)], wide, steps).into_iter().map(|c| c.0).collect()
     }
 
-    /// The 6x6x6 has no fixed centres. Name any colour pair R/L and
-    /// let the first search choose among the three possibilities. Only
-    /// names change, so the resulting turns need no translation.
+    /// On a 6x6x6 any opposite colour pair can go to any physical
+    /// axis. Carry the coordinate frame through the three centre steps,
+    /// then undo the rotation on both the moves and the resulting cube.
+    /// The independent renaming of colours leaves physical moves alone.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn stage_colours(&self, s5: &Stage5, f: &[u8], wide: &Wide) -> Vec<(Vec<u8>, Vec<u8>)> {
-        let cubes: Vec<_> = self.g.holds().iter().take(3).map(|turns| {
+        let frames: [&[usize]; 3] = [&[], &[1], &[2]];
+        let mut cubes = Vec::new();
+        for turns in self.g.holds().iter().take(3) {
             let map = self.g.frame_moves(turns);
             let mut name = [0; 6];
             for i in 0..6 {
                 name[map[3 * i] / 3] = i as u8;
             }
-            (f.iter().map(|&c| name[c as usize]).collect::<Vec<_>>(), 0)
-        }).collect();
-        let paths = self.rows(0, &cubes, 60_000, wide.first.max(wide.width).saturating_mul(4), 1);
+            let renamed: Vec<_> = f.iter().map(|&c| name[c as usize]).collect();
+            for frame in frames {
+                cubes.push((self.g.turned(&renamed, frame), 0));
+            }
+        }
+        let paths = self.rows(0, &cubes, 80_000, wide.first.max(wide.width).saturating_mul(8), 1);
         let mut starts = Vec::new();
         let mut seen = std::collections::HashSet::new();
         for (root, moves) in paths {
@@ -383,18 +389,28 @@ impl Stage6 {
                 self.g.apply(&mut cube, m as usize);
             }
             if seen.insert(cube.clone()) {
-                starts.push((Staged6 { lens: [moves.len(), 0, 0], moves }, cube));
-                if starts.len() == wide.width {
-                    break;
-                }
+                starts.push((Staged6 { lens: [moves.len(), 0, 0], moves }, cube, root % frames.len()));
             }
         }
-        self.stage_from(s5, starts, wide, 1..3).into_iter().map(|(st, cube)| (st.moves, cube)).collect()
+        // Rank by the prefix plus a bound for the outer R/L centres.
+        starts.sort_by_cached_key(|(st, cube, _)| {
+            let ahead = s5.a_close(self.mask(X_OUT, cube, 1), self.mask(OBL_A, cube, 1));
+            (st.moves.len() + ahead as usize, st.moves.len())
+        });
+        starts.truncate(wide.width);
+        self.stage_from(s5, starts, wide, 1..3).into_iter().map(|(st, cube, frame)| {
+            let turns = frames[frame];
+            let map = self.g.frame_moves(turns);
+            let moves = st.moves.into_iter().map(|m| map[m as usize] as u8).collect();
+            // Each frame is the identity or one quarter turn. Its inverse
+            // also renames colours so the next phase sees staged axes.
+            (moves, self.g.held(&cube, &turns.repeat(3)))
+        }).collect()
     }
 
     fn stage_from(
-        &self, s5: &Stage5, mut cands: Vec<(Staged6, Vec<u8>)>, wide: &Wide, steps: std::ops::Range<usize>,
-    ) -> Vec<(Staged6, Vec<u8>)> {
+        &self, s5: &Stage5, mut cands: Vec<(Staged6, Vec<u8>, usize)>, wide: &Wide, steps: std::ops::Range<usize>,
+    ) -> Vec<(Staged6, Vec<u8>, usize)> {
         let width = wide.width;
         let whole = steps.end == 3;
         for step in steps {
@@ -409,7 +425,7 @@ impl Stage6 {
                 let found: Vec<_> = (0..groups).into_par_iter().map(|j| {
                     let least = cands[j].0.moves.len();
                     let roots: Vec<_> = cands.iter().skip(j).step_by(groups)
-                        .map(|(c, f)| (self.root34(f), c.moves.len() - least)).collect();
+                        .map(|(c, f, _)| (self.root34(f), c.moves.len() - least)).collect();
                     self.step3(s5, &roots, width, wide.beam)
                 }).collect();
                 let mut by_root = vec![Vec::new(); cands.len()];
@@ -421,19 +437,19 @@ impl Stage6 {
                 by_root
             } else {
                 let cap = if step == 0 { wide.first.max(width) } else { width };
-                cands.par_iter().map(|(_, f)| self.step(s5, step, f, cap)).collect()
+                cands.par_iter().map(|(_, f, _)| self.step(s5, step, f, cap)).collect()
             };
-            let mut next: Vec<(Staged6, Vec<u8>)> = cands
+            let mut next: Vec<(Staged6, Vec<u8>, usize)> = cands
                 .par_iter()
                 .zip(found)
-                .flat_map_iter(|((c, f), sols)| {
+                .flat_map_iter(|((c, f, frame), sols)| {
                     sols.into_iter().map(move |sol| {
                         let mut f2 = f.clone();
                         self.g.apply_seq(&mut f2, &sol.iter().map(|&m| m as usize).collect::<Vec<_>>());
                         let mut c2 = c.clone();
                         c2.lens[step] = sol.len();
                         c2.moves.extend(sol);
-                        (c2, f2)
+                        (c2, f2, *frame)
                     })
                 })
                 .collect();
