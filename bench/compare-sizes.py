@@ -51,13 +51,20 @@ def compare(args, size, count, tmp, out):
     if any(b is not None and (size < 8 or b < 1) for b in beams.values()):
         raise ValueError("Beam overrides require size >= 8 and a positive width")
     seed = args.seed + size
+    requested = count + int(args.warm_up)
     scrambles = output(
         args.old, "scrambles", "--size", str(size), "--seed", str(seed),
-        "--count", str(count), "--length", str(50 * size)
+        "--count", str(requested), "--length", str(50 * size)
     ).splitlines()
-    if len(scrambles) != count:
+    if len(scrambles) != requested:
         raise ValueError("Missing scrambles")
     src, dest = tmp / "batch.txt", tmp / "solutions.tsv"
+    if args.warm_up:
+        # Keep all measured scramble indices stable when warming up.
+        src.write_text(scrambles.pop() + "\n")
+        for key in ("old", "new"):
+            if len(measure(getattr(args, key), size, src, dest, beams[key])) != 1:
+                raise ValueError(f"Missing warm-up result for {key}")
     data = []
     batch = 4 if size < 8 else 2 if size < 10 else 1
     for start in range(0, count, batch):
@@ -97,6 +104,7 @@ def main():
     parser.add_argument("--seed", type=int, default=8542200)
     parser.add_argument("--old-beam", type=int, help="Override the baseline staging beam for sizes >= 8")
     parser.add_argument("--new-beam", type=int, help="Override the candidate staging beam for sizes >= 8")
+    parser.add_argument("--warm-up", action="store_true", help="Solve one extra scramble per binary before timing each size")
     parser.add_argument("--same-words", action="store_true", help="Require identical move sequences in a speed comparison")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp, args.output.open("x", newline="", buffering=1) as stream:

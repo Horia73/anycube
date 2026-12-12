@@ -47,6 +47,16 @@ def measure(binary, source, result):
         yield (lengths, total, answer), [int(wall), sum(times.values()), times["centres"], times["phase C"]]
 
 
+def verify(binary, src, words):
+    src.write_text("".join(words))
+    check = subprocess.run(
+        [binary, "verify", "--size", "5", src], stdout=subprocess.PIPE, text=True, check=True
+    ).stdout
+    if not check.startswith(f"{len(words)} of {len(words)} solved,"):
+        raise ValueError(check)
+    print(check, end="")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("baseline")
@@ -54,6 +64,7 @@ def main():
     parser.add_argument("scrambles", type=Path)
     parser.add_argument("out", type=Path)
     parser.add_argument("--limit", type=int)
+    parser.add_argument("--warm-up", action="store_true", help="Run the first scramble once per binary before timing")
     parser.add_argument("--allow-changes", action="store_true")
     parser.add_argument("--keep-best", type=Path, metavar="PATH")
     args = parser.parse_args()
@@ -70,6 +81,10 @@ def main():
     with tempfile.TemporaryDirectory() as tmp, args.out.open("w", newline="") as out:
         src = Path(tmp) / "batch.txt"
         dst = Path(tmp) / "answers.tsv"
+        if args.warm_up:
+            src.write_text(lines[0] + "\n")
+            for binary in (args.baseline, args.candidate):
+                list(measure(binary, src, dst))
         write = csv.writer(out, delimiter="\t", lineterminator="\n").writerow
         moves = ["old_moves", "new_moves"] if args.allow_changes else ["moves"]
         write(["case", "first"] + moves + [f"{b}_{k}" for b in ["old", "new"] for k in names])
@@ -93,16 +108,14 @@ def main():
             out.flush()
             print(f"{len(data)} paired solutions", flush=True)
         if args.allow_changes:
-            src.write_text("".join(replay))
-            subprocess.run([args.baseline, "verify", "--size", "5", src], check=True)
+            verify(args.baseline, src, replay)
             old, new = map(statistics.mean, zip(*lengths))
             won = sum(a > b for a, b in lengths)
             lost = sum(a < b for a, b in lengths)
             print(f"moves {old:.3f} -> {new:.3f} ({new / old - 1:+.2%})")
             print(f"shorter {won}, equal {len(data) - won - lost}, longer {lost}")
         if args.keep_best:
-            src.write_text("".join(winners))
-            subprocess.run([args.baseline, "verify", "--size", "5", src], check=True)
+            verify(args.baseline, src, winners)
             args.keep_best.write_text(src.read_text())
             print(f"best of both {statistics.mean(map(min, lengths)):.3f} moves")
     means = list(map(statistics.mean, zip(*data)))
