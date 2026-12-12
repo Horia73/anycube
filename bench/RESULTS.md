@@ -4176,3 +4176,31 @@ candidate binary twice and override the width on each side.
 ```sh
 python3 bench/compare-sizes.py "$new" "$new" widths.tsv --old-beam 100000 --new-beam 50000 8:8 9:6 10:4
 ```
+
+### Sorting long rows with six moving orbits
+
+A step that aligns two more columns with a reference column only
+changes up to six of the 48 orbit masks in a node. Sorting those six
+in their original order preserves comparisons and duplicate detection.
+The hash used to sample ties still sees the full node. Scoring a child
+also reuses the table indices computed for prefetch.
+
+We compared `ba82055` with `0ff85e7` on [11 cases from the second
+round](long-row-compact.tsv). All 11 move sequences were identical
+and replayed successfully. Elapsed times include the full solve with
+cached tables. The earlier baseline comparison above predates this
+change. The timings belong to different runs, so we report them separately.
+
+| Size | Cases | Turns in both | Previous s | Compact s | Change |
+|---|---:|---:|---:|---:|---:|
+| 10 | 4 | 384.500 | 5.819 | 5.006 | -13.98% |
+| 13 | 4 | 686.000 | 11.975 | 11.490 | -4.05% |
+| 17 | 3 | 1226.000 | 23.740 | 23.703 | -0.16% |
+
+Nine of the eleven cases were faster. The difference on size 17
+was only 37 ms on a solve of nearly 24 s, too small to separate
+from ordinary timing variation on three cases.
+
+```sh
+python3 bench/compare-sizes.py "$previous" "$compact" compact.tsv --same-words --seed 8545200 10:4 13:4 17:3
+```
