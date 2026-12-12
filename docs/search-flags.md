@@ -32,7 +32,7 @@ only for a solution of 18 or fewer.
 | `--extra` | 2 | 3 | 3 | lengths of the first centre phase searched past its shortest |
 | `--a-budget` | 50000 | 250000 | 2500000 | positions each of those lengths may take from the second on; a length that does not fit is searched in part; 0 is no limit |
 | `--b-choices` | 1 | 8 | 8 | distinct shortest centre continuations considered per phase-A result |
-| `--b-insert` | 0 | 128 | 0 | number of short centre paths considered for an extra outer turn during B |
+| `--b-insert` | 0 | 0 | 0 | number of short centre paths considered for an extra outer turn during B |
 | `--labellings` | 8 | 16 | 16 | ways of splitting the wings tried per staging |
 | `--c-keep` | 2000 | 20000 | 20000 | results phase C aims for |
 | `--p-entry` | 0 | 2 | 2 | extra turns allowed between the wing split and the restricted moves of P (0, 1 or 2) |
@@ -50,10 +50,10 @@ second.
 
 On up to `--b-insert` of the cheapest paths with a nonempty phase B,
 the solver also tries one R or L turn at each distinct insertion point
-in B's frame. These extra paths enter the wing search alongside the
-ordinary ones. The turn counts towards the length of B. Individual
-solutions can get longer when the new paths displace other candidates
-later in the search. Use `--b-insert 0 --deeper 12:30,13:4` to restore
+in B's frame. This experiment is off by default. Try `--b-insert 128`
+to add those paths to the ordinary wing search. The turn counts as
+part of B. Individual solutions can get longer when the new paths
+displace other candidates later in the search. Use `--b-insert 0 --deeper 12:30,13:4` to restore
 the previous normal search.
 
 A split may leave fewer than four edge classes available for pairing.

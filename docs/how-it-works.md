@@ -169,8 +169,8 @@ What keeps the solutions short:
   36 moves, then an exact table puts the U/D and F/B centres on their axes.
   Several shortest paths in that table can give the edge search
   different positions at the same cost. Normal mode tries up to eight.
-  It also tests one extra R or L face turn during the second phase
-  on a limited number of short paths. These turns preserve the centre
+  With `--b-insert N` the solver tests one extra R or L face turn during
+  the second phase on up to N short paths. These turns preserve the centre
   axes and wing parity. They can change the wings before the last wide
   turn, opening up different ways to split them in phase C.
   Staging all centres in one step (`src/centres5.rs`) is exact and shorter,

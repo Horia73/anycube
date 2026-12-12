@@ -91,7 +91,7 @@ impl Params5 {
             stage_extra: 3,
             stage_budget: 250_000,
             b_choices: 8,
-            b_insert: 128,
+            b_insert: 0,
             joint_extra: None,
             labellings: 16,
             p_entry: 2,
