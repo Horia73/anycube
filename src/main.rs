@@ -563,6 +563,7 @@ fn solve6(state: Option<&str>, args: &[String]) {
 
 /// Sizes from 8 up: the general solver.
 fn solven(size: usize, state: Option<&str>, args: &[String]) {
+    let params = staging(args);
     let g = anycube::cuben::Geometry::new(size);
     let mut facelets = given_on(&g, state, args);
     if already_solved(g.is_solved(&facelets)) {
@@ -570,7 +571,7 @@ fn solven(size: usize, state: Option<&str>, args: &[String]) {
     }
     let t0 = Instant::now();
     let mut solver = anycube::nnn::SolverN::load();
-    solver.staging = staging(args, &solver.staging);
+    solver.staging = params;
     let t1 = Instant::now();
     match solver.solve(&g, &facelets) {
         Ok(sol) => {
@@ -654,15 +655,23 @@ fn rowtest(args: &[String]) {
     );
 }
 
-/// The general solver on a scramble file of any size from 6 up.
-fn staging(args: &[String], d: &anycube::staging::Staging) -> anycube::staging::Staging {
-    let num = |name: &str, default: usize| opt(args, name).and_then(|s| s.parse().ok()).unwrap_or(default);
+/// Shared centre search options for solve, benchn and stagen.
+fn staging(args: &[String]) -> anycube::staging::Staging {
+    let d = anycube::staging::Staging::normal();
+    let positive = |name: &str, default| match numeric_option(args, name, default) {
+        0 => fail(&format!("{name} must be positive")),
+        n => n,
+    };
     anycube::staging::Staging {
-        width: num("--width", d.width),
-        fan: num("--fan", d.fan),
-        beam: num("--beam", d.beam),
-        axes: num("--axes", d.axes as usize) == 1,
-        more: num("--more", d.more),
+        width: positive("--width", d.width),
+        fan: positive("--fan", d.fan),
+        beam: positive("--beam", d.beam),
+        axes: match numeric_option(args, "--axes", d.axes as usize) {
+            0 => false,
+            1 => true,
+            _ => fail("--axes must be 0 or 1"),
+        },
+        more: numeric_option(args, "--more", d.more),
     }
 }
 
@@ -673,10 +682,11 @@ fn stagen(args: &[String]) {
     let text = std::fs::read_to_string(path).unwrap_or_else(|e| fail(&format!("{}: {}", path, e)));
     let num = |name: &str, default: usize| opt(args, name).and_then(|s| s.parse().ok()).unwrap_or(default);
     let (size, limit) = (num("--size", 8), num("--limit", usize::MAX));
+    let params = staging(args);
     let g = anycube::cuben::Geometry::new(size);
     let t0 = Instant::now();
     let mut solver = anycube::nnn::SolverN::load();
-    solver.staging = staging(args, &solver.staging);
+    solver.staging = params;
     eprintln!("tables ready in {:.2} s", t0.elapsed().as_secs_f64());
     let (mut total, mut times, mut n) = (0usize, Vec::new(), 0usize);
     for scr in text.lines().map(str::trim).filter(|l| !l.is_empty()).take(limit) {
@@ -707,10 +717,11 @@ fn benchn(args: &[String]) {
     let text = std::fs::read_to_string(path).unwrap_or_else(|e| fail(&format!("{}: {}", path, e)));
     let num = |name: &str, default: usize| opt(args, name).and_then(|s| s.parse().ok()).unwrap_or(default);
     let (size, limit) = (num("--size", 8), num("--limit", usize::MAX));
+    let params = staging(args);
     let g = anycube::cuben::Geometry::new(size);
     let t0 = Instant::now();
     let mut solver = anycube::nnn::SolverN::load();
-    solver.staging = staging(args, &solver.staging);
+    solver.staging = params;
     eprintln!("tables ready in {:.2} s", t0.elapsed().as_secs_f64());
     let (mut sums, mut times, mut n, mut long_way) = ([0usize; 3], Vec::new(), 0usize, 0usize);
     let mut out = opt(args, "--out").map(|p| {

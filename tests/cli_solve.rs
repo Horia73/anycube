@@ -136,6 +136,19 @@ fn late_turns_use_the_same_cube_as_moves_or_stickers() {
 }
 
 #[test]
+fn large_cube_staging_flags_are_checked_even_on_a_solved_cube() {
+    for (flag, value) in [("--beam", "0"), ("--width", "0"), ("--fan", "0"), ("--axes", "2"), ("--more", "-1")] {
+        let out = anycube(&["solve", "--size", "8", "R R'", flag, value]);
+        assert!(!out.status.success());
+        assert!(out.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&out.stderr).contains(flag));
+    }
+    let out = anycube(&["solve", "--size", "8", "--axes", "0", "--more", "0", "--beam", "50000", "R R'"]);
+    assert!(out.status.success());
+    assert_eq!(out.stdout, b"\n");
+}
+
+#[test]
 fn phase_p_entry_limit_is_checked_before_search() {
     let bad = anycube(&["solve", "--size", "5", "Rw F", "--p-entry", "3"]);
     assert!(!bad.status.success());
