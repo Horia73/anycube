@@ -31,6 +31,7 @@ impl Tail {
             },
         ))
     }
+
     fn visit(
         t: &Tabs,
         words: &mut [u64],
@@ -90,6 +91,20 @@ mod tests {
     use crate::tables::{ct3_mask, ct3_parity, sigma_of};
 
     #[test]
+    fn equivalent_goal_orientations_share_an_address() {
+        let mask = 0x5a_96_3c;
+        for complement in [0x00_ffff, 0xff_00ff, 0xffff_00] {
+            for parity in [0, 1] {
+                assert_eq!(
+                    Tail::address(98_765_432, mask, parity),
+                    Tail::address(98_765_432, mask ^ complement, parity)
+                );
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "uses the cached native 4x4 tables"]
     fn legal_suffixes_into_all_four_orientations_survive() {
         let tabs = Tabs::load();
         let tail = Tail::load(&tabs);
