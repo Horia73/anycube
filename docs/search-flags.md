@@ -79,7 +79,8 @@ sample more of each length, so the presets use smaller budgets.
 | `--n3` | reductions compared by total length | 2000 |
 | `--extra3` | moves past the shortest reduction to keep collecting | 1 |
 | `--first` | longest first phase of the 3x3x3 search tried for every reduction | 11 |
-| `--deeper` | then a longer first phase for the reductions with the shortest totals: `length:count` steps (`all` for every one, `--deeper 0` for none) | 12:64,13:28 |
+| `--deeper` | longer first phases for fewer reductions, in `length:count` steps (`all` for every one, `--deeper 0` for none) | 12:64,13:28 |
+| `--deep-room` | for a limited depth-13 step, prefer short reductions with at least this many moves available for the 3x3x3. Zero restores ordering by total length | 17 (fast and full use 0) |
 | `--split` | search phases 1 and 2 separately, as TPR does | off |
 | `--n1`, `--k1` | with `--split`: phase-1 solutions enumerated and kept | 10000, 500 |
 | `--exact` | node budget (millions) of the exact 3x3x3 search | 0 (off) |

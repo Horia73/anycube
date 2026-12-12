@@ -1084,6 +1084,7 @@ fn params(args: &[String]) -> Params {
         p.time_limit_ms = v as u64;
     }
     p.deeper333 = deeper(args, &p.deeper333);
+    p.deep_room = num("--deep-room").unwrap_or(p.deep_room);
     if let Some(v) = num("--exact-cap") {
         p.exact_cap = v;
     }

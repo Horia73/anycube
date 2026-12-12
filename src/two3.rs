@@ -188,6 +188,24 @@ struct Start {
     node: Node,
 }
 
+/// Select the next reductions against the best *global* total, even if
+/// the reduction that set it has too little room to be selected again.
+fn finish_order(cubes: &[(usize, C3)], found: &[Vec<u8>], count: usize, room: usize) -> (Vec<usize>, usize) {
+    let total = |k: usize| cubes[k].0 + found[k].len();
+    let mut order: Vec<_> = (0..cubes.len()).collect();
+    let best = order.iter().map(|&k| total(k)).min().unwrap_or(0);
+    if room > 0 && count != usize::MAX {
+        // Heuristic: an extra level rarely improves an already short
+        // finish. Try the reductions with the most room first.
+        order.retain(|&k| best.saturating_sub(cubes[k].0) >= room);
+        order.sort_by_key(|&k| (cubes[k].0, total(k), k));
+    } else {
+        order.sort_by_key(|&k| (total(k), k));
+    }
+    order.truncate(count);
+    (order, best)
+}
+
 impl Two3 {
     /// Loads the table of the first phase, building it if it is missing, and the two small
     /// tables of the corners.
@@ -329,6 +347,19 @@ impl Two3 {
         steps: &[(usize, usize)],
         deadline: Option<std::time::Instant>,
     ) -> Vec<Vec<u8>> {
+        self.finish_with_room(t, cubes, first, steps, deadline, 0)
+    }
+
+    /// As `finish`, with optional selection by remaining room at depth 13.
+    pub(crate) fn finish_with_room(
+        &self,
+        t: &T3,
+        cubes: &[(usize, C3)],
+        first: usize,
+        steps: &[(usize, usize)],
+        deadline: Option<std::time::Instant>,
+        deep_room: usize,
+    ) -> Vec<Vec<u8>> {
         let late = || deadline.is_some_and(|d| std::time::Instant::now() > d);
         let quick = |c: &C3| self.solve(t, c, Effort { depth: if late() { 0 } else { first }, variants: 6 });
         let mut found: Vec<Vec<u8>> = if deadline.is_some() {
@@ -350,11 +381,9 @@ impl Two3 {
             if late() {
                 break;
             }
-            let total = |k: usize, found: &[Vec<u8>]| cubes[k].0 + found[k].len();
-            let mut order: Vec<usize> = (0..cubes.len()).collect();
-            order.sort_by_key(|&k| (total(k, &found), k));
-            order.truncate(count);
-            let best = AtomicUsize::new(order.first().map_or(0, |&k| total(k, &found)));
+            let room = if depth == 13 { deep_room } else { 0 };
+            let (order, incumbent) = finish_order(cubes, &found, count, room);
+            let best = AtomicUsize::new(incumbent);
             let deeper: Vec<(usize, Vec<u8>)> = order
                 .par_iter()
                 .filter_map(|&k| {
@@ -913,6 +942,19 @@ impl Job<'_> {
 mod tests {
     use super::*;
     use crate::cube::{parse_moves, Cube};
+
+    #[test]
+    fn room_selection_keeps_the_global_bound_and_ranks_short_reductions_first() {
+        let cubes = [24, 23, 22, 23, 23].map(|n| (n, C3::identity()));
+        let found = [16, 19, 21, 18, 18].map(|n| vec![0; n]);
+        // The incumbent has only 16 turns left. The two 23-turn ties
+        // fit exactly at the boundary, in their original order.
+        assert_eq!(finish_order(&cubes, &found, 3, 17), (vec![2, 3, 4], 40));
+        assert_eq!(finish_order(&cubes, &found, 2, 0), (vec![0, 3], 40));
+        assert_eq!(finish_order(&cubes, &found, 2, 19), (vec![], 40));
+        assert_eq!(finish_order(&cubes, &found, usize::MAX, 17), (vec![0, 3, 4, 1, 2], 40));
+        assert_eq!(finish_order(&[], &[], 28, 17), (vec![], 0));
+    }
 
     #[test]
     fn solves_and_is_never_longer_than_the_search_on_one_core() {

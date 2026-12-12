@@ -159,6 +159,10 @@ What keeps the solutions short:
 - The solver collects thousands of joint-phase endpoints and many reductions,
   and the 3x3x3 stage picks the reduction with the shortest total (about 2
   moves). The most promising reductions get a much deeper 3x3x3 search.
+  In normal mode the depth-12 step ranks them by total length. At
+  depth 13 the solver tries the shortest reductions first and skips
+  those with fewer than 17 moves left to tie the best total. This
+  heuristic can miss improvements. It always keeps the earlier answers.
 - The cube has no fixed centres, so it may end in any of 24 orientations and
   the phases may run along any of 3 axes. All 18 distinct combinations are
   tried; one search serves the three axes.

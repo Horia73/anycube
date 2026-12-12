@@ -32,6 +32,9 @@ pub struct Params {
     /// ... and then, step by step, for the reductions with the shortest totals so far: a
     /// length of first phase and how many of them are searched to it.
     pub deeper333: Vec<(usize, usize)>,
+    /// For a limited depth-13 step, prefer short reductions with at least
+    /// this much room for the 3x3x3. Zero keeps the usual total-length order.
+    pub deep_room: usize,
     /// Reductions to collect; the one with the shortest total wins.
     pub n3: usize,
     /// How many moves past the shortest reduction to keep collecting.
@@ -69,6 +72,7 @@ impl Default for Params {
             k3: 10_000,
             first333: 11,
             deeper333: vec![(12, 64), (13, 28)],
+            deep_room: 17,
             n3: 2000,
             extra3: 1,
             exact_nodes: 0,
@@ -92,6 +96,7 @@ impl Params {
             joint_nodes: 20_000_000,
             first333: 10,
             deeper333: vec![(12, 24)],
+            deep_room: 0,
             n3: 200,
             ..Params::default()
         }
@@ -107,6 +112,7 @@ impl Params {
             exact_nodes: 60_000_000,
             exact_cap: 16,
             deeper333: vec![(12, usize::MAX), (13, 128), (14, 8)],
+            deep_room: 0,
             ..Params::default()
         }
     }
@@ -450,7 +456,8 @@ impl Solver {
         // Pass 1: two-phase search on every reduction, then deeper on the ones that came out
         // best. Past its share of the time limit each takes the first solution it finds.
         let reduced: Vec<(usize, C3)> = items.iter().map(|it| (it.len123, it.c3)).collect();
-        let two = self.two.finish(&self.t3, &reduced, p.first333, &p.deeper333, (p.time_limit_ms > 0).then(|| t_start + limit.mul_f64(0.8)));
+        let deadline = (p.time_limit_ms > 0).then(|| t_start + limit.mul_f64(0.8));
+        let two = self.two.finish_with_room(&self.t3, &reduced, p.first333, &p.deeper333, deadline, p.deep_room);
         let mut best = (usize::MAX, 0usize, Vec::new());
         for (k, sol) in two.iter().enumerate() {
             let total = items[k].len123 + sol.len();
