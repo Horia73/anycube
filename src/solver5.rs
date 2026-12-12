@@ -39,6 +39,8 @@ pub struct Params5 {
     pub joint_extra: Option<usize>,
     /// Labellings (which wing of each pair goes to which half) tried per staging.
     pub labellings: usize,
+    /// Extra turns allowed between splitting the wings and phase P (0, 1 or 2).
+    pub p_entry: usize,
     /// Results each edge phase aims for before the next one starts.
     pub c_keep: usize,
     pub p_keep: usize,
@@ -64,6 +66,7 @@ impl Params5 {
             stage_budget: 50_000,
             joint_extra: None,
             labellings: 8,
+            p_entry: 0,
             c_keep: 2000,
             p_keep: 300,
             e_keep: 50,
@@ -83,14 +86,21 @@ impl Params5 {
             stage_budget: 250_000,
             joint_extra: None,
             labellings: 16,
+            p_entry: 2,
             c_keep: 20000,
             p_keep: 700,
             e_keep: 100,
             pool: 100,
             depth: 11,
-            deeper: vec![(12, 30), (13, 8)],
+            deeper: vec![(12, 30), (13, 4)],
             time_ms: 0,
         }
+    }
+
+    /// The edge search used as a step of larger cubes has its own cost
+    /// trade-off. Keep its original P roots and finishing effort.
+    pub(crate) fn embedded() -> Params5 {
+        Params5 { p_entry: 0, deeper: vec![(12, 30), (13, 8)], ..Self::normal() }
     }
 
     /// As long as it takes.
@@ -101,6 +111,7 @@ impl Params5 {
             stage_budget: 2_500_000,
             joint_extra: None,
             labellings: 16,
+            p_entry: 2,
             c_keep: 20000,
             p_keep: 2000,
             e_keep: 400,
@@ -364,7 +375,7 @@ impl Solver5 {
             }
             lap("phase C", after_c.len(), shortest(&after_c));
             // Phase P, with either of the two other axes turning freely.
-            let found = self.edges.phase_p(&starts_of(&after_c, 2), &limits(p.p_keep, 10, 0.7));
+            let found = self.edges.phase_p_with_entries(&starts_of(&after_c, 2), &limits(p.p_keep, 10, 0.7), p.p_entry);
             let after_p = extend(&after_c, 2, found);
             lap("phase P", after_p.len(), shortest(&after_p));
             if !after_p.is_empty() || after_c.is_empty() || c_keep >= p.c_keep * 512 {

@@ -1011,6 +1011,113 @@ struct CNode {
     t: u32,
 }
 
+/// A short word between the wing split and the restricted moves of P.
+/// Each of the three rows maps pre-turn slots into P's eight usable slots.
+/// A slot in the excluded slice maps to 255. G preserves both wing halves,
+/// so the same maps work for every split, regardless of its labelling.
+struct PEntry {
+    path: Vec<u8>,
+    view: [[u8; 12]; 3],
+}
+
+impl PEntry {
+    fn build(outer: &[u8; 12], depth: usize) -> Vec<Self> {
+        let mut entries = Vec::new();
+        let mut add = |path: &[u8]| {
+            let mut c = Cube5::solved();
+            c.apply_seq(path);
+            let (mid, low, high) = slots_of(&c);
+            let view = [mid, low, high].map(|row| row.map(|i| outer[i as usize]));
+            entries.push(Self { path: path.to_vec(), view });
+        };
+        add(&[]);
+        // A final turn already in P would repeat an ordinary P branch.
+        let turns = [0, 2, 9, 11]; // U, U', D, D'
+        if depth >= 1 {
+            for m in turns {
+                add(&[m]);
+            }
+        }
+        if depth >= 2 {
+            for a in G_MOVES {
+                for b in turns {
+                    if !skip_move(a, b) {
+                        add(&[a, b]);
+                    }
+                }
+            }
+        }
+        entries
+    }
+
+    fn classes(&self, slots: &[[u8; 12]; 3], free: &mut [usize; 8]) -> usize {
+        let mut count = 0;
+        for (cls, &mid) in slots[0].iter().enumerate() {
+            if self.view[0][mid as usize] != 255
+                && self.view[1][slots[1][cls] as usize] != 255
+                && self.view[2][slots[2][cls] as usize] != 255
+            {
+                free[count] = cls;
+                count += 1;
+            }
+        }
+        count
+    }
+}
+
+#[cfg(test)]
+mod entry_tests {
+    use super::*;
+
+    #[test]
+    fn compressed_entries_match_replaying_each_word() {
+        let mut outer = [255; 12];
+        for (i, &slot) in OUTER_P.iter().enumerate() {
+            outer[slot] = i as u8;
+        }
+        let entries = PEntry::build(&outer, 2);
+        assert_eq!(PEntry::build(&outer, 0).len(), 1);
+        assert_eq!(PEntry::build(&outer, 1).len(), 5);
+        assert!(entries.len() > 5);
+        let bx = BitPerm::from_src(&cube_tables().ct_src);
+        let bt = BitPerm::from_src(&tables5().t_src);
+        let mut c = Cube5::solved();
+        let mut seed = 41u64;
+        let mut revived = false;
+        for _ in 0..256 {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+            c.apply(G_MOVES[(seed >> 32) as usize % G_MOVES.len()]);
+            let (mid, low, high) = slots_of(&c);
+            let slots = [mid, low, high];
+            let mut free = [0; 8];
+            let direct = entries[0].classes(&slots, &mut free);
+            for e in &entries {
+                let mut after = c;
+                after.apply_seq(&e.path);
+                let (m, l, h) = slots_of(&after);
+                let expected = [m, l, h].map(|row| row.map(|i| outer[i as usize]));
+                for k in 0..3 {
+                    assert_eq!(slots[k].map(|s| e.view[k][s as usize]), expected[k]);
+                }
+                let legal: Vec<_> = (0..12).filter(|&i| expected.iter().all(|row| row[i] != 255)).collect();
+                let count = e.classes(&slots, &mut free);
+                assert_eq!(&free[..count], legal.as_slice());
+                revived |= direct < 4 && count >= 4;
+
+                let (mut x, mut t) = (primary(&c.c4.ct), primary(&c.t));
+                if let [a, b] = e.path[..] {
+                    assert!(!skip_move(a, b));
+                    x = bx.apply(a, x);
+                    t = bt.apply(a, t);
+                }
+                assert_eq!(x >> 8, primary(&after.c4.ct) >> 8);
+                assert_eq!(t >> 8, primary(&after.t) >> 8);
+            }
+        }
+        assert!(revived);
+    }
+}
+
 /// Phase P state: positions of the four classes' pieces among the outer
 /// edges, the centre patterns of the F/B and R/L faces, and the cube itself.
 #[derive(Clone, Copy)]
@@ -1221,43 +1328,72 @@ impl Edges5 {
     /// Phase P from many starts: every choice of four classes with no piece
     /// in the slice between F and B is a node of its own.
     pub fn phase_p(&self, starts: &[Start], limits: &Limits) -> Vec<Found> {
-        let nodes: Vec<Node<PNode>> = starts
-            .par_iter()
-            .enumerate()
-            .flat_map_iter(|(i, s)| {
-                let (mid, low, high) = slots_of(&s.cube);
-                let slots = [mid, low, high].map(|row| row.map(|v| self.outer_index[v as usize]));
-                let free: Vec<usize> = (0..12).filter(|&i| slots.iter().all(|row| row[i] != 255)).collect();
-                let (x,t) = (primary(&s.cube.c4.ct),primary(&s.cube.t));
-                let [fb,rl] = [8,16].map(|shift: u32| self.rank8[(x >> shift & 255) as usize] as usize * 70 + self.rank8[(t >> shift & 255) as usize] as usize);
-                let mut out = Vec::new();
-                for a in 0..free.len() {
-                    for b in a + 1..free.len() {
-                        for c in b + 1..free.len() {
-                            for d in c + 1..free.len() {
+        self.phase_p_with_entries(starts, limits, 0)
+    }
+
+    /// Allow up to two extra G turns before committing to P. The longer
+    /// entries multiply the number of roots by about sixty, so try them
+    /// only on the first 2048 phase-C results, each in both frames.
+    pub(crate) fn phase_p_with_entries(&self, starts: &[Start], limits: &Limits, depth: usize) -> Vec<Found> {
+        const DOUBLE_STARTS: usize = 2 * 2048;
+        let entries = PEntry::build(&self.outer_index, depth);
+        let centres = |x: u32, t: u32| {
+            [8, 16].map(|shift: u32| {
+                self.rank8[(x >> shift & 255) as usize] as usize * 70 + self.rank8[(t >> shift & 255) as usize] as usize
+            })
+        };
+        let nodes: Vec<Node<(PNode, usize)>> = starts.par_iter().enumerate().flat_map_iter(|(i, s)| {
+            let (mid, low, high) = slots_of(&s.cube);
+            let slots = [mid, low, high];
+            let (x, t) = (primary(&s.cube.c4.ct), primary(&s.cube.t));
+            let ordinary = centres(x, t);
+            let mut out = Vec::new();
+            for (index, entry) in entries.iter().enumerate() {
+                let path = &entry.path;
+                if path.len() == 2 && i >= DOUBLE_STARTS {
+                    break;
+                }
+                if s.last != 255 && path.first().is_some_and(|&m| skip_move(s.last, m)) {
+                    continue;
+                }
+                let mut free = [0usize; 8];
+                let count = entry.classes(&slots, &mut free);
+                if count < 4 {
+                    continue;
+                }
+                // The last turn, U or D, cannot change the two tracked centre patterns.
+                let [fb, rl] = if path.len() == 2 {
+                    centres(self.bx.apply(path[0], x), self.bt.apply(path[0], t))
+                } else {
+                    ordinary
+                };
+                let cost = s.cost + path.len();
+                let last = path.last().copied().unwrap_or(s.last);
+                for a in 0..count - 3 {
+                    for b in a + 1..count - 2 {
+                        for c in b + 1..count - 1 {
+                            for d in c + 1..count {
                                 let classes = [free[a], free[b], free[c], free[d]];
-                                let [mid,low,high] = slots.map(|row| classes.map(|i| row[i]));
-                                let (ml,mh) = q_parts(&self.rank8, &self.rank1680, &mid,&low,&high);
+                                let [mid, low, high] = [0, 1, 2].map(|k| classes.map(|cl| entry.view[k][slots[k][cl] as usize]));
+                                let (ml, mh) = q_parts(&self.rank8, &self.rank1680, &mid, &low, &high);
                                 let node = PNode { ml, mh, fb, rl };
                                 let bound = self.p_bound(&node, usize::MAX);
                                 if bound != FAR as usize {
-                                    out.push(Node {
-                                        est: s.cost + bound,
-                                        cost: s.cost,
-                                        start: i,
-                                        last: s.last,
-                                        data: node,
-                                    });
+                                    out.push(Node { est: cost + bound, cost, start: i, last, data: (node, index) });
                                 }
                             }
                         }
                     }
                 }
-                out
-            })
-            .collect();
+            }
+            out
+        }).collect();
         self.by_total(1, nodes, limits, |s, n, rem| {
-            s.dfs_p(&starts[n.start].cube, &n.data, rem, n.last, 0);
+            // Endpoint validation replays the whole path on the original split.
+            let (node, index) = &n.data;
+            let path = &entries[*index].path;
+            s.path[..path.len()].copy_from_slice(path);
+            s.dfs_p(&starts[n.start].cube, node, rem, n.last, path.len());
         })
     }
 

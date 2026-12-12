@@ -912,6 +912,10 @@ fn params5(args: &[String]) -> anycube::solver5::Params5 {
             Some(n) => Some(n.parse().unwrap_or_else(|_| usage())),
         },
         labellings: num("--labellings", d.labellings),
+        p_entry: match num("--p-entry", d.p_entry) {
+            depth @ 0..=2 => depth,
+            _ => fail("--p-entry must be 0, 1 or 2"),
+        },
         c_keep: num("--c-keep", d.c_keep),
         p_keep: num("--p-keep", d.p_keep),
         e_keep: num("--e-keep", d.e_keep),

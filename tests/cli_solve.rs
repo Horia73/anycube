@@ -134,3 +134,11 @@ fn late_turns_use_the_same_cube_as_moves_or_stickers() {
     let after = facelets(4, &format!("{scramble} {}", solution.trim()));
     assert!(after.as_bytes().chunks(16).all(|face| face.iter().all(|&c| c == face[0])));
 }
+
+#[test]
+fn phase_p_entry_limit_is_checked_before_search() {
+    let bad = anycube(&["solve", "--size", "5", "Rw F", "--p-entry", "3"]);
+    assert!(!bad.status.success());
+    assert!(bad.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&bad.stderr).contains("--p-entry must be 0, 1 or 2"));
+}

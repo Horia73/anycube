@@ -33,12 +33,24 @@ only for a solution of 18 or fewer.
 | `--a-budget` | 50000 | 250000 | 2500000 | positions each of those lengths may take from the second on; a length that does not fit is searched in part; 0 is no limit |
 | `--labellings` | 8 | 16 | 16 | ways of splitting the wings tried per staging |
 | `--c-keep` | 2000 | 20000 | 20000 | results phase C aims for |
+| `--p-entry` | 0 | 2 | 2 | extra turns allowed between the wing split and the restricted moves of P (0, 1 or 2) |
 | `--p-keep` | 300 | 700 | 2000 | results phase P aims for |
 | `--e-keep` | 50 | 100 | 400 | reduced cubes aimed for |
 | `--pool`, `--depth` | 30, 11 | 100, 11 | 400, 11 | reduced cubes whose 3x3x3 is searched past a quick solve, and the longest first phase of that search |
-| `--deeper` | none | 12:30,13:8 | 12:100,13:24,14:4 | then a longer first phase for fewer of them: `length:count` steps; `0` for none |
+| `--deeper` | none | 12:30,13:4 | 12:100,13:24,14:4 | then a longer first phase for fewer of them: `length:count` steps; `0` for none |
 | `--joint N` | off | off | off | also stage the centres in one step, exactly, N lengths past the shortest; minutes per cube |
 
+A split may leave fewer than four edge classes available for pairing.
+`--p-entry 1` also tries U and D quarter turns in each frame. At 2,
+the first 2048 splits can take any legal split-preserving move before
+that turn. Each turn counts towards the total. The ordinary starts remain
+in the search, but the new ones can displace them at a later cutoff.
+A particular solution can get longer. Set `--p-entry 0` to compare with
+direct pairing at the same centre and finishing budgets.
+
+The centre filter visits fewer positions. A given `--a-budget` can now
+sample more of each length, so the presets use smaller budgets. Use
+`--deeper 12:30,13:8` for the previous normal 3x3x3 finishing effort.
 
 ## 4x4x4
 

@@ -150,9 +150,12 @@ What keeps the solutions short:
 - Edges (`src/edges5.rs`), three phases:
   - C: every pair of wings gets one wing in each half of the wing positions,
     matching the flip of its middle edge (face turns and wide half turns);
-  - P: four whole edges are built in the middle slice (F and B freely, half
-    turns elsewhere), with an exact table for the twelve pieces involved and
-    tables of those pieces against the centres;
+  - Before P restricts the allowed moves, up to two turns can change
+    which four triples are available. They preserve the wing split.
+    The search charges these turns to P and also tries direct starts.
+  - P builds four whole edges in the middle slice with F and B turns
+    and half turns elsewhere. It uses an exact table for the twelve
+    pieces involved and tables of those pieces against the centres.
   - E: the other eight edges and all centres (U and D freely, half turns
     elsewhere), with an exact pairing table.
 - The 3x3x3 that is left is solved for many reduced cubes; the shortest total

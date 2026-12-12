@@ -425,10 +425,10 @@ impl Params7 {
             rest: true,
             tries: 256,
             matchings: 32,
-            inner: Params5 { c_keep: 500, p_keep: 500, e_keep: 100, time_ms: 0, ..Params5::normal() },
+            inner: Params5 { c_keep: 500, p_keep: 500, e_keep: 100, time_ms: 0, ..Params5::embedded() },
             reductions: 16,
             // No clock: a phase cut short can leave the next one nothing to work with.
-            outer: Params5 { c_keep: 6000, p_keep: 2000, e_keep: 600, time_ms: 0, ..Params5::normal() },
+            outer: Params5 { c_keep: 6000, p_keep: 2000, e_keep: 600, time_ms: 0, ..Params5::embedded() },
         }
     }
 
