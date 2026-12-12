@@ -4361,3 +4361,90 @@ target/short-windows 4 test4.txt answers4.tsv 9 --rotate
 "$old" bench5 dev5.txt --out answers5.tsv
 target/short-windows 5 dev5.txt answers5.tsv 8
 ```
+
+## Choosing the last 3x3x3 searches (2026-12-12)
+
+The following comparisons use release binaries of `6ab62dc` and
+`649333c` built with `cargo build --release --no-default-features --locked`
+on an M1 Pro. They use independent scrambles generated after choosing
+the settings. Each binary first solves a warm-up cube for each size.
+The two solvers alternate going first in batches of four, or one for
+10x10x10. The timers exclude loading tables. The combined column is
+the mean of the percentage changes in mean moves and elapsed time.
+A negative number is an improvement.
+
+| Size | Pairs | Old turns | New turns | Change | Old ms | New ms | Change | Combined |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 4 | 48 | 40.354 | 40.354 | 0.00% | 909.9 | 632.6 | -30.48% | -15.24% |
+| 5 | 128 | 66.734 | 66.797 | +0.09% | 464.4 | 411.2 | -11.47% | -5.69% |
+| 6 | 4 | 108.000 | 108.000 | 0.00% | 2081.2 | 2117.0 | +1.72% | +0.86% |
+| 7 | 4 | 150.000 | 150.000 | 0.00% | 2437.8 | 2343.2 | -3.88% | -1.94% |
+| 10 | 2 | 386.500 | 386.500 | 0.00% | 4228.0 | 4680.5 | +10.70% | +5.35% |
+
+The [4x4x4 and larger measurements](finish-paired.tsv) include
+46 faster solves out of 48 on 4x4x4. Every 4x4x4 length tied.
+Dropping the entire first batch gives a 31.06% time reduction.
+The larger sizes returned exactly the same words. The small samples
+give little information about speed on those sizes. One of the
+two 10x10x10 cases accounts for 784 of the 905 extra milliseconds.
+
+In the [fixed-budget 5x5x5 measurements](finish555-paired.tsv) the
+new solver was faster on 122 of 128. Seven solutions were longer by
+eight moves in total and 121 tied. Mean processor time fell from
+3,752.9 to 3,344.0 ms per cube. The baseline sticker verifier checked
+every new solution in both files.
+
+### Why change which reductions go deeper?
+
+On 48 development cases of 4x4x4 (seed 7312804, 200 moves), we tried
+the union of the first 28 reductions by running total and the first
+28 by reduction length, breaking ties in the latter by running total.
+We measured whether each could beat the incumbent after depth 12.
+The incumbent averaged 40.688 turns. Extending the normal selection
+through depth 13 took it to 40.438 with 25.83 candidates per cube.
+The shorter reductions reached 40.396. Keeping only those that could
+tie the incumbent with a 3x3x3 finish of 17 or more moves left 15.08
+candidates per cube and the same mean of 40.396. This is a heuristic.
+A 15-move finish could still beat a 16-move finish.
+
+On 5x5x5 the default depth-13 step now takes the best two running
+totals instead of four. Other sizes that embed this solver keep their
+own budgets. All sizes use the existing distance-eight index to test
+one-step descents from distance nine when there is no slack. This
+last change alone preserves the order of the search and uses no
+additional table.
+
+### Trying an outer turn before the wing split
+
+The original 5x5x5 second centre phase omits R and L turns in its
+own frame. We can insert one of them before a noncommuting move
+and still finish on the right centre axes with even wing parity.
+The new paths are longer by one move, but can leave an easier
+position for the edge solver. The ordinary paths remain available.
+
+On [128 separate comparisons](insertion555-paired.tsv) the original
+search averaged 66.617 turns and 479.9 ms. With `--b-insert 128` and
+the smaller depth-13 budget (`169de26`), this became 66.641 turns
+and 452.1 ms. The processor time for phase C rose from 438.5 to
+775.8 ms. The final column shows the lengths after disabling only
+the insertions on the same scrambles, averaging 66.625. Relative
+to that control the insertions helped 14 times, tied 98 times and
+hurt 16 times. They remain available as an experiment. Restoring
+both earlier settings reproduced the original words and phase
+lengths on the first 16 cases.
+
+### Reproduction
+
+The following commands use the original binary as `$old`, the
+candidate as `$new` and a shared set of prebuilt tables. For the
+insertion experiment use seed 7312505 with the same scramble length
+and count. Pass `--b-insert 128` to `bench5` for the extra paths.
+The old 4x4x4 selection can be requested with `--deep-room 0`,
+and the old 5x5x5 budget with `--deeper 12:30,13:4`.
+
+```sh
+python3 bench/compare-sizes.py "$old" "$new" four.tsv --warm-up --seed 7313100 4:48
+"$old" scrambles --size 5 --count 128 --length 250 --seed 7313105 > five.txt
+python3 bench/compare-five.py "$old" "$new" five.txt five.tsv --warm-up --allow-changes
+python3 bench/compare-sizes.py "$old" "$new" larger.tsv --warm-up --seed 7313100 --same-words 6:4 7:4 10:2
+```
