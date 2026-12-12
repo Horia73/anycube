@@ -975,7 +975,8 @@ impl Grow<'_> {
     }
 
     /// Whether the state is done, or `None` if it certainly needs more than
-    /// `left` moves (`least`, stopped at the first table that says so).
+    /// `left` moves. Combine the group bounds per axis here. Keep the
+    /// looser `least` for selecting promising states in the beam.
     #[inline(always)]
     fn within(&self, n: &Node, left: usize) -> Option<bool> {
         let rank = |j: usize, axis: usize| self.ring.rank8[(n[j] >> (8 * axis) & 255) as usize] as usize;

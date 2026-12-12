@@ -43,6 +43,9 @@ impl Tails {
                     let v = g.ring.perms[j].apply(g.places[k] as u8, g.ring.unrank8[r] << (8 * axis));
                     g.ring.rank8[(v >> (8 * axis)) as usize]
                 };
+                // Two steps can reuse word IDs only if they have the
+                // same legal paths in the same order and the same actions
+                // on both patterns. Physical move numbers can differ.
                 let mut key = Vec::new();
                 let mut left = vec![[0u8; 70]; g.ids.len()];
                 let mut right = left.clone();
@@ -64,6 +67,8 @@ impl Tails {
                         let mut buckets = vec![Vec::new(); 4900];
                         for (id, word) in words.iter().enumerate() {
                             let end = word.iter().position(|&k| k == FAR).unwrap_or(3);
+                            // If left starts at r, right must start at
+                            // the inverse image of left's final pattern.
                             for r in 0..70 {
                                 let mut s = r;
                                 for &k in &word[..end] {
@@ -162,6 +167,7 @@ mod tests {
                     n = step.next(&n, (i * 13 + j * 7) % step.ids.len());
                 }
                 let last = if i % 2 == 0 { FAR } else { step.ids[i % step.ids.len()] };
+                assert_eq!(step.score_at(&step.prefetch(&n)), step.score(&n));
                 let (mut reference, mut indexed) = (Vec::new(), Vec::new());
                 let success = brute(&step, &n, 3, last, &mut reference);
                 hits += usize::from(!reference.is_empty());
