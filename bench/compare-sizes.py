@@ -76,6 +76,8 @@ def compare(args, size, count, tmp, out):
         if not check.startswith(f"{len(replay)} of {len(replay)} solved,"):
             raise ValueError(check)
         for old, new in zip(results["old"], results["new"]):
+            if args.same_words and old[2].split() != new[2].split():
+                raise ValueError(f"Different words on size {size}, seed {seed}, case {len(data)}")
             pair = [old[0], new[0], old[1], new[1]]
             out.writerow([size, seed, len(data), order[0], *pair])
             data.append(pair)
@@ -95,6 +97,7 @@ def main():
     parser.add_argument("--seed", type=int, default=8542200)
     parser.add_argument("--old-beam", type=int, help="Override the baseline staging beam for sizes >= 8")
     parser.add_argument("--new-beam", type=int, help="Override the candidate staging beam for sizes >= 8")
+    parser.add_argument("--same-words", action="store_true", help="Require identical move sequences in a speed comparison")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp, args.output.open("x", newline="", buffering=1) as stream:
         out = csv.writer(stream, delimiter="\t", lineterminator="\n")
