@@ -28,24 +28,33 @@ only for a solution of 18 or fewer.
 | Flag | fast | normal | full | Meaning |
 |---|---|---|---|---|
 | `--time` | 0 | 0 | 0 | milliseconds the solve aims at; 0 is no limit. With a limit the steps stop by the clock, and the same cube gives another solution on another run |
-| `--staged` | 400 | 1200 | 4000 | centre stagings kept |
+| `--staged` | 400 | 1200 | 4000 | centre stagings kept before insertions |
 | `--extra` | 2 | 3 | 3 | lengths of the first centre phase searched past its shortest |
 | `--a-budget` | 50000 | 250000 | 2500000 | positions each of those lengths may take from the second on; a length that does not fit is searched in part; 0 is no limit |
 | `--b-choices` | 1 | 8 | 8 | distinct shortest centre continuations considered per phase-A result |
+| `--b-insert` | 0 | 128 | 0 | number of short centre paths considered for an extra outer turn during B |
 | `--labellings` | 8 | 16 | 16 | ways of splitting the wings tried per staging |
 | `--c-keep` | 2000 | 20000 | 20000 | results phase C aims for |
 | `--p-entry` | 0 | 2 | 2 | extra turns allowed between the wing split and the restricted moves of P (0, 1 or 2) |
 | `--p-keep` | 300 | 700 | 2000 | results phase P aims for |
 | `--e-keep` | 50 | 100 | 400 | reduced cubes aimed for |
 | `--pool`, `--depth` | 30, 11 | 100, 11 | 400, 11 | reduced cubes whose 3x3x3 is searched past a quick solve, and the longest first phase of that search |
-| `--deeper` | none | 12:30,13:4 | 12:100,13:24,14:4 | then a longer first phase for fewer of them: `length:count` steps; `0` for none |
+| `--deeper` | none | 12:30,13:2 | 12:100,13:24,14:4 | then a longer first phase for fewer of them: `length:count` steps; `0` for none |
 | `--joint N` | off | off | off | also stage the centres in one step, exactly, N lengths past the shortest; minutes per cube |
 
 Two ways of finishing the centres can take the same number of moves
 and leave the wings in different places. The solver tries up to
-`--b-choices` such endings per prefix. The total number passed on to
-the edge search is still capped at `--staged`. At equal length, each
-prefix gets one place before any gets a second.
+`--b-choices` such endings per prefix, keeping up to `--staged` in
+all. At equal length, each prefix gets one place before any gets a
+second.
+
+On up to `--b-insert` of the cheapest paths with a nonempty phase B,
+the solver also tries one R or L turn at each distinct insertion point
+in B's frame. These extra paths enter the wing search alongside the
+ordinary ones. The turn counts towards the length of B. Individual
+solutions can get longer when the new paths displace other candidates
+later in the search. Use `--b-insert 0 --deeper 12:30,13:4` to restore
+the previous normal search.
 
 A split may leave fewer than four edge classes available for pairing.
 `--p-entry 1` also tries U and D quarter turns in each frame. At 2,
@@ -56,8 +65,7 @@ A particular solution can get longer. Set `--p-entry 0` to compare with
 direct pairing at the same centre and finishing budgets.
 
 The centre filter visits fewer positions. A given `--a-budget` can now
-sample more of each length, so the presets use smaller budgets. Use
-`--deeper 12:30,13:8` for the previous normal 3x3x3 finishing effort.
+sample more of each length, so the presets use smaller budgets.
 
 ## 4x4x4
 

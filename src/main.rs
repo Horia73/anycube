@@ -926,6 +926,7 @@ fn params5(args: &[String]) -> anycube::solver5::Params5 {
             0 => fail("--b-choices must be positive"),
             n => n,
         },
+        b_insert: num("--b-insert", d.b_insert),
         joint_extra: match opt(args, "--joint") {
             None => d.joint_extra,
             Some("off") => None,

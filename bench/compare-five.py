@@ -30,6 +30,9 @@ def measure(binary, source, result):
         )
         if match:
             name, cpu = match.groups()
+            # Extra phase-B variants still belong to centre staging.
+            if name == "insert":
+                name = "centres"
             cube[name] = cube.get(name, 0) + int(cpu)
             if name == "3x3x3":
                 if set(cube) != {"centres", "phase C", "phase P", "phase E", "3x3x3"}:

@@ -169,6 +169,10 @@ What keeps the solutions short:
   36 moves, then an exact table puts the U/D and F/B centres on their axes.
   Several shortest paths in that table can give the edge search
   different positions at the same cost. Normal mode tries up to eight.
+  It also tests one extra R or L face turn during the second phase
+  on a limited number of short paths. These turns preserve the centre
+  axes and wing parity. They can change the wings before the last wide
+  turn, opening up different ways to split them in phase C.
   Staging all centres in one step (`src/centres5.rs`) is exact and shorter,
   15 moves against 17 on the one cube measured, but took 340 s for it.
 - Edges (`src/edges5.rs`), three phases:

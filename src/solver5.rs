@@ -36,6 +36,8 @@ pub struct Params5 {
     pub stage_budget: u64,
     /// Number of distinct shortest phase-B continuations per phase-A result.
     pub b_choices: usize,
+    /// Try an extra outer turn during phase B on this many of the cheapest stagings.
+    pub b_insert: usize,
     /// Stage the centres in one step as well, searching this many lengths
     /// past the shortest staging. Exact but takes minutes; off in every mode.
     pub joint_extra: Option<usize>,
@@ -67,6 +69,7 @@ impl Params5 {
             stage_extra: 2,
             stage_budget: 50_000,
             b_choices: 1,
+            b_insert: 0,
             joint_extra: None,
             labellings: 8,
             p_entry: 0,
@@ -88,6 +91,7 @@ impl Params5 {
             stage_extra: 3,
             stage_budget: 250_000,
             b_choices: 8,
+            b_insert: 128,
             joint_extra: None,
             labellings: 16,
             p_entry: 2,
@@ -96,7 +100,7 @@ impl Params5 {
             e_keep: 100,
             pool: 100,
             depth: 11,
-            deeper: vec![(12, 30), (13, 4)],
+            deeper: vec![(12, 30), (13, 2)],
             time_ms: 0,
         }
     }
@@ -104,7 +108,7 @@ impl Params5 {
     /// The edge search used as a step of larger cubes has its own cost
     /// trade-off. Keep its original P roots and finishing effort.
     pub(crate) fn embedded() -> Params5 {
-        Params5 { b_choices: 1, p_entry: 0, deeper: vec![(12, 30), (13, 8)], ..Self::normal() }
+        Params5 { b_choices: 1, b_insert: 0, p_entry: 0, deeper: vec![(12, 30), (13, 8)], ..Self::normal() }
     }
 
     /// As long as it takes.
@@ -114,6 +118,7 @@ impl Params5 {
             stage_extra: 3,
             stage_budget: 2_500_000,
             b_choices: 8,
+            b_insert: 0,
             joint_extra: None,
             labellings: 16,
             p_entry: 2,
@@ -186,6 +191,42 @@ pub struct Solver5 {
     /// The 3x3x3 search that finishes a reduced cube.
     pub two: Two3,
     frames: Vec<Frame>,
+}
+
+/// Phase B ignores the colours within the axis finished by A. Turning
+/// either outer face on that axis preserves the B coordinates and wing
+/// parity, but can change the wing split available to phase C.
+fn inserted_stagings(staged: &[(usize, Staged)], cubes: &[(Vec<u8>, usize)], limit: usize) -> Vec<(usize, Staged)> {
+    let mut starts: Vec<_> = staged.iter().filter(|(_, s)| s.len_a < s.moves.len()).collect();
+    if cubes.len() > 1 {
+        starts.sort_by_key(|(root, s)| cubes[*root].1 + s.moves.len());
+    }
+    let mut extra = Vec::new();
+    for (root, s) in starts.into_iter().take(limit) {
+        // Only a wide quarter turn can reach B's goal from a non-goal.
+        // Its axis tells us where R/L went in this staging's frame.
+        let last = *s.moves.last().unwrap();
+        debug_assert!(last >= 18 && last % 3 != 1);
+        let axis = last / 3 % 3;
+        for i in s.len_a..s.moves.len() {
+            // Insert only before a non-commuting move. Otherwise the turn
+            // can be slid to the right, possibly all the way into phase C.
+            if s.moves[i] / 3 % 3 == axis {
+                continue;
+            }
+            for m in [0, 1, 2, 9, 10, 11].map(|d| d + 3 * axis) {
+                if i > 0 && crate::cube::skip_move(s.moves[i - 1], m) {
+                    continue;
+                }
+                let mut moves = Vec::with_capacity(s.moves.len() + 1);
+                moves.extend_from_slice(&s.moves[..i]);
+                moves.push(m);
+                moves.extend_from_slice(&s.moves[i..]);
+                extra.push((*root, Staged { moves, len_a: s.len_a }));
+            }
+        }
+    }
+    extra
 }
 
 impl Solver5 {
@@ -345,6 +386,11 @@ impl Solver5 {
             staged = all;
             lap("given", staged.len(), staged.first().map_or(0, |s| s.1.moves.len()));
         }
+        if p.b_insert > 0 {
+            let extra = inserted_stagings(&staged, cubes, p.b_insert);
+            lap("insert", extra.len(), extra.first().map_or(0, |s| s.1.moves.len()));
+            staged.extend(extra);
+        }
         // Thousands of edge candidates continue the same centre paths in
         // two frames per axis. Play each shared prefix once in each frame.
         let staged_cubes: Vec<[Cube5; 6]> = staged.par_iter().map(|(root, stage)| {
@@ -467,5 +513,54 @@ impl Solver5 {
         let e = &x.ends;
         let lens = [e[0], e[1] - e[0], e[2] - e[1], e[3] - e[2], e[4] - e[3], sol3.len()];
         Ok((x.root, Solution5 { moves, lens }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cube::inv_seq;
+
+    #[test]
+    fn inserting_an_outer_turn_preserves_staging_in_every_frame() {
+        for face in 0..6 {
+            let axis = face % 3;
+            let u = 3 * ((axis + 1) % 3);
+            let f = 3 * ((axis + 2) % 3);
+            let wide = 18 + 3 * face;
+            let path = vec![f, u, wide, u, f, wide + 2];
+            let mut start = Cube5::solved();
+            start.apply_seq(&inv_seq(&path));
+            let staged = [(0, Staged { moves: path.clone(), len_a: 1 })];
+            let extra = inserted_stagings(&staged, &[(vec![], 0)], 1);
+            // Before the first U and the last F. A wide turn followed by
+            // an outer turn on its own axis would be in the wrong order.
+            assert_eq!(extra.len(), 12);
+            for (root, s) in extra {
+                assert_eq!(root, 0);
+                assert_eq!(s.len_a, 1);
+                assert_eq!(s.moves[0], path[0]);
+                assert_eq!(s.moves.len(), path.len() + 1);
+                let mut end = start;
+                end.apply_seq(&s.moves);
+                assert!(Stage5::is_staged(&end));
+                assert_ne!(end.c4.ep, Cube5::solved().c4.ep);
+            }
+        }
+    }
+
+    #[test]
+    fn insertion_budget_goes_to_the_cheapest_nonempty_b() {
+        let staged = [
+            (0, Staged { moves: vec![0, 21], len_a: 0 }),
+            (1, Staged { moves: vec![0], len_a: 1 }),
+            (1, Staged { moves: vec![6, 0, 21], len_a: 1 }),
+        ];
+        let roots = [(vec![], 3), (vec![], 0)];
+        assert!(inserted_stagings(&staged, &roots, 0).is_empty());
+        assert!(inserted_stagings(&staged[1..2], &roots, 1).is_empty());
+        let extra = inserted_stagings(&staged, &roots, 1);
+        assert_eq!(extra.len(), 6);
+        assert!(extra.iter().all(|(root, s)| *root == 1 && s.len_a == 1));
     }
 }
