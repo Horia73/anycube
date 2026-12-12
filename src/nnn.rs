@@ -57,6 +57,10 @@ const SIX_SPLITS: usize = 6;
 const JOINT_SPLITS: usize = 64;
 const JOINT_BEAM: usize = 200_000;
 
+/// Distinct full cubes retained between consecutive wing orbits. The
+/// next orbit shares one search across all of them, including prefix costs.
+const ORBIT_WIDTH: usize = 16;
+
 pub struct SolverN {
     /// The 6x6x6 solver, whose parts are used one by one: its 4x4x4 and
     /// 5x5x5 solvers, its staging, and its inner steps.
@@ -143,6 +147,7 @@ pub struct SolutionN {
 /// The cube while it is being solved: as it is now, seen in a frame in
 /// which the centres are (or will be) at home, and the moves so far in the
 /// frame it was given in.
+#[derive(Clone)]
 struct Work<'a> {
     g: &'a Geometry,
     f: Vec<u8>,
@@ -348,8 +353,7 @@ impl SolverN {
         let centres = w.moves.len();
 
         // The edges, from the middle outwards.
-        let mut tail = 0;
-        if as_six {
+        let mut pool = if as_six {
             // The innermost ring with the four middle layers, as a 6x6x6
             // whose centres are staged: its inner wings are split and its
             // inner 4x4x4 reduced by a search that also makes each pair of
@@ -369,37 +373,69 @@ impl SolverN {
             if found.is_empty() {
                 found = self.six.inner_steps(&[], &sub, 0, SIX_BEAM, SIX_SPLITS);
             }
-            let best = found.iter().min_by_key(|c| c.0.len()).ok_or_else(|| none("reduction of the innermost ring", &layers))?;
-            w.apply(&best.0, &[1, half - 1, half]);
-            w.rehome(half - 1, half - 1)?;
-            if trace {
-                eprintln!("  innermost ring and wings as a 6x6x6: {} moves, {} so far", best.0.len(), w.moves.len());
+            found.sort_by_key(|c| c.0.len());
+            let mut candidates = Vec::new();
+            for (moves, ..) in found {
+                let mut next = w.clone();
+                next.apply(&moves, &[1, half - 1, half]);
+                next.rehome(half - 1, half - 1)?;
+                if candidates.iter().all(|other: &Work| other.f != next.f) {
+                    candidates.push(next);
+                    if candidates.len() == ORBIT_WIDTH {
+                        break;
+                    }
+                }
             }
-        } else if !odd {
-            let layers = [0, half - 1, half, last];
-            let reduction = self.reduce4(g, &w.f, &layers)?;
-            w.apply(&reduction, &[1, half]);
-            w.rehome(half - 1, half - 1)?;
+            let best = candidates.first().ok_or_else(|| none("reduction of the innermost ring", &layers))?;
             if trace {
-                eprintln!("  innermost wings: {} moves so far", w.moves.len());
+                eprintln!("  innermost ring and wings as a 6x6x6: {} moves so far, {} candidates", best.moves.len(), candidates.len());
+            }
+            candidates
+        } else {
+            if !odd {
+                let layers = [0, half - 1, half, last];
+                let reduction = self.reduce4(g, &w.f, &layers)?;
+                w.apply(&reduction, &[1, half]);
+                w.rehome(half - 1, half - 1)?;
+                if trace {
+                    eprintln!("  innermost wings: {} moves so far", w.moves.len());
+                }
+            }
+            vec![w]
+        };
+        // Projection loses the other wings. Two solutions for the same
+        // small cube can leave very different work for the next orbit,
+        // so compare and deduplicate only after applying their full turns.
+        let roots = |pool: &[Work], k: usize| {
+            let layers = [0, k, mid, last - k, last];
+            pool.iter().map(|r| (g.sub_facelets(&r.f, &layers), r.moves.len())).collect::<Vec<_>>()
+        };
+        let inner = Params5 { c_keep: 5000, p_entry: 1, e_keep: 48, ..Params5::embedded() };
+        for k in (2..if odd { half } else { half - 1 }).rev() {
+            let found = self.six.outer.reduce_orbits(&roots(&pool, k), &inner)?;
+            let mut next = Vec::new();
+            for (i, moves) in found {
+                let mut candidate = pool[i].clone();
+                candidate.apply(&moves, &[1, k + 1]);
+                if next.iter().all(|other: &Work| other.f != candidate.f) {
+                    next.push(candidate);
+                    if next.len() == ORBIT_WIDTH {
+                        break;
+                    }
+                }
+            }
+            pool = next;
+            if trace {
+                eprintln!("  wings of layer {}: {} moves so far, {} candidates", k + 1, pool[0].moves.len(), pool.len());
             }
         }
-        for k in (1..if odd { half } else { half - 1 }).rev() {
-            let layers = [0, k, mid, last - k, last];
-            let sub = g.sub_facelets(&w.f, &layers);
-            // Without a clock: the same cube gives the same solution however busy the machine is.
-            let wide = Params5 { c_keep: 6000, time_ms: 0, ..Params5::embedded() };
-            let moves = if k > 1 {
-                self.six.outer.reduce(&sub, &wide)?
-            } else {
-                let sol = self.six.outer.solve(&sub, &wide)?;
-                tail = sol.lens[5];
-                sol.moves
-            };
-            w.apply(&moves, &[1, k + 1]);
-            if trace {
-                eprintln!("  wings of layer {}: {} moves so far", k + 1, w.moves.len());
-            }
+        let outer = Params5 { p_entry: 2, e_keep: 120, deeper: vec![(12, 30), (13, 4)], ..inner };
+        let (i, sol) = self.six.outer.solve_any(&roots(&pool, 1), &outer)?;
+        let mut w = pool.swap_remove(i);
+        let tail = sol.lens[5];
+        w.apply(&sol.moves, &[1, 2]);
+        if trace {
+            eprintln!("  wings of layer 2: {} moves so far", w.moves.len());
         }
         if !g.is_solved(&w.f) {
             return Err("the steps did not solve the cube".to_string());

@@ -173,6 +173,8 @@ mod audit;
 pub use audit::Audit;
 
 enum Study<'a> {
+    #[cfg(not(target_arch = "wasm32"))]
+    Orbits(&'a mut Vec<(usize, Vec<u8>)>),
     Alternatives(&'a mut Vec<Vec<u8>>),
     AfterC(&'a mut audit::Pool),
 }
@@ -236,6 +238,15 @@ impl Solver5 {
     /// 3x3x3 left as it comes. For callers that go on from there themselves.
     pub fn reduce(&self, facelets: &[u8], p: &Params5) -> Result<Vec<u8>, String> {
         self.run(&[(facelets.to_vec(), 0)], p, false, None, None).map(|x| x.1.moves)
+    }
+
+    /// Return reductions in total-cost order with their source indices.
+    /// The caller can distinguish full cubes that project to the same 5x5x5.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn reduce_orbits(&self, cubes: &[(Vec<u8>, usize)], p: &Params5) -> Result<Vec<(usize, Vec<u8>)>, String> {
+        let mut out = Vec::new();
+        self.run(cubes, p, false, None, Some(Study::Orbits(&mut out)))?;
+        Ok(out)
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -395,6 +406,11 @@ impl Solver5 {
         let reduced = extend(&after_p, 1, found);
         lap("phase E", reduced.len(), shortest(&reduced));
         if !finish {
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Some(Study::Orbits(list)) = &mut study {
+                list.extend(reduced.iter().map(|x| (x.root, x.moves.clone())));
+                list.sort_by_key(|(i, m)| cubes[*i].1 + m.len());
+            }
             return match reduced.iter().min_by_key(|x| cubes[x.root].1 + x.moves.len()) {
                 Some(x) => {
                     let e = &x.ends;

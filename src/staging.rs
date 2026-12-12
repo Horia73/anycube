@@ -159,6 +159,15 @@ impl SolverN {
                     .collect();
                 cands.extend(other);
             }
+            // On the second axis the first Rows7 already places the
+            // innermost x and t centres on odd cubes. The last Rows7
+            // places the outer ring too (finish_rows), including both
+            // wing parities. Size six has no Rows7 and keeps both steps.
+            let steps = if pass == 1 && n >= 7 {
+                &steps[usize::from(odd)..steps.len() - 1]
+            } else {
+                &steps[..]
+            };
             for (number, step) in steps.iter().enumerate() {
                 cands = self.advance(g, cands, step, pass, p)?;
                 if trace {
@@ -193,8 +202,12 @@ impl SolverN {
                         let sub = g.sub_facelets(&c.f, layers);
                         let sols = match pass {
                             0 => thin(stage5.phase_a(mask(x5, &sub, 1), mask(t5, &sub, 1), 0, p.fan, None)),
-                            // Of the two parities of the wings either will do here.
-                            _ => vec![stage5.phase_b(mask(x5, &sub, 0), mask(t5, &sub, 0), false)],
+                            _ => {
+                                // Deeper rings can still change parity. Let
+                                // both outcomes compete on total length.
+                                let (x, t) = (mask(x5, &sub, 0), mask(t5, &sub, 0));
+                                vec![stage5.phase_b(x, t, false), stage5.phase_b(x, t, true)]
+                            }
                         };
                         sols.into_iter().map(move |sol| (i, sol))
                     })
@@ -202,18 +215,8 @@ impl SolverN {
                 (found, &depths[..])
             }
             Step::Rows6(layers, depths) => {
-                let found = cands
-                    .par_iter()
-                    .enumerate()
-                    .flat_map_iter(|(i, c)| {
-                        let sub = g.sub_facelets(&c.f, layers);
-                        let sols: Vec<Vec<u8>> = match pass {
-                            0 => self.six.s6.stage_steps(stage5, &sub, p.fan.max(4), 0..1).into_iter().map(|x| x.moves).collect(),
-                            _ => self.six.s6.pair_ud(&sub, p.fan),
-                        };
-                        sols.into_iter().take(p.fan).map(move |sol| (i, sol))
-                    })
-                    .collect();
+                let subs: Vec<_> = cands.iter().map(|c| (g.sub_facelets(&c.f, layers), c.moves.len() - least)).collect();
+                let found = self.six.s6.rows(pass, &subs, p.beam, p.fan * cands.len(), p.more);
                 (found, &depths[..])
             }
             Step::Rows7(layers, depths) => {
@@ -228,7 +231,14 @@ impl SolverN {
                 // A beam that finds nothing is rare; a wider one then does.
                 let found = [(1, 0), (10, 1), (50, 2)]
                     .iter()
-                    .map(|&(times, salt)| self.s7.rows(stage5, pass, &subs, p.beam * times, p.fan * cands.len(), salt, free, p.more))
+                    .map(|&(times, salt)| {
+                        let cap = p.fan * cands.len();
+                        if pass == 1 && *depths == [1, 2, 3] {
+                            self.s7.finish_rows(stage5, &subs, p.beam * times, cap, salt, p.more)
+                        } else {
+                            self.s7.rows(stage5, pass, &subs, p.beam * times, cap, salt, free, p.more)
+                        }
+                    })
                     .find(|found| !found.is_empty())
                     .unwrap_or_default();
                 (found, &depths[..])
@@ -265,5 +275,33 @@ impl SolverN {
         next.dedup_by(|x, y| x.f == y.f);
         next.truncate(p.width);
         Ok(next)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "uses the cached native 4x4 to 7x7 tables"]
+    fn staged_rows_keep_both_outer_wing_permutations_even() {
+        let solver = SolverN::load();
+        for n in [7, 8, 9, 10] {
+            let g = Geometry::new(n);
+            let mut f = g.solved();
+            let mut seed = n as u64;
+            for _ in 0..(50 * n) {
+                seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+                g.apply(&mut f, (seed >> 33) as usize % g.move_count());
+            }
+            let moves = solver.stage(&g, &f).unwrap();
+            g.apply_seq(&mut f, &moves);
+            assert!(is_staged(&g, &f), "size {n}");
+            for wing in [1, 2] {
+                let sub = g.sub_facelets(&f, &[0, wing, n - 1 - wing, n - 1]);
+                let cube = crate::cube::Cube::from_facelets(&g.to_string(&sub)).unwrap();
+                assert_eq!(cube.wing_parity(), 0, "size {n}, wing {wing}");
+            }
+        }
     }
 }
