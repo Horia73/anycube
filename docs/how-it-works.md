@@ -63,8 +63,16 @@ flowchart LR
   not cut apart move alike, so however many they are they are one thing to
   follow, and each step is a search of the same small size whatever the
   length of the row (a beam search, with an exact search of its last moves
-  from the best states of every level). Then that one thing and the two
-  columns at the ends are matched as a row of three. The row under it is
+  from the best states of every level). For the last three moves the
+  solver looks up the shortest list of sequences that can make one pair
+  of patterns agree on one axis. It checks each sequence against all
+  the remaining patterns in search order.
+  On even cubes the two middle columns can sometimes be made alike in
+  three adjacent rows at once. Every other long row tries this in a
+  beam of 6,000 states, then falls back to the usual two rows on a miss.
+  Later steps leave this pair together, so the next row can skip a step.
+  Finally the inner columns and the two ends are matched as a row of three.
+  The row under it is
   left with its inner columns alike, which is half of every step of the
   next row. Should no matching be found, the centres are brought home one
   step at a time instead (`src/axes.rs`); no cube of the test sets needs

@@ -56,6 +56,7 @@
 //! - column by column with plain moves, the columns done before followed
 //!   and brought back: a last resort.
 
+mod tails;
 use crate::cuben::Geometry;
 use crate::search::{beam_from, fetch, mixed, Problem};
 use crate::stage6::skip54;
@@ -173,9 +174,13 @@ impl Ring {
     /// Some columns of row `a` only, and half turns no more than `deepest`
     /// layers deep: the turns that cut none of the columns further in.
     fn part(g: &Geometry, a: usize, columns: Vec<usize>, deepest: usize) -> Ring {
+        Ring::band(g, a, columns, deepest, 2)
+    }
+
+    fn band(g: &Geometry, a: usize, columns: Vec<usize>, deepest: usize, rows: usize) -> Ring {
         let n = g.n;
         assert!(a >= 1 && 2 * a + 4 <= n, "a ring with another ring inside it");
-        assert!(2 * columns.len() <= MAX, "the cube is too large for this table of centres");
+        assert!(rows * columns.len() <= MAX, "the cube is too large for this table of centres");
         let moves: Vec<u8> = (0..g.move_count())
             .filter(|m| m / 18 == 0 || (m % 3 == 1 && m / 18 >= a && m / 18 < deepest))
             .map(|m| u8::try_from(m).expect("move numbers fit a byte up to size 28"))
@@ -194,8 +199,9 @@ impl Ring {
         };
         let mut cells = Vec::new();
         for &c in &columns {
-            cells.push(orbit(a, c));
-            cells.push(orbit(a + 1, c));
+            for i in 0..rows {
+                cells.push(orbit(a + i, c));
+            }
         }
         let perms: Vec<BitPerm> = cells
             .iter()
@@ -278,7 +284,7 @@ impl Ring {
             let mut orbits: Vec<usize> = groups.iter().flatten().map(|x| x.0).collect();
             orbits.sort();
             orbits.dedup();
-            let grow = Grow { ring: self, ids, places, orbits, groups: groups.iter().map(|g| g.iter().map(|x| x.0).collect()).collect(), dist, twos: Vec::new(), cuts: Vec::new() };
+            let grow = Grow { tails: Default::default(), ring: self, ids, places, orbits, groups: groups.iter().map(|g| g.iter().map(|x| x.0).collect()).collect(), dist, twos: Vec::new(), cuts: Vec::new() };
             let from = self.node(&f).ok()?;
             let score = |n: &Node| grow.halves(n);
             let found = beam_from(&grow, std::slice::from_ref(&from), score, WIDTH, 1, 50, 0, &|_| true).into_iter().next();
@@ -671,7 +677,21 @@ impl Ring {
         let mut out: Vec<u8> = Vec::new();
         for (level, grow) in &steps {
             let from = self.node(&f).ok()?;
-            let found = grow.arrive(&from);
+            // The previous row may have made these columns alike already.
+            if grow.halves(&from) == 0 {
+                continue;
+            }
+            // Only an even cube has two columns at the deepest level.
+            // Every other row, try to do the next row's first step too.
+            let paired = if *level == deepest && self.row % 2 == 1 && deepest >= self.row + 3 {
+                let middle = at(deepest).into_iter().map(|j| self.columns[j]).collect();
+                let band = Ring::band(g, self.row, middle, usize::MAX, 3);
+                let step = band.band_step(deepest, 0, &[1], 3);
+                band.node(&f).ok().and_then(|start| step.arrive_once(&start, 0, 6000, false))
+            } else {
+                None
+            };
+            let found = paired.or_else(|| grow.arrive(&from));
             if trace {
                 eprintln!("      level {}: alike, {} moves to choose from, score {} -> {:?} moves", level, grow.ids.len(), grow.score(&from), found.as_ref().map(|m| m.len()));
             }
@@ -693,13 +713,22 @@ impl Ring {
 
     /// A step of `alike`: the columns `new` made like column `like` in both rows.
     fn step(&self, level: usize, like: usize, new: &[usize]) -> Grow<'_> {
-        // Face turns and three depths of half turns: the one that parts
-        // the two rows, the one that cuts the new columns off, and one
-        // in between. The others in between do the same to these columns.
-        let depths = [self.row, self.row + 1, level];
-        let places: Vec<usize> = (0..self.moves.len()).filter(|&i| self.moves[i] < 18 || depths.contains(&(self.moves[i] as usize / 18))).collect();
+        self.band_step(level, like, new, 2)
+    }
+
+    /// Compare each new column to the reference in every adjacent pair
+    /// of rows. The useful cuts separate rows, separate columns, or lie
+    /// between the two bands (one representative depth is enough).
+    fn band_step(&self, level: usize, like: usize, new: &[usize], rows: usize) -> Grow<'_> {
+        let places: Vec<_> = self.moves.iter().enumerate().filter_map(|(i, &m)| {
+            let d = m as usize / 18;
+            (d == 0 || d == level || d < self.row + rows).then_some(i)
+        }).collect();
         let ids: Vec<u8> = places.iter().map(|&i| self.moves[i]).collect();
-        let groups: Vec<Vec<usize>> = new.iter().map(|&k| vec![2 * like, 2 * like + 1, 2 * k, 2 * k + 1]).collect();
+        let groups: Vec<Vec<usize>> = new.iter().flat_map(|&k| (0..rows - 1).map(move |d| {
+            let (i, j) = (rows * like + d, rows * k + d);
+            vec![i, i + 1, j, j + 1]
+        })).collect();
         let wanted: Vec<(usize, usize)> = (0..groups.len()).flat_map(|i| (0..3).map(move |axis| (i, axis))).collect();
         let made: Vec<std::sync::Arc<Bytes>> =
             wanted.par_iter().map(|&(i, axis)| self.group_table(level, &ids, &places, &groups[i], &[false; 4], axis, true)).collect();
@@ -708,12 +737,12 @@ impl Ring {
         orbits.sort();
         orbits.dedup();
         // What the half turns tie together, two axes at a time.
-        let pairs: Vec<(usize, usize)> = new.iter().flat_map(|&k| [(2 * like, 2 * k), (2 * like + 1, 2 * k + 1)]).collect();
+        let pairs: Vec<(usize, usize)> = new.iter().flat_map(|&k| (0..rows).map(move |d| (rows * like + d, rows * k + d))).collect();
         let wanted: Vec<(usize, usize)> = (0..pairs.len()).flat_map(|i| (0..3).map(move |t| (i, t))).collect();
         let made: Vec<std::sync::Arc<Bytes>> = wanted.par_iter().map(|&(i, t)| self.two_axes(&ids, &places, pairs[i].0, pairs[i].1, TWO[t])).collect();
         let twos = (0..pairs.len()).map(|i| (pairs[i].0, pairs[i].1, [made[3 * i].clone(), made[3 * i + 1].clone(), made[3 * i + 2].clone()])).collect();
         let cuts = ids.iter().map(|&m| m as usize / 18 == level).collect();
-        Grow { ring: self, ids, places, orbits, groups, dist, twos, cuts }
+        Grow { tails: Default::default(), ring: self, ids, places, orbits, groups, dist, twos, cuts }
     }
 
     /// Per column and axis: half moves until the centre of the row and the
@@ -858,6 +887,7 @@ impl Ring {
 
 /// One step of `extend`: groups of orbits whose patterns must come to agree.
 struct Grow<'a> {
+    tails: std::sync::OnceLock<tails::Tails>,
     ring: &'a Ring,
     ids: Vec<u8>,
     /// The moves as places among the ring's moves.
@@ -875,8 +905,8 @@ struct Grow<'a> {
     cuts: Vec<bool>,
 }
 
-/// A step of `alike` follows a reference column and at most two new
-/// columns, each in both rows. Only these orbits vary within the step.
+/// A step follows at most three columns in two rows, or two columns
+/// in three rows. Only these orbits vary within the step.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct Moving([u32; 6]);
 
@@ -897,7 +927,7 @@ impl Moving {
     }
 }
 
-/// One group and two pairs per new column. Each table has at most
+/// At most two groups and four pairs. Each table has at most
 /// 70^4 entries. Save the offsets computed for prefetch until scoring.
 #[derive(Default)]
 struct ScoreOffsets {
@@ -949,17 +979,17 @@ impl Grow<'_> {
     #[inline(always)]
     fn within(&self, n: &Node, left: usize) -> Option<bool> {
         let rank = |j: usize, axis: usize| self.ring.rank8[(n[j] >> (8 * axis) & 255) as usize] as usize;
-        let mut all = 0u32;
+        // Every axis has to cover the largest demand on it across
+        // groups. Each turn can contribute only two half moves in total.
+        let mut need = [0; 3];
         for (group, dist) in self.groups.iter().zip(&self.dist) {
-            let mut sum = 0u32;
             for axis in 0..3 {
                 let at = group.iter().rev().fold(0, |at, &j| at * 70 + rank(j, axis));
-                sum += dist[axis][at] as u32;
+                need[axis] = need[axis].max(dist[axis][at] as usize);
             }
-            if sum as usize > 2 * left {
+            if need.iter().sum::<usize>() > 2 * left {
                 return None;
             }
-            all += sum;
         }
         for (x, y, tables) in &self.twos {
             let at: [usize; 3] = std::array::from_fn(|axis| rank(*x, axis) * 70 + rank(*y, axis));
@@ -967,7 +997,7 @@ impl Grow<'_> {
                 return None;
             }
         }
-        Some(all == 0)
+        Some(need == [0; 3])
     }
 
     /// Prefetch a child of a step of `alike` before scoring its siblings.
@@ -1147,6 +1177,9 @@ impl Grow<'_> {
             None => return false,
             Some(true) => return true,
             Some(false) => (),
+        }
+        if left == 3 {
+            return self.tails.get_or_init(|| tails::Tails::new(self)).finish(self, n, last, path);
         }
         // The states one move on are made first and their table entries asked for.
         let mut kids: Vec<(usize, Node)> = Vec::with_capacity(self.ids.len());
