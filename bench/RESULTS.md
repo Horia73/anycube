@@ -4204,3 +4204,160 @@ from ordinary timing variation on three cases.
 ```sh
 python3 bench/compare-sizes.py "$previous" "$compact" compact.tsv --same-words --seed 8545200 10:4 13:4 17:3
 ```
+
+## Looking up the last turns and matching three rows (2026-12-12)
+
+We compared the default modes of `7b327a6` and `3d1cf90` on an M1 Pro
+with cached tables. Both executables used `cargo build --release --locked
+--no-default-features`. The inputs below use new seeds, separate from
+the development cases. Runs alternate which binary goes first. Each
+line reports the means over the same scrambles for each binary. The
+combined column averages the two percentage changes, giving equal
+weight to elapsed time and move count. Negative values are improvements.
+
+| Size | Pairs | Old turns | New turns | Change | Old ms | New ms | Change | Combined |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 5 | 80 | 66.800 | 66.800 | 0.00% | 509.7 | 467.5 | -8.28% | -4.14% |
+| 6 | 6 | 109.167 | 109.167 | 0.00% | 2099.2 | 2087.7 | -0.55% | -0.27% |
+| 7 | 6 | 151.333 | 151.333 | 0.00% | 1989.3 | 1982.3 | -0.35% | -0.18% |
+| 8 | 8 | 222.375 | 222.375 | 0.00% | 1831.4 | 1712.5 | -6.49% | -3.25% |
+| 9 | 8 | 290.625 | 290.625 | 0.00% | 2641.0 | 2671.2 | +1.15% | +0.57% |
+| 10 | 8 | 385.625 | 381.000 | -1.20% | 4809.9 | 3373.1 | -29.87% | -15.54% |
+| 12 | 4 | 576.500 | 576.750 | +0.04% | 6721.0 | 5868.0 | -12.69% | -6.32% |
+| 13 | 4 | 682.750 | 682.750 | 0.00% | 12029.5 | 6114.0 | -49.17% | -24.59% |
+| 14 | 2 | 821.500 | 813.500 | -0.97% | 11945.0 | 6319.5 | -47.10% | -24.03% |
+| 17 | 3 | 1238.667 | 1238.667 | 0.00% | 17499.0 | 10503.0 | -39.98% | -19.99% |
+
+With equal weight for each of the ten measured sizes, moves fell by
+0.21% and elapsed time by 19.33%, a 9.77% combined improvement. Over
+the 129 individual pairs, 98 were faster, eight were shorter, five
+were longer and 116 tied on length. Comparing the pooled means gives
+a 13.00% combined improvement, which depends on the mix of sizes.
+The separate 4x4x4 diagnostics below are outside both aggregates.
+
+### 5x5x5 wing split and first four edges
+
+On [80 paired solves](overlap555-paired.tsv) all phase lengths and move
+sequences were identical. The new build finished first on 67 of 80.
+Median elapsed time went from 481 to 444.5 ms. The first pair was
+unusual at 1,644 and 477 ms. Excluding that pair gives 495.3 and
+467.4 ms, a 5.64% reduction. Excluding the entire first batch of four
+gives 490.0 and 466.4 ms, a 4.81% reduction.
+
+The sum of processor times across phases fell from 3,710.7 to
+3,631.7 ms per cube (2.1%). Phase C alone went from 489.0 to
+431.8 ms (11.7%). The reverse index answers only the final four
+turns of C. Phase P now tries the roots that can finish by an
+estimated total first, with a full retry if the quota remains open.
+The timing includes both changes.
+
+### Long rows of centres
+
+On long rows the beam now uses an index for exact endings up to three
+moves. The bound also takes the largest demand on each axis before
+adding across axes. Even sizes can additionally use a beam of 6,000
+to make two central columns alike across three rows in one pass.
+A miss falls back to the original two-row step. This changes which
+states the next searches see. The timing includes the entire solve
+and the construction of the in-memory indexes.
+
+Across the [21 pairs at sizes 10, 12, 13, 14 and 17](overlap-nnn-paired.tsv),
+19 were faster, eight were shorter, eight tied on length and five
+were longer. The mean over the 21 scrambles went from 641.95 to
+639.48 turns and from 9.04 to 5.67 s. Giving each of the five
+sizes equal weight instead yields 0.43% fewer turns and 35.76%
+less elapsed time, for an 18.09% combined improvement. The largest
+gain comes from time. Samples of two to eight per size give only
+rough estimates, particularly for searches that can retry.
+
+The 28 pairs on sizes 6 through 9 exercise the embedded solvers.
+The first two cases per size were followed by a second set with
+a different seed after sizes 8 and 9 took 4.73% and 2.76% longer.
+The table includes both sets. Every move sequence was identical
+on those cases. Size 8 was sensitive to one pair at 2,698 and
+1,709 ms. Excluding that pair changes the mean from 6.49% faster
+to 0.32% slower. Size 9 was 1.15% slower across the eight cases.
+
+### Reproducing the paired runs
+
+Set `old` and `new` to the two release executables and
+`ANYCUBE_TABLES` to the shared cache. The size comparison replays
+both answers in the baseline sticker verifier. The 5x5x5 comparison
+also checks the phase lengths and the complete words for equality.
+
+```sh
+"$old" scrambles --size 5 --count 80 --length 250 --seed 6632205 > test5.txt
+python3 bench/compare-five.py "$old" "$new" test5.txt paired5.tsv
+python3 bench/compare-sizes.py "$old" "$new" large.tsv --seed 6632200 10:8 12:4 13:4 14:2 17:3
+python3 bench/compare-sizes.py "$old" "$new" small.tsv --same-words --seed 6632200 6:2 7:2 8:2 9:2
+python3 bench/compare-sizes.py "$old" "$new" extra.tsv --same-words --seed 6633200 8:6 9:6 6:4 7:4
+```
+
+### Alternatives tested during development
+
+These exploratory runs used separate inputs. Their times are only
+comparable within an experiment. The solver defaults exclude these
+alternatives.
+
+- **5x5x5, delaying the last turn of C.** Undo the final R or L
+  quarter turn. Insert one or two moves from the split-preserving
+  set, try each final R or L quarter turn, and check the resulting
+  split and centre class. With a limit of 512 phase C results to
+  reconsider this produced 188 extra starts per cube. All 32 answers
+  were identical. At 4,096 it produced 1,827 extra starts per cube.
+  One answer grew by a turn and the other 31 tied. Phase C used
+  619 ms of processor time against 438 ms in the control with the
+  same pairing cutoff and no extra starts. The larger pool is
+  subject to the same selection limits, so an extra start can
+  displace a better continuation.
+- **13x13x13, three rows and three columns.** The first prototype
+  failed to complete any of four joint steps on two cubes and fell
+  back to the two-row search. A version that tried more exact endings
+  took 30.4 s per cube against 10.2 s for the original solver.
+- **4x4x4, unrestricted reduction.** For each colour, a table gives
+  the distance of its four centres to each face. Minimise the sum
+  across 24 orientations and add it to the existing beam score
+  with weight 1/4 or 3/4. The control and both variants recovered
+  a reduction on 3 of 10 walks of length 14, and none of the 10
+  walks at each of lengths 18 and 20. These are walks from a
+  reduced cube, a diagnostic distinct from solving random cubes.
+  The beam width was 18,000, the backward radius 5, the depth
+  limit the walk length minus four and the seed 7319100 plus
+  the walk length.
+
+### Replacing short stretches of a solution
+
+[The window experiment](short-windows.rs) indexes all canonical words
+through four turns. It searches backwards from each window endpoint
+and checks every hit on the actual stickers. A replacement must
+reach the same state and be strictly shorter. The optional 4x4x4
+rotation search also allows the endpoint to differ by a whole-cube
+rotation. It remaps all remaining moves and replays the solution.
+
+On 32 cases per size, the 4x4x4 answers averaged 40.531 turns and
+the 5x5x5 answers averaged 66.5625. For fixed endpoints the search
+found no savings in 1,073 windows of eight turns and 1,041 windows
+of nine on 4x4x4. On 5x5x5 there were three hits in 1,906 windows
+of eight and five hits in 1,874 windows of nine. These were overlapping
+windows of the same solution (index 28). Either width saved two turns
+on that cube. The nine-turn search took 22.84 s for the 32 solutions
+on 5x5x5, compared with 0.84 s for eight turns in the development run.
+Allowing all 24 orientations on 4x4x4 also found no savings at
+either width.
+
+To run the diagnostic in a checkout with a release build, use
+`bench` on 4x4x4 and `bench5` on 5x5x5. Development runs used
+the seed 6631200 plus the size and 50 turns per layer.
+
+```sh
+deps=target/release/deps
+rustc --edition 2021 -O -C lto=fat bench/short-windows.rs -L dependency="$deps" \
+    --extern anycube=target/release/libanycube.rlib \
+    --extern rayon="$(ls -t "$deps"/librayon-*.rlib | head -1)" -o target/short-windows
+"$old" scrambles --size 4 --count 32 --length 200 --seed 6631204 > test4.txt
+"$old" bench test4.txt --out answers4.tsv
+target/short-windows 4 test4.txt answers4.tsv 9 --rotate
+"$old" scrambles --size 5 --count 32 --length 250 --seed 6631205 > dev5.txt
+"$old" bench5 dev5.txt --out answers5.tsv
+target/short-windows 5 dev5.txt answers5.tsv 8
+```
