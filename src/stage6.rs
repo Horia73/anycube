@@ -357,23 +357,68 @@ impl Stage6 {
 
     /// `stage_steps` with the widths of the steps given one by one.
     pub fn stage_wide(&self, s5: &Stage5, facelets: &[u8], wide: &Wide, steps: std::ops::Range<usize>) -> Vec<Staged6> {
+        let start = Staged6 { moves: Vec::new(), lens: [0; 3] };
+        self.stage_from(s5, vec![(start, facelets.to_vec())], wide, steps).into_iter().map(|c| c.0).collect()
+    }
+
+    /// The 6x6x6 has no fixed centres. Name any colour pair R/L and
+    /// let the first search choose among the three possibilities. Only
+    /// names change, so the resulting turns need no translation.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn stage_colours(&self, s5: &Stage5, f: &[u8], wide: &Wide) -> Vec<(Vec<u8>, Vec<u8>)> {
+        let cubes: Vec<_> = self.g.holds().iter().take(3).map(|turns| {
+            let map = self.g.frame_moves(turns);
+            let mut name = [0; 6];
+            for i in 0..6 {
+                name[map[3 * i] / 3] = i as u8;
+            }
+            (f.iter().map(|&c| name[c as usize]).collect::<Vec<_>>(), 0)
+        }).collect();
+        let paths = self.rows(0, &cubes, 60_000, wide.first.max(wide.width).saturating_mul(4), 1);
+        let mut starts = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        for (root, moves) in paths {
+            let mut cube = cubes[root].0.clone();
+            for &m in &moves {
+                self.g.apply(&mut cube, m as usize);
+            }
+            if seen.insert(cube.clone()) {
+                starts.push((Staged6 { lens: [moves.len(), 0, 0], moves }, cube));
+                if starts.len() == wide.width {
+                    break;
+                }
+            }
+        }
+        self.stage_from(s5, starts, wide, 1..3).into_iter().map(|(st, cube)| (st.moves, cube)).collect()
+    }
+
+    fn stage_from(
+        &self, s5: &Stage5, mut cands: Vec<(Staged6, Vec<u8>)>, wide: &Wide, steps: std::ops::Range<usize>,
+    ) -> Vec<(Staged6, Vec<u8>)> {
         let width = wide.width;
         let whole = steps.end == 3;
-        let start = Staged6 { moves: Vec::new(), lens: [0; 3] };
-        let mut cands = vec![(start, facelets.to_vec())];
         for step in steps {
             let t0 = crate::clock::cpu_ms();
             // The moves each candidate is continued with.
             let found: Vec<Vec<Vec<u8>>> = if step == 2 {
-                // Step 3 sees only the pattern of the centres and the two
-                // parities, and several candidates share one: each
-                // pattern is searched once.
-                let roots: Vec<Node34> = cands.iter().map(|(_, f)| self.root34(f)).collect();
-                let mut different = roots.clone();
-                different.sort();
-                different.dedup();
-                let sols: Vec<Vec<Vec<u8>>> = different.par_iter().map(|root| self.step3(s5, root, width, wide.beam)).collect();
-                roots.iter().map(|root| sols[different.binary_search(root).expect("one of the roots")].clone()).collect()
+                // Share a beam among several candidates. One beam for
+                // everything can lose most of the distinct stagings the
+                // next step needs. Distribute the shortest prefixes evenly
+                // across six independent searches.
+                let groups = cands.len().min(6);
+                let found: Vec<_> = (0..groups).into_par_iter().map(|j| {
+                    let least = cands[j].0.moves.len();
+                    let roots: Vec<_> = cands.iter().skip(j).step_by(groups)
+                        .map(|(c, f)| (self.root34(f), c.moves.len() - least)).collect();
+                    self.step3(s5, &roots, width, wide.beam)
+                }).collect();
+                let mut by_root = vec![Vec::new(); cands.len()];
+                for (j, paths) in found.into_iter().enumerate() {
+                    for (i, path) in paths {
+                        by_root[j + i * groups].push(path);
+                    }
+                }
+                by_root
             } else {
                 let cap = if step == 0 { wide.first.max(width) } else { width };
                 cands.par_iter().map(|(_, f)| self.step(s5, step, f, cap)).collect()
@@ -414,7 +459,33 @@ impl Stage6 {
             cands = next;
         }
         debug_assert!(!whole || cands.iter().all(|c| self.is_staged(&c.1)));
-        cands.into_iter().map(|c| c.0).collect()
+        cands
+    }
+
+    /// One search for all ways into a pair of rows in a larger even cube.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn rows(&self, pass: usize, cubes: &[(Vec<u8>, usize)], beam: usize, cap: usize, more: usize) -> Vec<(usize, Vec<u8>)> {
+        let retry = |search: &dyn Fn(usize, u32) -> Vec<(usize, Vec<u8>)>| {
+            [(1, 0), (4, 1), (16, 2)].into_iter().map(|(times, salt)| search(beam * times, salt))
+                .find(|found| !found.is_empty()).unwrap_or_default()
+        };
+        if pass == 0 {
+            let roots: Vec<_> = cubes.iter().map(|(f, late)| {
+                ([X_IN, OBL_A, OBL_B].map(|o| self.mask(o, f, 1)), *late)
+            }).collect();
+            let problem = PairRl { s: self, moves: std::array::from_fn(|i| i as u8) };
+            let score = |n: &[u32; 3]| self.in_rl[n[0] as usize] as u32 + self.unpaired[(n[1] ^ n[2]) as usize] as u32;
+            retry(&|width, salt| crate::search::beam_roots(&problem, &roots, score, width, cap, 40, salt, &|_| true, more))
+        } else {
+            let roots: Vec<_> = cubes.iter().map(|(f, late)| (self.pair_root(f), *late)).collect();
+            let score = |n: &Node34| self.in_ud[n.x as usize * 2 + n.odd as usize] as u32 + self.obl_ud[n.a as usize * N_UD + n.b as usize] as u32;
+            retry(&|width, salt| crate::search::beam_roots(&PairUd { s: self }, &roots, score, width, cap, 40, salt, &|_| true, more))
+        }
+    }
+
+    fn pair_root(&self, f: &[u8]) -> Node34 {
+        let rank = |o: usize| self.ranks.rank16[self.mask(o, f, 0) as usize];
+        Node34 { x: rank(X_IN), a: rank(OBL_A), b: rank(OBL_B), o: 0, odd: self.wings_odd(f, [0, 2, 3, 5]) as u8 }
     }
 
     /// Step 3 without the part that is phase B of the 5x5x5: the U/D inner
@@ -422,8 +493,7 @@ impl Stage6 {
     /// pairs, wherever those pairs then are. For the larger cubes, which
     /// bring a whole row of centres onto its faces at once.
     pub fn pair_ud(&self, f: &[u8], cap: usize) -> Vec<Vec<u8>> {
-        let rank = |o: usize| self.ranks.rank16[self.mask(o, f, 0) as usize];
-        let root = Node34 { x: rank(X_IN), a: rank(OBL_A), b: rank(OBL_B), o: 0, odd: self.wings_odd(f, [0, 2, 3, 5]) as u8 };
+        let root = self.pair_root(f);
         let p = PairUd { s: self };
         let score =
             |n: &Node34| self.in_ud[n.x as usize * 2 + n.odd as usize] as u32 + self.obl_ud[n.a as usize * N_UD + n.b as usize] as u32;
@@ -460,7 +530,7 @@ impl Stage6 {
     }
 
     /// Step 3 (steps 3 and 4 of old in one search).
-    fn step3(&self, s5: &Stage5, root: &Node34, cap: usize, beam: usize) -> Vec<Vec<u8>> {
+    fn step3(&self, s5: &Stage5, roots: &[(Node34, usize)], cap: usize, beam: usize) -> Vec<(usize, Vec<u8>)> {
         // In half moves: the inner x centres, the pairing, and phase B
         // of the 5x5x5 as each of the two oblique orbits would have it.
         let p = Step34 { s: self, s5 };
@@ -474,7 +544,7 @@ impl Stage6 {
         // A beam that finds nothing is rare; a wider one then does.
         [(1, 0), (8, 1), (64, 2)]
             .iter()
-            .map(|&(times, salt)| crate::search::beam_again(&p, root, &score, beam * times, cap, 40, salt))
+            .map(|&(times, salt)| crate::search::beam_roots(&p, roots, score, beam * times, cap.saturating_mul(8), 40, salt, &|_| true, 2))
             .find(|found| !found.is_empty())
             .unwrap_or_default()
     }
@@ -599,6 +669,46 @@ struct Node34 {
     b: u16,
     o: u16,
     odd: u8,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+struct PairRl<'a> {
+    s: &'a Stage6,
+    moves: [u8; 54],
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl crate::search::Problem for PairRl<'_> {
+    type Node = [u32; 3];
+
+    fn moves(&self) -> &[u8] {
+        &self.moves
+    }
+
+    #[inline(always)]
+    fn next(&self, n: &Self::Node, k: usize) -> Self::Node {
+        let p = &self.s.perms;
+        [p[X_IN].apply(k as u8, n[0]), p[OBL_A].apply(k as u8, n[1]), p[OBL_B].apply(k as u8, n[2])]
+    }
+
+    fn bound(&self, n: &Self::Node) -> usize {
+        self.s.h1(n)
+    }
+
+    fn done(&self, n: &Self::Node) -> bool {
+        n[0] == GOAL_RL && n[1] == n[2]
+    }
+
+    #[inline(always)]
+    fn solved(&self, n: &Self::Node) -> bool {
+        self.done(n)
+    }
+
+    #[inline(always)]
+    fn prefetch(&self, n: &Self::Node) {
+        crate::search::fetch(&self.s.in_rl, n[0] as usize);
+        crate::search::fetch(&self.s.unpaired, (n[1] ^ n[2]) as usize);
+    }
 }
 
 /// `pair_ud`: the state of step 3 without the outer x centres and the outer wings.
@@ -773,6 +883,30 @@ impl Run1<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    #[ignore = "uses the cached native 5x5 and 6x6 tables"]
+    fn choosing_the_first_colour_pair_preserves_physical_turns() {
+        let s = Stage6::load();
+        let mut f = s.g.solved();
+        s.g.apply_seq(&mut f, &[21, 39, 3, 41, 5, 24, 10, 52, 33, 7, 19, 13]);
+        let results = s.stage_colours(&Stage5::load(), &f, &Wide::plain(4));
+        assert!(!results.is_empty());
+        for (moves, staged) in results {
+            assert!(s.is_staged(&staged));
+            let mut original = f.clone();
+            for m in moves {
+                s.g.apply(&mut original, m as usize);
+            }
+            // All stickers of one input colour still have one output
+            // colour, irrespective of how the axes were named.
+            let mut map = [None; 6];
+            for (a, b) in original.into_iter().zip(staged) {
+                assert_eq!(*map[a as usize].get_or_insert(b), b);
+            }
+        }
+    }
 
     #[test]
     fn indexed_staging_suffixes_match_forward_search_in_move_order() {

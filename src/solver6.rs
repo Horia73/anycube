@@ -937,11 +937,10 @@ pub struct Params6 {
     pub tries: usize,
     /// Wing splits of each staging that are taken through step 3.
     pub splits: usize,
-    /// Ways the cube is held (1 to 6). The cube has no fixed centres, so
-    /// any pair of colours may lie on any axis, and the steps treat the
-    /// axes differently: every hold is the same cube as another problem.
-    /// The lengths of the holds differ by a few moves and the shortest is
-    /// kept, which is worth more than one hold searched as many times as wide.
+    /// With 0, choose the first colour pair in one shared search.
+    /// With 1 to 6, run that many separate searches with the cube held
+    /// differently. The 6x6x6 has no fixed centres, so any pair of
+    /// opposite colours can lie on any axis.
     pub holds: usize,
     /// Cubes taken through the 5x5x5 solver.
     pub finals: usize,
@@ -973,18 +972,15 @@ impl Params6 {
         Params6 { width: 4, first: 4, fan: 16, tries: 3, splits: 2, holds: 1, finals: 24, budget: 0, beam: 50_000, joint: 0, outer }
     }
 
-    /// Wider, and the 5x5x5 with more reductions and more 3x3x3 searches
-    /// than it takes for a 5x5x5 of its own: its choice of reductions is
-    /// narrower here (they come from a few of the cubes it is given), and
-    /// the 3x3x3 left over is where the candidates differ most. The edge
-    /// phases return about as many results as they are asked for (they
-    /// used to return several times as many), so `p_keep` and `e_keep`
-    /// are three times what they were, for the same reductions: 108.35
-    /// moves on 20 cubes against 108.85 with the old numbers.
+    /// Try more splits together and allow two setup moves before P
+    /// on the outer cube. This keeps more ways into pairing available
+    /// while reducing the number of costly 3x3x3 finishes.
     pub fn normal() -> Params6 {
-        let outer =
-            Params5 { c_keep: 4000, p_keep: 12_000, e_keep: 2400, pool: 240, deeper: vec![(12, 60), (13, 12)], time_ms: 0, ..Params5::embedded() };
-        Params6 { width: 8, first: 8, fan: 32, tries: 6, splits: 2, holds: 1, finals: 64, budget: 0, beam: 100_000, joint: 200_000, outer }
+        let outer = Params5 {
+            p_entry: 2, c_keep: 6000, p_keep: 6000, e_keep: 1200, pool: 160,
+            deeper: vec![(12, 48), (13, 8)], ..Params5::embedded()
+        };
+        Params6 { width: 8, first: 8, fan: 32, tries: 8, splits: 4, holds: 0, finals: 100, budget: 0, beam: 100_000, joint: 260_000, outer }
     }
 
     /// Wider everywhere, and no clock in the 5x5x5, whose last steps get
@@ -1198,14 +1194,24 @@ impl Solver6 {
         for hold in 0..p.holds.clamp(1, self.holds.len()) {
             let held = g.held(facelets, &self.holds[hold].0);
             let wide = crate::stage6::Wide { first: p.first, fan: p.fan, ..crate::stage6::Wide::plain(p.width) };
-            let staged = self.s6.stage_wide(&self.outer.stage, &held, &wide, 0..3);
+            let mut stagings = if p.holds == 0 {
+                self.s6.stage_colours(&self.outer.stage, &held, &wide)
+            } else {
+                Vec::new()
+            };
+            if stagings.is_empty() {
+                let staged = self.s6.stage_wide(&self.outer.stage, &held, &wide, 0..3);
+                stagings = staged.into_iter().take(p.tries).map(|st| {
+                    let cube = self.apply(&held, &st.moves);
+                    (st.moves, cube)
+                }).collect();
+            }
+            stagings.truncate(p.tries);
             lap("staged");
             // Step 3 for all the stagings and their splits in one beam
             // search first: on 20 cubes 107.65 moves in 5.2 s, where a
             // search for each staging and split took 7.6 s for 107.90. The
             // one search finds nothing on some cubes; they get the others.
-            let stagings: Vec<(Vec<u8>, Vec<u8>)> =
-                staged[..staged.len().min(p.tries)].iter().map(|st| (st.moves.clone(), self.apply(&held, &st.moves))).collect();
             // The joint search and its fallback start from the same ranked splits.
             let starts: Vec<Vec<Split>> = if p.joint > 0 || p.budget > 0 || p.beam > 0 {
                 stagings.par_iter().map(|(_, f)| self.splits(f, false)).collect()
