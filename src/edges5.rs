@@ -13,6 +13,8 @@
 //! Every phase starts from many cubes at once and keeps the continuations
 //! that are shortest in total, so a longer step is taken where it pays later.
 
+mod suffix;
+
 use crate::c3::{perm_rank, perm_unrank, T3};
 use crate::c5::{tables5, Cube5};
 use crate::cube::{skip_move, tables as cube_tables};
@@ -26,6 +28,7 @@ use std::time::Instant;
 pub const H_MOVES: [u8; 24] =
     [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 19, 22, 25, 28, 31, 34];
 
+const DOUBLE_STARTS: usize = 2 * 2048;
 const N_MASK: usize = 2_704_156; // 12 of 24
 const N_FLIP: usize = 2048;
 const LOW_HALF: u32 = 0x000FFF;
@@ -237,6 +240,7 @@ struct SlotMove {
 }
 
 pub struct Edges5 {
+    suffixes: std::sync::OnceLock<suffix::Suffixes>,
     pub t3: T3,
     /// Mask permutations of the wing positions and of the x and t centres.
     pub bw: BitPerm,
@@ -779,6 +783,7 @@ impl Edges5 {
         let e_side = [e_side_table(&out_low_mv), e_side_table(&out_high_mv)];
 
         Edges5 {
+            suffixes: std::sync::OnceLock::new(),
             t3, bw, bx, bt, rk, rank8, c, c_cls, c_phi, c_centres, out_low_mv, out_high_mv, e, ud_mv, side_id,
             side_last, last_mv, e_centres, outer_index, rank1680, mw_home, ml_mv, mh_mv, pq, fb_mv, rl_mv, p_centres,
             p_fb, p_rl, rl_id, n_rl, e_ud, e_side,
@@ -1070,6 +1075,29 @@ mod entry_tests {
     use super::*;
 
     #[test]
+    #[ignore = "uses the cached 5x5 edge tables"]
+    fn phase_p_retries_when_the_only_usable_start_is_past_the_cutoff() {
+        let edges = Edges5::load();
+        let direct = PEntry::build(&edges.outer_index, 0).remove(0);
+        let mut cube = Cube5::solved();
+        let mut seed = 41u64;
+        let blocked = (1..=256).find_map(|cost| {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+            cube.apply(G_MOVES[(seed >> 32) as usize % G_MOVES.len()]);
+            let (m, l, h) = slots_of(&cube);
+            (direct.classes(&[m, l, h], &mut [0; 8]) < 4).then_some(Start { cube, cost, last: 255 })
+        }).unwrap();
+        let mut starts = vec![blocked; DOUBLE_STARTS];
+        starts.push(Start { cube: Cube5::solved(), cost: blocked.cost + 13, last: 255 });
+        let limits = Limits { keep: 1, cap: 1, per_node: 1, floor: 1, deadline: None };
+        assert!(edges.phase_p_bounded(&starts, &limits, 0, blocked.cost + 12).is_empty());
+        let found = edges.phase_p(&starts, &limits);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].start, DOUBLE_STARTS);
+        assert!(found[0].moves.is_empty());
+    }
+
+    #[test]
     fn compressed_entries_match_replaying_each_word() {
         let mut outer = [255; 12];
         for (i, &slot) in OUTER_P.iter().enumerate() {
@@ -1158,6 +1186,7 @@ impl Edges5 {
         phase: usize,
         mut nodes: Vec<Node<N>>,
         limits: &Limits,
+        cutoff: usize,
         search: impl Fn(&mut Search, &Node<N>, usize) + Sync,
     ) -> Vec<Found> {
         nodes.sort_by_key(|n| (n.est, n.cost));
@@ -1168,7 +1197,7 @@ impl Edges5 {
         };
         let trace = std::env::var_os("CUBE5_TRACE").is_some();
         let mut out = Vec::new();
-        'totals: for total in first..=first + 12 {
+        'totals: for total in first..=(first + 12).min(cutoff) {
             let live = nodes.partition_point(|n| n.est <= total);
             let mut high = live;
             while high > 0 {
@@ -1298,7 +1327,7 @@ impl Edges5 {
                 })
             })
             .collect();
-        self.by_total(0, nodes, limits, |s, n, rem| {
+        self.by_total(0, nodes, limits, usize::MAX, |s, n, rem| {
             s.dfs_c(&n.data, rem, n.last, 0);
         })
     }
@@ -1335,7 +1364,22 @@ impl Edges5 {
     /// entries multiply the number of roots by about sixty, so try them
     /// only on the first 2048 phase-C results, each in both frames.
     pub(crate) fn phase_p_with_entries(&self, starts: &[Start], limits: &Limits, depth: usize) -> Vec<Found> {
-        const DOUBLE_STARTS: usize = 2 * 2048;
+        // A first pass need only build roots that can finish near the
+        // double-entry starts. The 12 extra turns are a guess. If this
+        // pass does not fill the quota, repeat without the cutoff. Keep
+        // timed searches single-pass so a retry never eats their budget.
+        let cutoff = starts.get(DOUBLE_STARTS - 1)
+            .filter(|_| limits.deadline.is_none())
+            .map_or(usize::MAX, |s| s.cost.saturating_add(12));
+        let found = self.phase_p_bounded(starts, limits, depth, cutoff);
+        if cutoff < usize::MAX && found.len() < limits.keep.min(limits.cap) {
+            self.phase_p_bounded(starts, limits, depth, usize::MAX)
+        } else {
+            found
+        }
+    }
+
+    fn phase_p_bounded(&self, starts: &[Start], limits: &Limits, depth: usize, cutoff: usize) -> Vec<Found> {
         let entries = PEntry::build(&self.outer_index, depth);
         let centres = |x: u32, t: u32| {
             [8, 16].map(|shift: u32| {
@@ -1377,8 +1421,8 @@ impl Edges5 {
                                 let [mid, low, high] = [0, 1, 2].map(|k| classes.map(|cl| entry.view[k][slots[k][cl] as usize]));
                                 let (ml, mh) = q_parts(&self.rank8, &self.rank1680, &mid, &low, &high);
                                 let node = PNode { ml, mh, fb, rl };
-                                let bound = self.p_bound(&node, usize::MAX);
-                                if bound != FAR as usize {
+                                let bound = self.p_bound(&node, cutoff.saturating_sub(cost));
+                                if bound != FAR as usize && cost + bound <= cutoff {
                                     out.push(Node { est: cost + bound, cost, start: i, last, data: (node, index) });
                                 }
                             }
@@ -1388,7 +1432,7 @@ impl Edges5 {
             }
             out
         }).collect();
-        self.by_total(1, nodes, limits, |s, n, rem| {
+        self.by_total(1, nodes, limits, cutoff, |s, n, rem| {
             // Endpoint validation replays the whole path on the original split.
             let (node, index) = &n.data;
             let path = &entries[*index].path;
@@ -1459,7 +1503,7 @@ impl Edges5 {
                 Some(Node { est: s.cost + self.e_bound(&node), cost: s.cost, start: i, last: s.last, data: node })
             })
             .collect();
-        self.by_total(2, nodes, limits, |s, n, rem| {
+        self.by_total(2, nodes, limits, usize::MAX, |s, n, rem| {
             s.dfs_e(&n.data, rem, n.last, 0);
         })
     }
@@ -1512,6 +1556,9 @@ impl Search<'_> {
         }
         if self.tick() {
             return true;
+        }
+        if rem == 4 {
+            return self.finish_c(n, last, depth);
         }
         let e = self.e5;
         if rem == 1 {

@@ -163,13 +163,19 @@ What keeps the solutions short:
   15 moves against 17 on the one cube measured, but took 340 s for it.
 - Edges (`src/edges5.rs`), three phases:
   - C: every pair of wings gets one wing in each half of the wing positions,
-    matching the flip of its middle edge (face turns and wide half turns);
+    matching the flip of its middle edge (face turns and wide half turns).
+    The last four turns are looked up by tracking wings and flips
+    backwards from the goal. The centre patterns are checked forward
+    on each hit, preserving the order of the forward search.
   - Before P restricts the allowed moves, up to two turns can change
     which four triples are available. They preserve the wing split.
     The search charges these turns to P and also tries direct starts.
   - P builds four whole edges in the middle slice with F and B turns
     and half turns elsewhere. It uses an exact table for the twelve
     pieces involved and tables of those pieces against the centres.
+    For large pools without a deadline, the first pass omits roots
+    whose lower bound exceeds a trial total. If the quota is still
+    open at that total, the search repeats with all the roots.
   - E: the other eight edges and all centres (U and D freely, half turns
     elsewhere), with an exact pairing table.
 - The 3x3x3 that is left is solved for many reduced cubes; the shortest total
