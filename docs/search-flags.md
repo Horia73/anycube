@@ -102,11 +102,14 @@ Normal mode uses the following settings. The flags also work with
 | `--deeper` | 12:48,13:8 | 12:30,13:4 | Extra 3x3x3 searches by depth and count |
 
 The 6x6x6 default `--holds 0` lets one search choose among three
-opposite colour pairs. Use `--holds 1` for the fixed first pair and
-the exact first step, or 2 through 6 for several separate holds.
+opposite colour pairs and three physical axes. Use `--holds 1` for
+the fixed first pair and the exact first step, or 2 through 6 for
+several separate holds.
 
-For `benchn`, `--width` controls how many candidates survive each centre
-step (16). The row searches share `--beam` states per level (100000).
+For `solve` from size 8 up and for `benchn`, `--width` controls how many
+candidates survive each centre step (16). The row searches share
+`--beam` states per level (50000). Use `--beam 100000` to try the previous
+search width.
 The edge search carries up to 16 distinct full cubes from one orbit to
 the next.
 

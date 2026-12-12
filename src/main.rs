@@ -569,7 +569,8 @@ fn solven(size: usize, state: Option<&str>, args: &[String]) {
         return;
     }
     let t0 = Instant::now();
-    let solver = anycube::nnn::SolverN::load();
+    let mut solver = anycube::nnn::SolverN::load();
+    solver.staging = staging(args, &solver.staging);
     let t1 = Instant::now();
     match solver.solve(&g, &facelets) {
         Ok(sol) => {

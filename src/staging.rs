@@ -43,7 +43,7 @@ pub struct Staging {
 
 impl Staging {
     pub fn normal() -> Staging {
-        Staging { width: 16, fan: 8, beam: 100_000, axes: true, more: 1 }
+        Staging { width: 16, fan: 8, beam: 50_000, axes: true, more: 1 }
     }
 
     /// One cube, one axis order: the staging as it was before candidates.
