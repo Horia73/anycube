@@ -940,6 +940,7 @@ fn params5(args: &[String]) -> anycube::solver5::Params5 {
         pool: num("--pool", d.pool),
         depth: num("--depth", d.depth),
         deeper: deeper(args, &d.deeper),
+        deep_room: num("--deep-room", d.deep_room),
         time_ms: num("--time", d.time_ms as usize) as u64,
     }
 }

@@ -56,6 +56,9 @@ pub struct Params5 {
     pub pool: usize,
     pub depth: usize,
     pub deeper: Vec<(usize, usize)>,
+    /// For a limited depth-13 step, prefer short reductions with at least
+    /// this much room for the 3x3x3. Zero keeps the usual total-length order.
+    pub deep_room: usize,
     /// Time the solve aims at, in milliseconds; 0 for no limit. Each step
     /// stops widening when its share is used up, but always finishes.
     pub time_ms: u64,
@@ -79,6 +82,7 @@ impl Params5 {
             pool: 30,
             depth: 11,
             deeper: Vec::new(),
+            deep_room: 0,
             time_ms: 0,
         }
     }
@@ -100,7 +104,8 @@ impl Params5 {
             e_keep: 100,
             pool: 100,
             depth: 11,
-            deeper: vec![(12, 30), (13, 2)],
+            deeper: vec![(12, 30), (13, 4)],
+            deep_room: 18,
             time_ms: 0,
         }
     }
@@ -108,7 +113,7 @@ impl Params5 {
     /// The edge search used as a step of larger cubes has its own cost
     /// trade-off. Keep its original P roots and finishing effort.
     pub(crate) fn embedded() -> Params5 {
-        Params5 { b_choices: 1, b_insert: 0, p_entry: 0, deeper: vec![(12, 30), (13, 8)], ..Self::normal() }
+        Params5 { b_choices: 1, b_insert: 0, p_entry: 0, deep_room: 0, deeper: vec![(12, 30), (13, 8)], ..Self::normal() }
     }
 
     /// As long as it takes.
@@ -128,6 +133,7 @@ impl Params5 {
             pool: 400,
             depth: 11,
             deeper: vec![(12, 100), (13, 24), (14, 4)],
+            deep_room: 0,
             time_ms: 0,
         }
     }
@@ -477,7 +483,7 @@ impl Solver5 {
                 (cubes[x.root].1 + x.moves.len(), C3 { cp: cube.c4.cp, co: cube.c4.co, ep: cube.mid.ep, eo: cube.mid.eo })
             })
             .collect();
-        let found = self.two.finish(&self.edges.t3, &left, QUICK, &p.steps(), None);
+        let found = self.two.finish_with_room(&self.edges.t3, &left, QUICK, &p.steps(), None, p.deep_room);
         if trace {
             let mut by: std::collections::BTreeMap<(usize, usize), usize> = std::collections::BTreeMap::new();
             for (k, sol) in found.iter().enumerate() {

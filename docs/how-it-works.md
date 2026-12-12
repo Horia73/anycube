@@ -196,8 +196,10 @@ What keeps the solutions short:
     open at that total, the search repeats with all the roots.
   - E: the other eight edges and all centres (U and D freely, half turns
     elsewhere), with an exact pairing table.
-- The 3x3x3 that is left is solved for many reduced cubes; the shortest total
-  wins.
+- The 3x3x3 that is left is solved for many reduced cubes. The shortest
+  total wins. In normal mode, up to four short reductions with room
+  for at least 18 more moves get a depth-13 search. The 5x5x5 stages
+  inside larger solvers keep their own search budgets.
 - Each step starts from every result of the step before and keeps the
   continuations that are shortest in total (`src/solver5.rs`). The edge phases
   see the cube from six sides: three choices of axis, two of the slice.

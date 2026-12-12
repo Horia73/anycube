@@ -39,7 +39,8 @@ only for a solution of 18 or fewer.
 | `--p-keep` | 300 | 700 | 2000 | results phase P aims for |
 | `--e-keep` | 50 | 100 | 400 | reduced cubes aimed for |
 | `--pool`, `--depth` | 30, 11 | 100, 11 | 400, 11 | reduced cubes whose 3x3x3 is searched past a quick solve, and the longest first phase of that search |
-| `--deeper` | none | 12:30,13:2 | 12:100,13:24,14:4 | then a longer first phase for fewer of them: `length:count` steps; `0` for none |
+| `--deeper` | none | 12:30,13:4 | 12:100,13:24,14:4 | then a longer first phase for fewer of them: `length:count` steps; `0` for none |
+| `--deep-room` | 0 | 18 | 0 | minimum moves available to tie the best total for a limited depth-13 step. Zero keeps ordering by total length |
 | `--joint N` | off | off | off | also stage the centres in one step, exactly, N lengths past the shortest; minutes per cube |
 
 Two ways of finishing the centres can take the same number of moves
@@ -53,8 +54,13 @@ the solver also tries one R or L turn at each distinct insertion point
 in B's frame. This experiment is off by default. Try `--b-insert 128`
 to add those paths to the ordinary wing search. The turn counts as
 part of B. Individual solutions can get longer when the new paths
-displace other candidates later in the search. Use `--b-insert 0 --deeper 12:30,13:4` to restore
-the previous normal search.
+displace other candidates later in the search.
+
+In normal mode the last step searches up to four of the shortest
+reductions. A reduction is eligible if the best total so far minus
+its length is at least `--deep-room`. Use `--deep-room 0` to restore
+the previous normal search. On both 4x4x4 and 5x5x5, an explicit
+`13:all` always searches all reductions regardless of this setting.
 
 A split may leave fewer than four edge classes available for pairing.
 `--p-entry 1` also tries U and D quarter turns in each frame. At 2,
