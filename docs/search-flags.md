@@ -66,12 +66,12 @@ sample more of each length, so the presets use smaller budgets. Use
 | `--mode` | `fast`, `normal` or `full`; sets the flags below | normal |
 | `--time` | soft time limit per cube, in ms; with one, the same cube gives another solution on another run | 0 (none) |
 | `--n2` | joint-phase endpoints collected | 10000 |
-| `--joint-nodes` | positions the joint phase may visit once it has an endpoint, in millions: what ends it | 20 |
+| `--joint-nodes` | positions the joint phase may visit once it has an endpoint, in millions: what ends it | 30 |
 | `--k3` | endpoints tried in phase 3 | 10000 |
 | `--n3` | reductions compared by total length | 2000 |
 | `--extra3` | moves past the shortest reduction to keep collecting | 1 |
 | `--first` | longest first phase of the 3x3x3 search tried for every reduction | 11 |
-| `--deeper` | then a longer first phase for the reductions with the shortest totals: `length:count` steps (`all` for every one, `--deeper 0` for none) | 13:48 |
+| `--deeper` | then a longer first phase for the reductions with the shortest totals: `length:count` steps (`all` for every one, `--deeper 0` for none) | 12:64,13:28 |
 | `--split` | search phases 1 and 2 separately, as TPR does | off |
 | `--n1`, `--k1` | with `--split`: phase-1 solutions enumerated and kept | 10000, 500 |
 | `--exact` | node budget (millions) of the exact 3x3x3 search | 0 (off) |

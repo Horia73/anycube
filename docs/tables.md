@@ -14,6 +14,7 @@ once.
 | `slice-exact.bin` | 1.72 GB | 55 s | 3x3x3 distance to "no twist, no flip, slice edges in place" |
 | `phase1-333.bin`, `phase2-333.bin` | 179 MB | 5 s | the two-phase search of the 3x3x3, which finishes every size |
 | `pairing.bin` | 240 MB | 20 s | moves to pair the dedges in phase 3 |
+| `tail444-seven.bin` | 32 MiB | on first use | seven-move phase 3 suffixes by wing permutation, centres and parity |
 | nine small files | 70 MB | under 1 s | everything else, so that start-up reads instead of rebuilding |
 
 The 2x2x2 solver needs only `cube222.bin` (3.7 MB). The 3x3x3 solver needs

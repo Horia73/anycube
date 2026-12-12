@@ -5,6 +5,7 @@
 //! axis) pair is a "variant": the same physical cube re-expressed so that the
 //! fixed phase definitions apply. Solutions are mapped back at the end.
 
+mod tail;
 use crate::big2::Big2;
 use crate::ctab::{Ctab, Near};
 use crate::c3::{C3, T3};
@@ -67,7 +68,7 @@ impl Default for Params {
             n2: 10_000,
             k3: 10_000,
             first333: 11,
-            deeper333: vec![(13, 48)],
+            deeper333: vec![(12, 64), (13, 28)],
             n3: 2000,
             extra3: 1,
             exact_nodes: 0,
@@ -121,6 +122,7 @@ pub struct Solution {
 }
 
 pub struct Solver {
+    tail: std::sync::OnceLock<tail::Tail>,
     pub tabs: Tabs,
     pub t3: T3,
     pub big2: Big2,
@@ -186,7 +188,7 @@ impl Solver {
             *ok = pat.count_ones() == 4 && tabs.p2[tabs.p2_index(0x00FF | (pat as u32) << 16, 0)] == 0;
         }
         let near = Near::new(&tabs.bp);
-        Solver { tabs, t3, big2, two, ctab, near, rl_ok, frames, classes }
+        Solver { tail: std::sync::OnceLock::new(), tabs, t3, big2, two, ctab, near, rl_ok, frames, classes }
     }
 
     /// The 18 variants of a cube: (re-expressed cube, frame rotation).
@@ -692,22 +694,39 @@ impl Solver {
             }
             return false;
         }
+        // A 6x6x6 also loads Solver for its coordinates. Build the joint
+        // filter only for a search that actually needs it.
+        let tail = (rem == tail::DEPTH + 1).then(|| self.tail.get_or_init(|| tail::Tail::load(tabs)));
+        // Ask for the independent sigma bounds in a batch. For seven
+        // moves left, only survivors of the joint test need that read.
+        let mut kids = [(0u8, [0; 12], 0u32, 0u8, 0usize); P3_MOVES.len()];
+        let mut count = 0;
         for (k, &m) in P3_MOVES.iter().enumerate() {
-            if last != 255 && skip_move(last, m) {
+            // At a phase boundary, commuting a move into the preceding
+            // phase may put its prefix outside the pool we retained.
+            if last != 255 && skip_move(last, m) && (depth != 0 || last / 3 == m / 3) {
                 continue;
             }
-            // A reduction that ends with a face turn is a shorter reduction plus a move
-            // the 3x3x3 stage could make itself.
+            // A final face turn can be left to the 3x3x3 stage.
             if rem == 1 && m < 18 {
                 continue;
             }
             let x = tabs.bp.apply(m, mask);
             let q = parity ^ p3_flips_parity(m) as u8;
-            if tabs.ct3[tabs.ct3_index(x, q)] as usize > rem - 1 {
+            if tabs.ct3[tabs.ct3_index(x, q)] as usize >= rem {
                 continue;
             }
             let s = sigma_move(&tabs.pl[k], &tabs.phinv[k], sg);
-            if tabs.sigma[sigma_rank(&s)] as usize > rem - 1 {
+            let rank = sigma_rank(&s);
+            if tail.is_some_and(|t| !t.contains(rank, x, q)) {
+                continue;
+            }
+            crate::search::fetch(&tabs.sigma, rank);
+            kids[count] = (m, s, x, q, rank);
+            count += 1;
+        }
+        for &(m, s, x, q, rank) in &kids[..count] {
+            if tabs.sigma[rank] as usize >= rem {
                 continue;
             }
             path[depth] = m;
