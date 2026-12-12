@@ -150,3 +150,11 @@ fn the_centre_search_requires_at_least_one_continuation() {
     assert!(bad.stdout.is_empty());
     assert!(String::from_utf8_lossy(&bad.stderr).contains("--b-choices must be positive"));
 }
+
+#[test]
+fn cancelled_turns_on_a_five_do_not_start_the_search() {
+    let out = anycube(&["solve", "--size", "5", "Rw U U' Rw'"]);
+    assert!(out.status.success());
+    assert_eq!(out.stdout, b"\n");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("already solved"));
+}

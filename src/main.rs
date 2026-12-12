@@ -203,6 +203,11 @@ fn solve5(state: Option<&str>, args: &[String]) {
         }
     };
     let p = params5(args);
+    if g.is_solved(&facelets) {
+        println!();
+        eprintln!("0 moves (already solved)");
+        return;
+    }
     let t0 = Instant::now();
     let solver = anycube::solver5::Solver5::load();
     let t1 = Instant::now();
