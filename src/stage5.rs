@@ -11,7 +11,7 @@
 use crate::c5::{tables5, Cube5};
 use crate::cube::{skip_move, tables as cube_tables};
 use crate::sym::{axis_move_maps, closure, conjugators, destinations, renamed, CombRank, MaskMap};
-use crate::tables::{gen_stage, load_or_gen, load_or_gen_quiet, table_dir, BitPerm, Bytes, Ranks, UNREACHED};
+use crate::tables::{gen_stage, load_or_gen, load_or_gen_quiet, table_dir, BitPerm, Bytes, MaskMoves, Ranks, UNREACHED};
 use rayon::prelude::*;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, AtomicUsize, Ordering::Relaxed};
 use std::time::Instant;
@@ -27,6 +27,10 @@ pub struct Stage5 {
     /// Mask permutations of the x and t centres.
     bx: BitPerm,
     bt: BitPerm,
+    /// All 36 children in move order, and canonical moves after each turn.
+    x_moves: MaskMoves<36>,
+    t_moves: MaskMoves<36>,
+    follow: [u64; 36],
     ranks: Ranks,
     /// Moves to bring one orbit's R/L centres onto R and L, by the rank of
     /// their mask among the 735,471 there are: small enough to stay in the
@@ -317,7 +321,12 @@ impl Stage5 {
             }
             (least, matches)
         }).collect();
-        Stage5 { bx, bt, ranks, ax, at, rank8, b, x_mv, t_mv, frames, near, syms, x_images }
+        let x_moves = MaskMoves::new(&bx);
+        let t_moves = MaskMoves::new(&bt);
+        let follow = std::array::from_fn(|last| {
+            (0..36u8).filter(|&m| !skip_move(last as u8, m)).fold(0, |mask, m| mask | (1 << m))
+        });
+        Stage5 { bx, bt, x_moves, t_moves, follow, ranks, ax, at, rank8, b, x_mv, t_mv, frames, near, syms, x_images }
     }
 
     fn b_index(&self, c: &Cube5) -> usize {
@@ -704,26 +713,29 @@ impl Stage5 {
             return false;
         }
         let max = (rem - 1) as u8;
-        let mut kids = [(0u32, 0u32); 36];
+        let xs = self.x_moves.apply(x);
+        let ts = self.t_moves.apply(t);
         let mut mv = [0u8; 36];
         let mut cnt = 0;
-        for m in 0..36u8 {
-            if skip_move(last, m) {
-                continue;
-            }
-            kids[cnt] = (self.bx.apply(m, x), self.bt.apply(m, t));
-            mv[cnt] = m;
+        let mut moves = self.follow[last as usize];
+        while moves != 0 {
+            mv[cnt] = moves.trailing_zeros() as u8;
             cnt += 1;
+            moves &= moves - 1;
         }
-        // Each orbit alone.
+        // Keep the x rank for the joint table, but only look up distances
+        // for canonical moves. Both transposed rows are indexed by move.
+        let mut xr = [0usize; 36];
         let mut h = [0u8; 36];
         for i in 0..cnt {
-            h[i] = self.a_bound(kids[i].0, kids[i].1);
+            let m = mv[i] as usize;
+            xr[i] = self.rank8.rank(xs[m]);
+            h[i] = self.ax[xr[i]].max(self.at[self.rank8.rank(ts[m])]);
         }
         let mut live = 0;
         for i in 0..cnt {
             if h[i] <= max {
-                kids[live] = kids[i];
+                xr[live] = xr[i];
                 mv[live] = mv[i];
                 live += 1;
             }
@@ -734,7 +746,7 @@ impl Stage5 {
             let exact = rem - 1 <= NEAR_A;
             let mut at = [0usize; 36];
             for i in 0..live {
-                let key = self.near_key(self.rank8.rank(kids[i].0), kids[i].1);
+                let key = self.near_key(xr[i], ts[mv[i] as usize]);
                 at[i] = if exact { bucket(key) } else { shell_bit(key) };
             }
             let mut ok = [false; 36];
@@ -749,15 +761,15 @@ impl Stage5 {
             live = 0;
             for i in 0..all {
                 if ok[i] {
-                    kids[live] = kids[i];
                     mv[live] = mv[i];
                     live += 1;
                 }
             }
         }
-        for i in 0..live {
-            path[depth] = mv[i];
-            if self.dfs_a(kids[i].0, kids[i].1, rem - 1, mv[i], depth + 1, path, ctx) {
+        for &turn in &mv[..live] {
+            path[depth] = turn;
+            let m = turn as usize;
+            if self.dfs_a(xs[m], ts[m], rem - 1, turn, depth + 1, path, ctx) {
                 return true;
             }
         }
@@ -817,6 +829,26 @@ fn gen_b(x_mv: &[[u16; 22]], t_mv: &[[u16; 22]], ranks: &Ranks) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn all_phase_a_children_match_the_single_move_tables() {
+        let stage = Stage5::load();
+        for last in 0..36u8 {
+            let allowed = (0..36u8).filter(|&m| !skip_move(last, m)).collect::<Vec<_>>();
+            let mut mask = stage.follow[last as usize];
+            for m in allowed {
+                assert_eq!(mask.trailing_zeros(), m as u32);
+                mask &= mask - 1;
+            }
+            assert_eq!(mask, 0);
+        }
+        // Every possible byte of each of the three transposed rows.
+        for x in 0..256 {
+            let mask = x | ((255 - x) << 8) | ((x ^ 0x55) << 16);
+            assert_eq!(stage.x_moves.apply(mask), std::array::from_fn(|m| stage.bx.apply(m as u8, mask)));
+            assert_eq!(stage.t_moves.apply(mask), std::array::from_fn(|m| stage.bt.apply(m as u8, mask)));
+        }
+    }
 
     #[test]
     fn cached_joint_key_handles_symmetric_and_asymmetric_centres() {

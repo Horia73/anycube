@@ -68,15 +68,15 @@ impl BitPerm {
     }
 }
 
-/// Transposed permutations for a search expanding all 54 moves of one
+/// Transposed permutations for a search expanding all moves of one
 /// parent. Each of its three mask bytes selects a contiguous row of moves.
-pub(crate) struct MaskMoves {
-    rows: Vec<[u32; 54]>,
+pub(crate) struct MaskMoves<const N: usize = 54> {
+    rows: Vec<[u32; N]>,
 }
 
-impl MaskMoves {
+impl<const N: usize> MaskMoves<N> {
     pub(crate) fn new(p: &BitPerm) -> Self {
-        assert_eq!(p.t.len(), 54);
+        assert_eq!(p.t.len(), N);
         let rows = (0..3)
             .flat_map(|byte| (0..256).map(move |value| std::array::from_fn(|m| p.t[m][byte][value])))
             .collect();
@@ -84,7 +84,7 @@ impl MaskMoves {
     }
 
     #[inline(always)]
-    pub(crate) fn apply(&self, mask: u32) -> [u32; 54] {
+    pub(crate) fn apply(&self, mask: u32) -> [u32; N] {
         let a = &self.rows[(mask & 255) as usize];
         let b = &self.rows[256 + (mask >> 8 & 255) as usize];
         let c = &self.rows[512 + (mask >> 16) as usize];
