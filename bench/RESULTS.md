@@ -3763,3 +3763,148 @@ of 12 to 20 cubes (so to about a move; ours are the four cubes of the table
 of 2026-11-11, night): centres about 16 against 17.5, edges about 39
 against 32.75, 3x3x3 about 19 against 17.25. He is shorter only on the
 centres.
+
+## Searching across the final wide turn (2026-12-12)
+
+Apple M1 Pro, 16 GB, release binaries built with `--locked --no-default-features`.
+The baseline was `c4b98c3`. The inputs are random sequences of turns.
+The solver sees the resulting stickers, and all lengths below are OBTM.
+Each sample compares the same starting positions.
+
+### New endings on long scrambles
+
+After a pilot on 8 cases and a development set of 48 per size, the
+following 200 cases per size were generated with different seeds. Each
+solve kept its own ordinary answer as a fallback. The second search
+tried up to four seeds, a span of nine turns and one extra turn of slack.
+It can break up a reduced pattern temporarily but still requires a legal
+3x3x3 for its final search. See [the command reference](../docs/commands.md#searching-across-the-last-wide-turn).
+
+| Size | Ordinary | With late turns | Cases shorter | Moves saved | Mean extra ms | Median extra ms | p95 extra ms |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| [4](late444-200.tsv) | 40.550 | 40.505 | 8/200 | 9 | 58 | 49 | 101 |
+| [5](late555-200.tsv) | 67.365 | 67.310 | 11/200 | 11 | 164 | 163 | 184 |
+
+The baseline binary verified all 400 returned words again with `verify`.
+Bootstrap 95% intervals for mean moves saved, resampling positions with
+replacement 5,000 times (seed 1411), were 0.015 to 0.080 on the four and 0.025 to
+0.090 on the five. The experiment is optional. None of the eleven
+improvements on the five had a wide quarter turn in the last 46 turns.
+The gains here leave that restriction of the usual solution largely intact.
+
+Index construction took 36 and 200 ms respectively, once per batch.
+Peak resident sizes including the ordinary solver were 2.86 and 2.82 GB.
+Some of the runs overlapped compilation and another experiment. Treat
+these times as indicative. The ordinary solver comparison below was run
+separately. The 400-case run used the search before CLI refactoring.
+We also checked a winning case of each size through the
+`solve --state ... --late-turns` interface at span nine and got the same
+answers. For the commands below set `baseline` to the path of a
+`c4b98c3` binary.
+
+```sh
+a=target/release/anycube
+for n in 4 5; do
+  "$a" scrambles --size "$n" --count 200 --length $((50*n)) --seed $((19802026+n*10000)) > "/tmp/late$n.txt"
+  "$a" bench-late "/tmp/late$n.txt" --size "$n" --span 9 --out "/tmp/late$n.tsv"
+  cut -f8 "/tmp/late$n.tsv" > "/tmp/answers$n.txt"
+  paste "/tmp/late$n.txt" "/tmp/answers$n.txt" > "/tmp/verify$n.txt"
+  "$baseline" verify --size "$n" "/tmp/verify$n.txt"
+done
+```
+
+### Reducing the span
+
+[Replays of the 19 wins](late-spans.tsv) compare spans seven, eight
+and nine. The first two columns are size and zero-based case number.
+At span seven the four kept six of its eight wins and the five kept
+seven of its eleven. At span eight the four kept all eight and the
+five kept ten. This comparison selects cases using the span-nine
+outcome. It does not estimate a win rate on new positions.
+
+We chose a default span of eight for `--late-turns` and reran all 200
+positions on the five at that span. [The resulting answers](late555-span8-200.tsv)
+averaged 67.315 moves, with 10 cases shorter than the ordinary solve.
+The mean extra time was 17.6 ms, median 15.0 ms and p95 32.9 ms,
+plus 194 ms to build the index once. The baseline binary verified all
+200 words. The positions here were reused to compare settings. Some
+timings overlapped a build. To reproduce this run, change `--span 9`
+to `--span 8` in the command above. Ordinary solves build no such index.
+
+### How much can one better choice after phase C buy?
+
+[Per-position results](audit555-48.tsv) on the separate development set.
+The 5x5x5 search normally requests 20,000 phase C candidates. Raising
+the target to 80,000 alone improved five cases, tied 40 and made three
+worse. The mean changed from 67.521 to 67.458. Later searches have their
+own limits, so extra candidates can displace useful ones.
+
+For each of those five wins, we ran the ordinary search again, replacing
+its last phase C candidate with the winning prefix of the expanded solve.
+All five prefixes had been absent. All five improvements survived at
+the original pool size and later search settings, giving 67.396 with
+the ordinary fallback. This is a retrospective selection experiment.
+It uses the result of an extra solve to make the choice. It provides
+neither a cheap selector nor a bound on what another selector could save.
+
+| Case (one-based) | Through C | Through E | 3x3x3 finish | Total |
+|---:|---:|---:|---:|---:|
+| 19 | 23 → 26 | 49 → 50 | 18 → 15 | 67 → 65 |
+| 22 | 26 → 28 | 51 → 50 | 17 → 17 | 68 → 67 |
+| 34 | 24 → 27 | 51 → 52 | 17 → 15 | 68 → 67 |
+| 40 | 25 → 28 | 51 → 50 | 18 → 18 | 69 → 68 |
+| 45 | 26 → 28 | 51 → 51 | 18 → 17 | 69 → 68 |
+
+All five new prefixes cost two or three extra moves through C. In two
+cases even the reduction was longer. A future scoring experiment should
+include the cost of the final 3x3x3 and separate training and test cubes.
+
+```sh
+"$a" scrambles --size 5 --count 48 --length 250 --seed 731955 > /tmp/phase-c.txt
+"$a" bench5 /tmp/phase-c.txt --audit-c 80000 --out /tmp/phase-c.tsv 2> /tmp/phase-c.log
+grep '^audit-c ' /tmp/phase-c.log
+```
+
+The [audit command](../docs/commands.md#testing-which-5x5x5-prefixes-to-keep)
+describes the diagnostic fields. The saved TSV starts with a zero-based
+case index. It appends lengths through E for the ordinary and returned
+answers, the returned total and its moves.
+
+### Ordinary 5x5x5 search time
+
+The new rank tables use two independent 12-bit lookups for each mask.
+At fixed weight, the number of bits set in the upper half determines
+the required weight of the lower half. The tests check the ordering
+of all 735,471 eight-piece and 2,704,156 twelve-piece masks. Phase A
+now computes a row of 36 moves for each centre orbit and reuses the
+x-centre rank for the joint table. Neither change alters the search
+order or requires new files on disk.
+
+[Paired measurements](ordinary555-paired.tsv) use the first 96 of the
+200 fresh 5x5x5 positions above, without the late-turn search. The
+builds at `c4b98c3` and `b855a9c` alternated in groups of four
+(AB then BA) with prebuilt tables. Table loading is excluded.
+`CUBE5_TRACE=1` was set for both processes. CPU is the sum of the
+five phase timers. Each run checked stickers. Every move and phase
+length matched. Times are local to this machine. The intervals
+resample twelve blocks of eight paired positions, 5,000 times (seed 1411).
+
+| Mean per solve | Baseline ms | New ms | Decrease | Bootstrap 95% interval |
+|---|---:|---:|---:|---:|
+| Elapsed | 752.8 | 689.4 | 8.4% | 4.7% to 11.9% |
+| CPU | 5639.6 | 5202.3 | 7.8% | 7.0% to 8.5% |
+| Centres CPU | 1717.1 | 1354.0 | 21.1% | 20.0% to 22.3% |
+| Phase C CPU | 558.4 | 513.0 | 8.1% | 7.4% to 8.9% |
+
+Median wall time changed from 701.5 to 652 ms and
+the 95th percentile from 1212 to 1058 ms. Separately, the first
+case of each of the 6x6x6, 7x7x7 and 8x8x8 benchmark files gave
+identical words and phase lengths with both builds (106, 152 and
+224 moves). These three checks cover shared code paths only.
+
+With `baseline` and `a` pointing to the two binaries, use the generated
+`/tmp/late5.txt` from above.
+
+```sh
+python3 bench/compare-five.py "$baseline" "$a" /tmp/late5.txt /tmp/ordinary555-paired.tsv --limit 96
+```
