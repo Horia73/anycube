@@ -168,52 +168,70 @@ pub fn destinations(src: &[[u8; 24]]) -> Vec<[u8; 24]> {
         .collect()
 }
 
-/// Rank of a `k`-of-24 mask (colex), byte by byte, and the inverse.
+/// Rank of a `k`-of-24 mask in increasing numerical order (colex).
 pub struct CombRank {
-    tab: Vec<[[u32; 13]; 256]>,
+    pub(crate) halves: HalfRanks,
     pub unrank: Vec<u32>,
+}
+
+/// At a fixed weight the upper twelve bits determine how many ones
+/// must be in the lower twelve. The high half gives the start of a
+/// contiguous run, and the low half its offset within that weight.
+/// Both lookups are independent, including for the 12-of-24 wing masks.
+pub(crate) struct HalfRanks {
+    high: Box<[u32]>,
+    low: Box<[u16]>,
+}
+
+impl HalfRanks {
+    #[inline(always)]
+    pub(crate) fn rank(&self, m: u32) -> usize {
+        self.high[(m >> 12) as usize] as usize + self.low[(m & 4095) as usize] as usize
+    }
 }
 
 impl CombRank {
     pub fn new(k: usize) -> CombRank {
         assert!(k <= 12);
-        let mut binom = [[0u64; 14]; 25];
-        for n in 0..25 {
-            binom[n][0] = 1;
-            for j in 1..14.min(n + 1) {
-                binom[n][j] = binom[n - 1][j - 1] + if j < n { binom[n - 1][j] } else { 0 };
+        let mut groups: [Vec<u32>; 13] = Default::default();
+        let mut low = vec![0u16; 4096];
+        for i in 0..4096u32 {
+            let g = &mut groups[i.count_ones() as usize];
+            low[i as usize] = g.len() as u16;
+            g.push(i);
+        }
+        let mut high = vec![0u32; 4096];
+        let mut unrank = Vec::new();
+        for i in 0..4096u32 {
+            if let Some(weight) = k.checked_sub(i.count_ones() as usize) {
+                high[i as usize] = unrank.len() as u32;
+                unrank.extend(groups[weight].iter().map(|&j| (i << 12) | j));
             }
         }
-        let mut tab = vec![[[0u32; 13]; 256]; 3];
-        for part in 0..3 {
-            for byte in 0..256usize {
-                for below in 0..13usize {
-                    let (mut r, mut i) = (0u64, below);
-                    for j in 0..8 {
-                        if (byte >> j) & 1 == 1 {
-                            i += 1;
-                            if i <= 13 {
-                                r += binom[8 * part + j][i];
-                            }
-                        }
-                    }
-                    tab[part][byte][below] = r as u32;
-                }
-            }
-        }
-        let unrank: Vec<u32> = (0u32..1 << 24).filter(|x| x.count_ones() as usize == k).collect();
-        let r = CombRank { tab, unrank };
-        for i in [0, 1, r.unrank.len() / 3, r.unrank.len() - 1] {
-            assert_eq!(r.rank(r.unrank[i]), i);
-        }
-        r
+        let halves = HalfRanks { high: high.into_boxed_slice(), low: low.into_boxed_slice() };
+        CombRank { halves, unrank }
     }
 
     #[inline(always)]
     pub fn rank(&self, m: u32) -> usize {
-        let (b0, b1, b2) = ((m & 255) as usize, ((m >> 8) & 255) as usize, (m >> 16) as usize);
-        let c0 = b0.count_ones() as usize;
-        let c1 = c0 + b1.count_ones() as usize;
-        (self.tab[0][b0][0] + self.tab[1][b1][c0.min(12)] + self.tab[2][b2][c1.min(12)]) as usize
+        self.halves.rank(m)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn centre_and_wing_masks_keep_their_table_indices() {
+        for (k, count) in [(8, 735_471), (12, 2_704_156)] {
+            let ranks = CombRank::new(k);
+            assert_eq!(ranks.unrank.len(), count);
+            for (i, &m) in ranks.unrank.iter().enumerate() {
+                assert!(m < 1 << 24 && m.count_ones() as usize == k);
+                assert!(i == 0 || ranks.unrank[i - 1] < m);
+                assert_eq!(ranks.rank(m), i);
+            }
+        }
     }
 }

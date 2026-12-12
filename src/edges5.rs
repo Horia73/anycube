@@ -31,53 +31,22 @@ const N_FLIP: usize = 2048;
 const LOW_HALF: u32 = 0x000FFF;
 const UNSEEN: u8 = 15;
 
-/// Rank of a 12-of-24 mask (colex), byte by byte, and the inverse.
+/// Rank of a 12-of-24 mask (colex) and the inverse.
 pub struct MaskRank {
-    tab: Vec<[[u32; 13]; 256]>,
+    halves: crate::sym::HalfRanks,
     pub unrank: Vec<u32>,
 }
 
 impl MaskRank {
     pub fn new() -> MaskRank {
-        let mut binom = [[0u32; 14]; 25];
-        for n in 0..25 {
-            binom[n][0] = 1;
-            for k in 1..14.min(n + 1) {
-                binom[n][k] = binom[n - 1][k - 1] + if k < n { binom[n - 1][k] } else { 0 };
-            }
-        }
-        let mut tab = vec![[[0u32; 13]; 256]; 3];
-        for k in 0..3 {
-            for byte in 0..256usize {
-                for below in 0..13usize {
-                    let (mut r, mut i) = (0, below);
-                    for j in 0..8 {
-                        if (byte >> j) & 1 == 1 {
-                            i += 1;
-                            if i <= 13 {
-                                r += binom[8 * k + j][i];
-                            }
-                        }
-                    }
-                    tab[k][byte][below] = r;
-                }
-            }
-        }
-        let unrank: Vec<u32> = (0u32..1 << 24).filter(|x| x.count_ones() == 12).collect();
+        let crate::sym::CombRank { halves, unrank } = crate::sym::CombRank::new(12);
         assert_eq!(unrank.len(), N_MASK);
-        let r = MaskRank { tab, unrank };
-        for &i in &[0usize, 1, 99_999, N_MASK - 1] {
-            assert_eq!(r.rank(r.unrank[i]), i);
-        }
-        r
+        MaskRank { halves, unrank }
     }
 
     #[inline(always)]
     pub fn rank(&self, m: u32) -> usize {
-        let (b0, b1, b2) = ((m & 255) as usize, ((m >> 8) & 255) as usize, (m >> 16) as usize);
-        let c0 = b0.count_ones() as usize;
-        let c1 = c0 + b1.count_ones() as usize;
-        (self.tab[0][b0][0] + self.tab[1][b1][c0.min(12)] + self.tab[2][b2][c1.min(12)]) as usize
+        self.halves.rank(m)
     }
 }
 
