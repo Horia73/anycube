@@ -104,7 +104,9 @@ those moves alone.
   written out: once a position is as far away as there are moves left, its
   ways are read from that list. Such positions are looked up 64 at a time,
   so that the waits for memory overlap. The 8 million positions one move
-  further out have the moves that lead nearer listed.
+  further out have the moves that lead nearer listed. From distance
+  nine with nine turns left, every next position must be at distance
+  eight. A single bit in the index of those lists answers that test.
 - **Most ways are turned away by the corners.** The corners' permutation
   is carried along, and the moves of the second phase it needs by itself
   are in a small table. Only for the few ways that pass is the cube put

@@ -672,6 +672,31 @@ impl Job<'_> {
                 let child = Node { tw: tws[m], fl: fls[m], sl: sls[m], cp: cps[m], d: NEAR, mv: m as u8, ..Node::default() };
                 self.arrive(child, key, sym, rem - 1, depth + 1);
             }
+        } else if n.d == NEAR + 2 && rem == n.d as usize {
+            // Every move must go one nearer. Use the membership bit
+            // for the next layer, which we also need for its move list.
+            // As below, look up all children before consuming the hits.
+            // Zero means a miss. The key and symmetry fit in 28 + 4 bits.
+            let mut found = [0u32; 18];
+            let mut left = mask;
+            while left != 0 {
+                let m = left.trailing_zeros() as usize;
+                left &= left - 1;
+                let (key, sym) = e.first.key(tws[m] as usize, fls[m] as usize, sls[m] as usize);
+                found[m] = ((key << 4 | sym) as u32 + 1) * (e.first.at_next(key) as u32);
+            }
+            let mut left = mask;
+            while left != 0 {
+                let m = left.trailing_zeros() as usize;
+                left &= left - 1;
+                if found[m] != 0 {
+                    let packed = found[m] - 1;
+                    self.stack.push(Node {
+                        tw: tws[m], fl: fls[m], sl: sls[m], cp: cps[m], d: NEAR + 1, mv: m as u8,
+                        key: packed >> 4, sym: (packed & 15) as u8, ..Node::default()
+                    });
+                }
+            }
         } else {
             // All the table entries first: they do not depend on one another, so the processor fetches them together.
             let mut found = [0u64; 18];

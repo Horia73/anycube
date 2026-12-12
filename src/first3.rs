@@ -395,6 +395,14 @@ impl First3 {
         }
     }
 
+    /// Membership in layer `NEAR + 1`, in the same block as the rank
+    /// used to find the moves leading closer.
+    #[inline(always)]
+    pub(crate) fn at_next(&self, key: usize) -> bool {
+        let (block, bit) = (NEXT_BLOCKS + 64 * (key / BLOCK), key % BLOCK);
+        self.word(block + 8 + 8 * (bit / 64)) >> (bit % 64) & 1 == 1
+    }
+
     /// The moves that lead nearer from a position `NEAR + 1` moves from the subgroup, as a bit
     /// mask of the cube's own moves.
     #[inline(always)]
@@ -502,6 +510,7 @@ mod tests {
                 .collect();
             assert!(next.iter().all(|&n| n + 1 >= d && n <= d + 1));
             assert!(d == 0 || next.iter().any(|&n| n + 1 == d));
+            assert_eq!(f.at_next(f.key(tw, fl, sl).0), d == NEAR + 1);
             if d == NEAR + 1 {
                 let (key, sym) = f.key(tw, fl, sl);
                 let down = f.nearer_from_next(key, sym);
