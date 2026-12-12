@@ -3,9 +3,12 @@
 Each size uses 50 * size turns per scramble, with --seed plus the size.
 Timing excludes loading the solver. Each pair is recorded after both words
 solve the original cube in the baseline verifier. Use a fresh output file.
+The combined change gives equal weight to the relative changes in mean
+turns and elapsed time within each size. Negative means an improvement.
 
 Example
     python3 bench/compare-sizes.py old/anycube target/release/anycube results.tsv 4:48 6:20 7:20 8:8 9:6 10:4 13:2
+    python3 bench/compare-sizes.py anycube anycube widths.tsv --old-beam 100000 --new-beam 50000 8:8 9:6
 """
 import argparse
 import csv
@@ -19,9 +22,11 @@ def output(*args):
     return subprocess.run(args, text=True, check=True, stdout=subprocess.PIPE).stdout
 
 
-def measure(binary, size, src, dest):
+def measure(binary, size, src, dest, beam):
     command = {4: "bench", 5: "bench5", 6: "bench6", 7: "bench7"}.get(size, "benchn")
     flags = ["--size", str(size)] if command == "benchn" else []
+    if beam is not None:
+        flags.extend(["--beam", str(beam)])
     dest.unlink(missing_ok=True)
     output(binary, command, src, *flags, "--out", dest)
     rows = []
@@ -42,6 +47,9 @@ def measure(binary, size, src, dest):
 def compare(args, size, count, tmp, out):
     if size < 4 or count < 1:
         raise ValueError("Expected size >= 4 and count >= 1")
+    beams = {"old": args.old_beam, "new": args.new_beam}
+    if any(b is not None and (size < 8 or b < 1) for b in beams.values()):
+        raise ValueError("Beam overrides require size >= 8 and a positive width")
     seed = args.seed + size
     scrambles = output(
         args.old, "scrambles", "--size", str(size), "--seed", str(seed),
@@ -56,7 +64,7 @@ def compare(args, size, count, tmp, out):
         lines = scrambles[start:start + batch]
         src.write_text("\n".join(lines) + "\n")
         order = ["old", "new"] if start // batch % 2 == 0 else ["new", "old"]
-        results = {k: measure(getattr(args, k), size, src, dest) for k in order}
+        results = {k: measure(getattr(args, k), size, src, dest, beams[k]) for k in order}
         replay = []
         for rows in results.values():
             if len(rows) != len(lines):
@@ -74,7 +82,8 @@ def compare(args, size, count, tmp, out):
         print(f"Size {size} verified {len(data)}/{count}", flush=True)
     a, b, t, u = map(statistics.mean, zip(*data))
     print(f"Size {size} moves {a:.3f} -> {b:.3f} ({b/a-1:+.2%}), "
-          f"ms {t:.1f} -> {u:.1f} ({u/t-1:+.2%})", flush=True)
+          f"ms {t:.1f} -> {u:.1f} ({u/t-1:+.2%}), "
+          f"combined {(b/a+u/t)/2-1:+.2%}", flush=True)
 
 
 def main():
@@ -84,6 +93,8 @@ def main():
     parser.add_argument("output", type=Path)
     parser.add_argument("sizes", nargs="+", metavar="N:COUNT")
     parser.add_argument("--seed", type=int, default=8542200)
+    parser.add_argument("--old-beam", type=int, help="Override the baseline staging beam for sizes >= 8")
+    parser.add_argument("--new-beam", type=int, help="Override the candidate staging beam for sizes >= 8")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp, args.output.open("x", newline="", buffering=1) as stream:
         out = csv.writer(stream, delimiter="\t", lineterminator="\n")
