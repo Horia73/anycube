@@ -88,6 +88,28 @@ is spent, counted in a fixed order of its searches, so the same cube gives
 the same solution on every run and every machine. On a slower machine a
 solve takes longer and is no worse.
 
+## Larger cubes
+
+Normal mode uses the following settings. The flags also work with
+`bench6` and `bench7`.
+
+| Flag | 6x6x6 | 7x7x7 | Effect |
+|---|---:|---:|---|
+| `--p-entry` | 2 | 2 | Maximum setup turns before outer pairing, from 0 to 2 |
+| `--inner-p-entry` | — | 1 | Same choice on the inner 5x5x5 |
+| `--p-keep` | 6000 | 3000 | Target number of outer P results |
+| `--e-keep` | 1200 | 300 | Target number of outer E results |
+| `--deeper` | 12:48,13:8 | 12:30,13:4 | Extra 3x3x3 searches by depth and count |
+
+The 6x6x6 default `--holds 0` lets one search choose among three
+opposite colour pairs. Use `--holds 1` for the fixed first pair and
+the exact first step, or 2 through 6 for several separate holds.
+
+For `benchn`, `--width` controls how many candidates survive each centre
+step (16). The row searches share `--beam` states per level (100000).
+The edge search carries up to 16 distinct full cubes from one orbit to
+the next.
+
 ## Projected face turns on the 4x4x4 and 5x5x5
 
 `solve --lift` tries to shorten the ordinary solution. It works from the

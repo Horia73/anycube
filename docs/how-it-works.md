@@ -42,7 +42,11 @@ flowchart LR
   the axis or none), two mirror orbits of oblique centres at a time, each
   step a 6x6x6 or a 7x7x7 made of layers (with the staging of those
   solvers); then the whole ring goes onto its faces in one step, as the x
-  and t centres of a 5x5x5. Then, row by row from the rim inwards, every
+  and t centres of a 5x5x5. The 6x6x6 and 7x7x7 row searches share
+  their width across candidate cubes. On the second axis the last
+  7x7x7 search finishes the outer ring and both wing parities together.
+  On odd sizes its innermost counterpart also stages the middle ring.
+  Then, row by row from the rim inwards, every
   centre is made to agree in colour with the one under it
   (`src/rings.rs`); the edge steps bring them home. A short row (three
   centres, or four or five where it is the first row to be matched) is
@@ -50,6 +54,9 @@ flowchart LR
   eight ways the row may agree, a level at a time side by side, and from
   the states with one or two pairs of centres left an exact search of the
   last few moves, which the score of the beam cannot see.
+  On sizes 8 and 9 the first such search starts from all the stagings
+  retained. Each one enters at the level given by its extra moves. The
+  solver picks a staging and its matching by their combined length.
   A longer row is done from its middle outwards. Its inner columns are
   first made alike, two at a time: the same pattern in the row and the
   same in the row under it, matched or not. Columns that are alike and are
@@ -64,9 +71,10 @@ flowchart LR
   that.
 - Edges: orbit by orbit from the middle outwards, each a 5x5x5 whose middle
   edges are the stretch already joined (a 4x4x4 for the innermost wings of
-  an even cube). The last one is the whole cube as a 5x5x5, solved to the end.
-
-The same code runs every size from 6 up; nothing in it knows the size.
+  an even cube). A reduction that saves a move on one orbit can leave
+  more work on the next. The solver carries up to 16 different full
+  cubes forward, each with its move count and frame. On the last orbit
+  the search compares the totals including the 3x3x3 finish.
 
 ## 3x3x3 (`src/two3.rs`, `src/first3.rs`, `src/opt3.rs`)
 
@@ -128,6 +136,10 @@ Tsai's 8-step method) and now has three stages:
    endpoint) or collected 10,000 endpoints.
 2. **Phase 3** (`U D F B R2 L2 Uw2 Rw2 Fw2`): pair the 12 dedges and solve the
    centres, as in TPR, with an exact table of the pairing permutation.
+   With seven moves left a Bloom filter also checks whether the centres,
+   parity and pairing permutation can finish together. It stores all
+   canonical suffixes ending in a wide turn. A false positive only
+   causes extra search. A final face turn can wait for the 3x3x3.
 3. **3x3x3**: Kociemba's two-phase algorithm on the reduced cube, with an exact
    table for its first phase.
 
@@ -168,7 +180,19 @@ What keeps the solutions short:
 
 ## 6x6x6 and 7x7x7
 
-How they work, what was tried and the per-step lengths are in
+The 6x6x6 has no fixed centres. Normal mode lets the first search
+choose which opposite colours to treat as R and L. It renames the
+colours while keeping the physical turns in the original frame.
+The last centre step distributes the shortest prefixes across
+up to six beam searches. Each candidate enters at the level given by
+its cost relative to the cheapest in its group. The resulting staged
+cubes compete again when the solver splits the inner wings.
+
+On 7x7x7, staging and matching each retain candidates up to two moves
+past the shortest. The solver can try setup turns before pairing both
+the inner and outer wings, using the same search as the 5x5x5.
+
+The experiments and per-step lengths are in
 `bench/RESULTS.md` (sources: `src/stage6.rs`, `src/solver6.rs`,
 `src/stage7.rs`, `src/solver7.rs`, `src/search.rs`).
 
