@@ -4497,3 +4497,26 @@ To repeat the adaptive comparison, use the commands above for
 `--deep-room 0` restores the baseline ordering and budget on both
 4x4x4 and 5x5x5. For the intermediate 5x5x5 setting, add
 `--deeper 12:30,13:2` to that flag.
+
+### Larger cubes and the control setting
+
+The [second set of larger cubes](room-nnn-paired.tsv) compares
+`6ab62dc` to `247e19e`. We warmed up each binary before each size,
+alternated which binary went first and required exactly the same
+words in every pair. All 22 pairs passed. Differences in elapsed
+time were small and mixed, including a 1.65% slowdown for 10x10x10.
+These samples do not establish a speed gain on the larger cubes.
+
+| Size | Pairs | Mean turns in both | Old ms | New ms | Change |
+|---|---:|---:|---:|---:|---:|
+| 6 | 8 | 109.375 | 2560.4 | 2543.1 | -0.67% |
+| 7 | 8 | 153.250 | 2048.1 | 2061.2 | +0.64% |
+| 10 | 6 | 386.000 | 3336.2 | 3391.2 | +1.65% |
+
+On the first eight scrambles of seed 7313104 for 4x4x4 and seed
+7313105 for 5x5x5, the final solver with `--deep-room 0` returned
+the same moves as the baseline in all 16 cases.
+
+```sh
+python3 bench/compare-sizes.py "$old" "$new" repeat.tsv --warm-up --seed 7313900 --same-words 6:8 7:8 10:6
+```
