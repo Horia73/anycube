@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 
 import numpy as np
+from certify import ball, certify
 from cube import ALLOWED, INVERSE, SOLVED, Cube, Finish
 
 GEOMETRY = Path(os.getenv("GEOMETRY", "target/direct444/geometry.json"))
@@ -71,6 +72,18 @@ class GeometryTest(unittest.TestCase):
         )
         with self.assertRaises(ValueError):
             self.cube.verify(SOLVED, "Rw")
+
+    def test_certificate(self) -> None:
+        self.assertEqual(len(ball(self.cube, SOLVED, 3)), 1 + 27 + 27**2 + 27**3)
+        self.assertTrue(certify(self.cube, "R Fw U2", "U2 Fw' R'"))
+        self.assertTrue(certify(self.cube, "Dw R B Uw", "Uw' B' R' Dw'"))
+        self.assertTrue(certify(self.cube, "Uw Dw'", ""))
+        self.assertFalse(certify(self.cube, "Fw U", "U' Fw' R R'"))
+        self.assertFalse(certify(self.cube, "Uw Dw'", "Uw' Dw"))
+        with self.assertRaises(ValueError):
+            certify(self.cube, "R", "R")
+        with self.assertRaises(ValueError):
+            certify(self.cube, "R", "R " * 12)
 
     def test_finish(self) -> None:
         table = Finish(self.cube, 3)

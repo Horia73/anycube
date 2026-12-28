@@ -123,3 +123,22 @@ including equivalent words. Every table hit is checked against the actual
 stickers and the full answer is replayed in the original hold. This gives
 an exact ending and a verified solution. Beam pruning prevents a global
 optimality guarantee.
+
+## Certify a short solution
+
+For a candidate of length N up to 11 OBTM, a separate exhaustive check can
+rule out every shorter solution. It verifies all 36 physical moves in all
+24 holds against the 27 generators and checks closure under inversion.
+It includes every word, including cancellations, with no learned pruning.
+For N = 11 it searches all 14,900,788 words through depth 5 from each end.
+A shorter path would place a common state in both sets. Disjoint sets of
+fingerprints prove the lower bound. If a collision or a real intersection
+occurs the check reports an inconclusive result.
+
+From the repository root, after preparing the geometry, run this CPU check.
+
+```sh
+python ml/direct444/certify.py --geometry target/direct444/geometry.json \
+  --scramble "R Fw D R2 Bw' U R Fw2 D F U2" \
+  --solution "U2 F' D' Bw2 L' D' Bw L2 U' Fw' L'"
+```
