@@ -38,10 +38,12 @@ class Search:
         *,
         history: float = 0.0,
         mirror: bool = False,
+        cache: bool = False,
     ):
         if not 0 <= history <= 1:
             raise ValueError("history must be in [0, 1]")
         self.history = history
+        self.cache = cache
         self.mirror = mirror
         if mirror:
             self.view, self.rename, self.actions = (
@@ -122,6 +124,14 @@ class Search:
         root, frame = cube.start(state, hold)
         states = torch.as_tensor(root[None], device=self.device)
         hashed = seen = self.hashes(states)
+        visited = None
+        if self.cache:
+            # Keep one full fingerprint per slot. With all six colours present
+            # the weighted sums are positive, so zero denotes an empty slot.
+            slots = 1 << (width * 128 - 1).bit_length()
+            mask = slots - 1
+            visited = torch.zeros(slots, dtype=hashed.dtype, device=self.device)
+            visited[hashed & mask] = hashed
         links: list[Tensor] = []
         last = torch.tensor([27], device=self.device)
         looked = 0
@@ -194,14 +204,23 @@ class Search:
             children = states[(ids // 27)[:, None], self.perm[ids % 27]]
             child_ids = self.hashes(children)
             ordered, offsets = torch.sort(child_ids, stable=True)
-            take = ~self.contains(seen, ordered)
+            take = (
+                ~self.contains(seen, ordered)
+                if visited is None
+                else visited[ordered & mask] != ordered
+            )
             take[1:] &= ordered[1:] != ordered[:-1]
             selected = offsets[take].sort().values[:width]
             if not len(selected):
                 break
             states = children[selected]
             hashed = child_ids[selected]
-            seen = torch.cat((seen, hashed)).sort().values
+            if visited is None:
+                seen = torch.cat((seen, hashed)).sort().values
+            else:
+                # Resolve concurrent slot conflicts deterministically. Eviction
+                # permits revisits, but can never count as a solution.
+                visited.scatter_reduce_(0, hashed & mask, hashed, "amax")
             links.append(ids[selected])
             if costs is not None:
                 # Deduplication can reorder the beam. Carry the paths that survived.
@@ -228,6 +247,7 @@ def run(args: argparse.Namespace) -> None:
         tuple(Net.load(file, args.device, cube) for file in args.ensemble),
         history=args.history,
         mirror=args.mirror,
+        cache=args.cache,
     )
     if args.inputs is None:
         solve_one(args, search)
@@ -359,6 +379,11 @@ def evaluate(args: argparse.Namespace, search: Search, source: Path, out: Path) 
 
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument(
+        "--cache",
+        action="store_true",
+        help="use a bounded table of previously seen fingerprints",
+    )
     p.add_argument(
         "--mirror",
         action="store_true",

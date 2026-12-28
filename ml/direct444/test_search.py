@@ -181,6 +181,28 @@ class NetworkTest(unittest.TestCase):
         answer, _ = search.solve(self.cube.apply("U"), 1, 1, parent_value=True)
         self.assertEqual(answer, "U'")
 
+    def test_bounded_visited(self) -> None:
+        cube = self.cube
+        net = Net(16, 1)
+        search = Search(
+            Finish(cube, 1), net, "cpu", mirror=True, cache=True, history=0.65
+        )
+        # A forced slot conflict is different from a fingerprint match.
+        # Clear low bits both in search and on the radius-one lookup side.
+        search.weights = (search.weights >> 24) << 24
+        endings = torch.from_numpy(np.vstack((SOLVED, SOLVED[cube.perm])))
+        search.finish_ids = search.hashes(endings).sort().values
+        with torch.no_grad():
+            word, _ = search.solve(cube.apply("Fw B D"), 1024, 3, parent_value=True)
+            self.assertIsNotNone(word)
+            assert word is not None
+            rust_verify([("Fw B D", word)])
+            word, looked = search.solve(
+                cube.apply("U Fw B D R"), 16, 3, parent_value=True
+            )
+            self.assertIsNone(word)
+            self.assertGreater(looked, 0)
+
     def test_discounted_paths(self) -> None:
         net = Net(16, 1)
         table = Finish(self.cube, 0)
