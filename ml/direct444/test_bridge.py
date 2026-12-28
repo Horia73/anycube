@@ -4,9 +4,10 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import numpy as np
 import torch
 from bridge import collect, compare
-from cube import Cube, Finish
+from cube import CentreInverse, Cube, Finish
 from hybrid import facelets
 from learn import Net
 from search import Search
@@ -65,6 +66,37 @@ class BridgeTest(unittest.TestCase):
         state = self.cube.apply("D R Uw")
         word, _ = search.solve(state, 1, 3, prefixes=["U", "Uw' R' D'"])
         self.assertEqual(word, "Uw' R' D'")
+
+    def test_inverse_rotated_centres_and_rotated_finish(self) -> None:
+        cube = self.cube
+        inv = CentreInverse(cube)
+        word = "R U2 L F D B'"
+        end = "B D' F' L' U2 R'"
+        for axes in cube.colors:
+            s = axes[cube.apply(word)]
+            np.testing.assert_array_equal(inv.invert(s), cube.apply(end))
+            for rotation in ("", "Fw Bw'", "Rw' Lw Uw Dw'"):
+                result = inv.recover(s, word + " " + rotation)
+                cube.verify(s, result)
+        with self.assertRaises(ValueError):
+            inv.invert(cube.apply("Fw"))
+        with self.assertRaises(ValueError):
+            inv.recover(s, "R2")
+
+    def test_inverse_beam_returns_forward_solution(self) -> None:
+        scramble = "B' L R U Fw"
+        s = self.cube.apply(scramble)
+        search = Search(Finish(self.cube, 3), self.net, "cpu")
+        inverse = CentreInverse(self.cube)
+        replies = []
+        for hold in (0, 3, 10, 23):
+            result, _ = search.solve(
+                s, 4096, 5, hold=hold, prefixes=["Fw'", "Fw' F2"], inverse=inverse
+            )
+            assert result is not None
+            self.assertEqual(len(result.split()), 5)
+            replies.append((scramble, result))
+        rust_verify(replies)
 
     @patch("bridge.subprocess.check_output")
     def test_compare_verified_answers(self, solve) -> None:

@@ -73,6 +73,61 @@ class Cube:
             raise ValueError("failed full sticker replay")
 
 
+class CentreInverse:
+    """Reverse a search with uniform face centres, including the final change of hold."""
+
+    def __init__(self, cube: Cube):
+        self.cube = cube
+        # Two ordered stickers on a corner or wing determine its rotation.
+        membership = cube.raw[::3].T != np.arange(96)[:, None]
+        same = (membership[:, None] == membership[None]).all(2)
+        np.fill_diagonal(same, False)
+        self.sites = np.flatnonzero(same.any(1))
+        self.neighbours = same[self.sites].argmax(1)
+        self.centres = np.flatnonzero(~same.any(1)).reshape(6, 4)
+        painted = SOLVED[cube.frames]
+        codes = 6 * painted[:, self.sites] + painted[:, self.neighbours]
+        self.index = np.arange(len(self.sites))
+        self.source = np.full((len(self.sites), 36), 96, dtype=np.uint8)
+        self.source[self.index, codes] = cube.frames[:, self.sites]
+
+    def invert(self, state: np.ndarray) -> np.ndarray:
+        # A permutation inside a single face's centre block is invisible in
+        # either direction. A centre split across faces would be ambiguous.
+        centres = state[self.centres]
+        colors = centres[:, 0]
+        if (
+            not (centres == colors[:, None]).all()
+            or not (self.cube.colors == colors).all(1).any()
+        ):
+            raise ValueError("inversion needs six uniform centres in a valid frame")
+        mapped = np.argsort(colors).astype(np.uint8)[state]
+        codes = 6 * mapped[self.sites] + mapped[self.neighbours]
+        source = self.source[self.index, codes]
+        if not np.array_equal(np.sort(source), self.sites):
+            raise ValueError("invalid wing or corner permutation")
+        out = SOLVED.copy()
+        out[source] = SOLVED[self.sites]
+        return out
+
+    def recover(self, state: np.ndarray, word: str) -> str:
+        # If inverse(P) followed by W ends in rotation R, the forward
+        # solution is R W^-1 R^-1. Relabel its turns without charging for R.
+        cube = self.cube
+        end = cube.apply(word, self.invert(state))
+        if not (end == end[::16].repeat(16)).all():
+            raise ValueError("inverse answer did not solve")
+        frame = end[::16]
+        result = []
+        for token in reversed(word.split()):
+            m = cube.names.index(token)
+            face = int(frame[m // 3 % 6])
+            result.append(cube.names[18 * (m // 18) + face * 3 + 2 - m % 3])
+        answer = " ".join(result)
+        cube.verify(state, answer)
+        return answer
+
+
 # A linear fingerprint for indexing only. The largest sum fits a signed int64.
 WEIGHTS = np.random.default_rng(8149).integers(1, 1 << 53, size=96, dtype=np.int64)
 

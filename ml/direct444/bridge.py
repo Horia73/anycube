@@ -10,7 +10,7 @@ from statistics import mean
 
 import numpy as np
 import torch
-from cube import SOLVED, Cube, Finish
+from cube import SOLVED, CentreInverse, Cube, Finish
 from hybrid import Frames, facelets
 from learn import Net
 from search import Search, input_state
@@ -59,6 +59,7 @@ def run(args: argparse.Namespace) -> None:
     torch.set_num_threads(3)
     cube = Cube(args.geometry)
     frames = Frames(cube)
+    inverse = CentreInverse(cube) if args.inverse else None
     if args.inputs:
         raw = args.inputs.read_text().splitlines()
         if not raw or any(not x.strip() or "\t" in x for x in raw):
@@ -102,6 +103,7 @@ def run(args: argparse.Namespace) -> None:
             args.policy,
             True,
             prefixes=starts,
+            inverse=inverse,
         )
         if word is not None:
             word = frames.compact(word)
@@ -173,6 +175,11 @@ def main() -> None:
     p.add_argument("--branch", type=int, default=12, choices=range(1, 28))
     p.add_argument("--policy", type=float, default=0.25)
     p.add_argument("--mirror", action="store_true")
+    p.add_argument(
+        "--inverse",
+        action="store_true",
+        help="search backwards from uniform centres with --trim 0",
+    )
     args = p.parse_args()
     if bool(args.out) != bool(args.inputs):
         p.error("--inputs and --out are required together")
@@ -182,6 +189,8 @@ def main() -> None:
         p.error("specify --prefixes or --generator")
     if args.wide and not args.generator:
         p.error("--wide requires --generator")
+    if args.inverse and args.trim:
+        p.error("--inverse requires --trim 0")
     if (
         args.width < 1
         or args.budget < 0

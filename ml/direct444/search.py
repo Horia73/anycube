@@ -10,7 +10,7 @@ from statistics import mean
 
 import numpy as np
 import torch
-from cube import ALLOWED, ANCHOR, WEIGHTS, Cube, Finish
+from cube import ALLOWED, ANCHOR, WEIGHTS, CentreInverse, Cube, Finish
 from learn import Net
 from torch import Tensor
 
@@ -118,6 +118,7 @@ class Search:
         parent_value: bool = False,
         *,
         prefixes: list[str] | None = None,
+        inverse: CentreInverse | None = None,
     ) -> tuple[str | None, int]:
         """Search from stickers alone, or resume incomplete words at their true depths."""
         if self.history and not parent_value:
@@ -150,9 +151,10 @@ class Search:
         for depth in range(first, budget + 1):
             if depth in starts:
                 group = starts[depth]
-                roots, frames = zip(
-                    *(cube.start(cube.apply(w, state), hold) for w in group)
-                )
+                positions = [cube.apply(w, state) for w in group]
+                if inverse is not None:
+                    positions = [inverse.invert(x) for x in positions]
+                roots, frames = zip(*(cube.start(x, hold) for x in positions))
                 origins[depth] = (len(states), list(zip(group, frames)))
                 added = torch.as_tensor(np.stack(roots), device=self.device)
                 keys = self.hashes(added)
@@ -182,7 +184,10 @@ class Search:
                         path.append(m)
                     else:
                         raise RuntimeError("unreachable beam origin")
-                    word = (stem + " " + cube.format(path[::-1] + tail, frame)).strip()
+                    suffix = cube.format(path[::-1] + tail, frame)
+                    if inverse is not None:
+                        suffix = inverse.recover(cube.apply(stem, state), suffix)
+                    word = (stem + " " + suffix).strip()
                     cube.verify(state, word)
                     return word, looked
             if depth + self.table.radius >= budget:
