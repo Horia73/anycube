@@ -66,6 +66,31 @@ step and saves a checkpoint. This option does **not** release a rental.
   only overestimates of the remaining solution length on replayed states.
   The move targets and the loss on fresh walks stay unchanged.
 
+### Expand a model on a CUDA host
+
+The optional `--relations` input adds 720 same-colour comparisons on
+individual faces and 496 comparisons of the rotations of the 8 corners
+and 24 wings. We derive the piece groups and rotations from the move
+permutations. The network still predicts a distance and 27 moves on the
+full cube. A checkpoint records its input format.
+
+`--init` can add these inputs to a sticker model, keep or double its
+width, and append residual blocks. New feature weights start at zero,
+new blocks start as identities and paired channels use opposite weight
+perturbations. This preserves the source predictions up to rounding
+while allowing the copies to learn different functions. Keep the
+original depth or increase it. Once enabled, keep `--relations` on
+subsequent training runs. Use a new output directory for each run.
+
+For example, expand a 1,024-wide, four-block model that already has
+piece comparisons into a 54.1-million-parameter model.
+
+```sh
+python learn.py --geometry geometry.json --init relations.npz --out wide \
+  --width 2048 --blocks 6 --relations --steps 32768 --batch 16384 \
+  --depth 40 --chunk 8 --every 4096 --lr 0.00036 --seed 771554 --graph
+```
+
 ## Solve one position
 
 Run in the extracted directory, or use paths to the same files locally.
@@ -187,6 +212,10 @@ accumulated negative log probability to each move's penalty. This starts
 at the first level that needs pruning. The default H is zero.
 
 The search prunes repeated fingerprints. A collision could discard a path.
+With `--cache`, each slot holds one full fingerprint. An eviction can let
+a state be visited again. `--mirror` averages values and move logits with
+a reflected view after mapping the moves back to their original frame.
+It requires a second evaluation of each set of states.
 The final table indexes all 5,303,422 canonical words through five moves,
 including equivalent words. Every table hit is checked against the actual
 stickers and the full answer is replayed in the original hold. This gives
@@ -210,6 +239,19 @@ A hit caps all later searches on that position at one move shorter than
 the best answer. A miss retains any verified answer. Each numbered
 directory contains cumulative JSONL and TSV results usable by
 `verify.py`. Times and proposal counts are cumulative per position.
+
+Add one or more `--also-model` paths to try separate beams at each
+stage. Each new attempt must improve on the best result across all
+previous attempts. With `--first-hit`, later models and stages skip
+positions that already have a solution within the requested budget.
+For example, try up to six beams on each 20-turn walk.
+
+```sh
+python rounds.py --geometry geometry.json --inputs walk20.txt --out short20 \
+  --model wide.npz --also-model relations.npz --also-model seed.npz \
+  --budget 20 --first-hit --history 0.65 --cache \
+  --stage 0,65536,12,0.25 --stage 1,65536,12,0.25
+```
 
 Use `--rounds N` to run the first N stages of the seven-round benchmark
 schedule. These examples use the [test inputs](../../bench/direct444-rounds.md#reproduce).
