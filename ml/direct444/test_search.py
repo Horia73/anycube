@@ -9,7 +9,7 @@ from unittest.mock import patch
 import numpy as np
 import torch
 from cube import ALLOWED, SOLVED, Cube, Finish
-from learn import Net, Walks, replay, train
+from learn import Net, Walks, distance_loss, replay, train
 from search import Search
 from test_cube import GEOMETRY, rust_verify
 
@@ -25,6 +25,13 @@ class NetworkTest(unittest.TestCase):
             self.assertRaisesRegex(SystemExit, "Training requires CUDA"),
         ):
             train(argparse.Namespace())
+
+    def test_distance_bounds(self) -> None:
+        estimates = torch.tensor([20.0, 40.0, 20.0, 40.0])
+        labels = torch.tensor([28, 32, 28, 32])
+        self.assertEqual(distance_loss(estimates, labels, 0).item(), 1)
+        self.assertEqual(distance_loss(estimates, labels, 2).item(), 0.75)
+        self.assertEqual(distance_loss(estimates, labels, 4).item(), 0.5)
 
     def test_inverses_on_walks(self) -> None:
         data = Walks(self.cube, "cpu")

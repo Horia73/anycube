@@ -162,6 +162,14 @@ def replay(
     )
 
 
+def distance_loss(value: Tensor, depth: Tensor, upper_bounds: int) -> Tensor:
+    """Replayed lengths bound distance from above. Never raise an estimate to a bound."""
+    residual = (value - depth) / 8
+    if upper_bounds:
+        residual = torch.cat((residual[:upper_bounds].relu(), residual[upper_bounds:]))
+    return residual.square().mean()
+
+
 def train(args: argparse.Namespace) -> None:
     begin = time.monotonic()
     if not torch.cuda.is_available():
@@ -172,6 +180,11 @@ def train(args: argparse.Namespace) -> None:
         or min(args.steps, args.depth, args.chunk, args.every, args.width) < 1
     ):
         raise ValueError("positive settings and batch >= 2 required")
+    if args.replay and not 2 <= args.replay_divisor <= args.batch:
+        raise ValueError("invalid replay divisor")
+    if args.replay_bounds and not args.replay:
+        raise ValueError("replay bounds require verified replay data")
+    n_replay = args.batch // args.replay_divisor if args.replay else 0
     torch.manual_seed(args.seed)
     args.out.mkdir(parents=True, exist_ok=True)
     cube = Cube(args.geometry)
@@ -196,6 +209,8 @@ def train(args: argparse.Namespace) -> None:
         config.update(
             replay_sha256=hashlib.sha256(args.replay.read_bytes()).hexdigest(),
             replay_holds=args.replay_holds,
+            replay_bounds=args.replay_bounds,
+            replay_divisor=args.replay_divisor,
         )
     if args.resume:
         ck = torch.load(args.resume, map_location="cpu", weights_only=True)
@@ -247,9 +262,8 @@ def train(args: argparse.Namespace) -> None:
         optim.zero_grad(set_to_none=True)
         with torch.autocast(device_type=device, dtype=torch.bfloat16, enabled=amp):
             value, logits = net(x)
-            loss = ((value - d) / 8).square().mean() + args.policy * F.cross_entropy(
-                logits, m
-            )
+            dist = distance_loss(value, d, n_replay if args.replay_bounds else 0)
+            loss = dist + args.policy * F.cross_entropy(logits, m)
         loss.backward()
         optim.step()
         loss_buf.add_(loss.detach())
@@ -267,14 +281,13 @@ def train(args: argparse.Namespace) -> None:
         ids = order[offset * args.batch : (offset + 1) * args.batch]
         x, d, m = (t[ids].to(device) for t in samples)
         if extra is not None:
-            n = args.batch // 8
             pick = torch.randint(
                 len(extra[0]),
-                (n,),
+                (n_replay,),
                 generator=torch.Generator().manual_seed(args.seed + step),
             ).to(device)
             for dst, source in zip((x, d, m), extra):
-                dst[:n] = source[pick]
+                dst[:n_replay] = source[pick]
         warm = min(500, max(1, args.steps // 10))
         scale = min(step / warm, 1.0) * (
             0.55 + 0.45 * math.cos(math.pi * step / args.steps)
@@ -355,6 +368,17 @@ def main() -> None:
     p.add_argument("--policy", type=float, default=0.15)
     p.add_argument("--replay", type=Path)
     p.add_argument("--replay-holds", type=int, default=1, choices=range(1, 25))
+    p.add_argument(
+        "--replay-bounds",
+        action="store_true",
+        help="use one-sided loss on replay distances",
+    )
+    p.add_argument(
+        "--replay-divisor",
+        type=int,
+        default=8,
+        help="sample 1/N of each minibatch from replay",
+    )
     start = p.add_mutually_exclusive_group()
     start.add_argument("--resume", type=Path)
     start.add_argument("--init", type=Path)
