@@ -14,6 +14,9 @@ use rayon::prelude::*;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 use std::sync::Mutex;
 
+mod tails;
+use tails::Tails;
+
 #[derive(Clone, Copy)]
 struct Node {
     /// Positions of the R/L-, U/D- and R-coloured centres.
@@ -102,6 +105,7 @@ struct Ctx<'a> {
     variants: &'a [Variant],
     partners: &'a [Partner],
     last_move: &'a LastMove,
+    tails: Option<&'a Tails>,
     variant: usize,
     /// Its number among the searches of this length.
     job: usize,
@@ -266,6 +270,16 @@ impl Solver {
         p: &Params,
         deadline: Option<std::time::Instant>,
     ) -> Result<Vec<P2Cand>, String> {
+        self.search_endpoints(variants, p, deadline, true)
+    }
+
+    fn search_endpoints(
+        &self,
+        variants: &[Variant],
+        p: &Params,
+        deadline: Option<std::time::Instant>,
+        use_tails: bool,
+    ) -> Result<Vec<P2Cand>, String> {
         // Variants come in groups of six per frame. Only the first frame is searched;
         // every staged sequence is then also tried in its partner of the other two frames.
         let share = std::env::var_os("ANYCUBE_NO_SHARE").is_none();
@@ -337,6 +351,9 @@ impl Solver {
                 last_move.terminal[p2_flips_parity(m) as usize] |= 1 << m;
             }
         }
+        // All cubes use the same three frames when sharing is enabled.
+        static TAILS: std::sync::OnceLock<Tails> = std::sync::OnceLock::new();
+        let tails = (share && use_tails).then(|| TAILS.get_or_init(|| Tails::new(self, &last_move)));
         // Development aid: stop after a given depth.
         let max_depth: Option<usize> =
             std::env::var("ANYCUBE_JOINT_MAXDEPTH").ok().and_then(|s| s.parse().ok());
@@ -392,6 +409,7 @@ impl Solver {
                             variants,
                             partners: &partners[*vi],
                             last_move: &last_move,
+                            tails,
                             variant: *vi,
                             job,
                             path: [0; 32],
@@ -489,6 +507,12 @@ impl Ctx<'_> {
         }
         if allowed == 0 {
             return;
+        }
+        if rem == tails::LEN && n.d as usize == rem && n.closer != UNKNOWN {
+            if let Some(tails) = self.tails {
+                self.follow_tails(tails, n, allowed, depth);
+                return;
+            }
         }
         // Before the last move: where the two wings of each dedge are. Almost every
         // last move leaves some dedge with both wings in the same half, in every
