@@ -33,7 +33,12 @@ def collect(state: np.ndarray, rows: list[str], trim: int) -> list[str]:
 
 
 def compare(
-    cube: Cube, state: np.ndarray, word: str | None, binary: Path | None, wide: bool
+    cube: Cube,
+    state: np.ndarray,
+    word: str | None,
+    binary: Path | None,
+    wide: bool,
+    full: bool = False,
 ) -> str:
     """Keep the shortest verified answer. Native calls never seed the beam."""
     answers = {}
@@ -45,6 +50,10 @@ def compare(
             answers["wider"] = subprocess.check_output(
                 command + flags, text=True
             ).strip()
+        if full:
+            answers["full"] = subprocess.check_output(
+                command[:-1] + ["full"], text=True
+            ).strip()
     if word is not None:
         answers["beam"] = word
     if not answers:
@@ -55,11 +64,55 @@ def compare(
     return min(answers.values(), key=lambda s: len(s.split()))
 
 
+def continue_paths(
+    search: Search,
+    frames: Frames,
+    state: np.ndarray,
+    rows: list[str],
+    args: argparse.Namespace,
+    inverse: CentreInverse | None,
+) -> tuple[str | None, int, int]:
+    """Run independent searches. An earlier answer never changes a later beam."""
+    plan = [(args.width, args.trim, inverse)]
+    if args.portfolio:
+        if inverse is None:
+            raise ValueError("the portfolio needs an inverse transform")
+        plan = [
+            (width, trim, transform)
+            for width in (args.width, 4 * args.width)
+            for trim, transform in ((0, inverse), (1, None))
+        ]
+    paths: dict[int, list[str]] = {}
+    best = None
+    scored = 0
+    for width, trim, transform in plan:
+        if trim not in paths:
+            paths[trim] = collect(state, rows, trim)
+        word, count = search.solve(
+            state,
+            width,
+            args.budget,
+            args.branch,
+            args.hold,
+            args.policy,
+            True,
+            prefixes=paths[trim],
+            inverse=transform,
+        )
+        scored += count
+        if word is not None:
+            word = frames.compact(word)
+            frames.cube.verify(state, word)
+            if best is None or len(word.split()) < len(best.split()):
+                best = word
+    return best, scored, len(paths[plan[0][1]])
+
+
 def run(args: argparse.Namespace) -> None:
     torch.set_num_threads(3)
     cube = Cube(args.geometry)
     frames = Frames(cube)
-    inverse = CentreInverse(cube) if args.inverse else None
+    inverse = CentreInverse(cube) if args.inverse or args.portfolio else None
     if args.inputs:
         raw = args.inputs.read_text().splitlines()
         if not raw or any(not x.strip() or "\t" in x for x in raw):
@@ -93,21 +146,10 @@ def run(args: argparse.Namespace) -> None:
     words = []
     for i, state in enumerate(states[: args.limit]):
         t = time.monotonic()
-        starts = collect(state, [pool[i] for pool in pools], args.trim)
-        word, scored = search.solve(
-            state,
-            args.width,
-            args.budget,
-            args.branch,
-            args.hold,
-            args.policy,
-            True,
-            prefixes=starts,
-            inverse=inverse,
+        word, scored, count = continue_paths(
+            search, frames, state, [pool[i] for pool in pools], args, inverse
         )
         if word is not None:
-            word = frames.compact(word)
-            cube.verify(state, word)
             words.append(raw[i] + "\t" + word + "\n")
         elapsed = round(time.monotonic() - t, 6)
         length = len(word.split()) if word is not None else None
@@ -118,12 +160,12 @@ def run(args: argparse.Namespace) -> None:
             "length": length,
             "seconds": elapsed,
             "evaluated": scored,
-            "prefixes": len(starts),
+            "prefixes": count,
         }
         records.append(rec)
-        print(i, len(starts), length, elapsed, file=sys.stderr, flush=True)
+        print(i, count, length, elapsed, file=sys.stderr, flush=True)
     if not args.inputs:
-        print(compare(cube, states[0], word, args.anycube, args.wide))
+        print(compare(cube, states[0], word, args.anycube, args.wide, args.full))
         return
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.with_suffix(".tsv").write_text("".join(words))
@@ -158,6 +200,14 @@ def main() -> None:
     )
     p.add_argument("--wide", action="store_true", help="also generate the larger pool")
     p.add_argument(
+        "--full", action="store_true", help="also try native full mode with --anycube"
+    )
+    p.add_argument(
+        "--portfolio",
+        action="store_true",
+        help="try intact inverse and trimmed forward paths at width W and 4W",
+    )
+    p.add_argument(
         "--anycube",
         type=Path,
         help="also try native solutions on one input and keep the shortest",
@@ -185,6 +235,10 @@ def main() -> None:
         p.error("--inputs and --out are required together")
     if args.inputs and args.anycube:
         p.error("--anycube is only available for --scramble or --state")
+    if args.full and not args.anycube:
+        p.error("--full requires --anycube")
+    if args.portfolio and (args.inverse or args.trim != 1):
+        p.error("--portfolio sets its own directions and trims")
     if not args.prefixes and not args.generator:
         p.error("specify --prefixes or --generator")
     if args.wide and not args.generator:

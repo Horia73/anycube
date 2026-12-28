@@ -326,12 +326,17 @@ width is a CPU convenience. Omit `--anycube` to see the neural continuation
 alone. With it, the command tries normal mode and, if `--wide` is set,
 the wider native search too. It verifies all answers and prints the
 shortest. Prefix generation is repeated by the native calls.
+Add `--full` to include a native full-mode answer. The optional
+`--portfolio` performs four neural attempts in one process. It tries
+the inverse of each intact endpoint and a forward search with one
+move removed, at the requested width and then at four times that width.
+None of the four searches has access to a complete native answer.
 
 ```sh
 python ml/direct444/bridge.py --model mixed/weights.npz \
   --geometry target/direct444/geometry.json --device cpu --width 4096 \
   --generator target/release/examples/prefix444 --wide \
-  --anycube target/release/anycube --scramble "$(head -n 1 test.txt)"
+  --anycube target/release/anycube --portfolio --scramble "$(head -n 1 test.txt)"
 ```
 
 ## Certify a short solution

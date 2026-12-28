@@ -1,14 +1,15 @@
 """Prefix search, including paths entering the beam at different depths."""
 
+import argparse
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 import numpy as np
 import torch
-from bridge import collect, compare
+from bridge import collect, compare, continue_paths
 from cube import CentreInverse, Cube, Finish
-from hybrid import facelets
+from hybrid import Frames, facelets
 from learn import Net
 from search import Search
 from test_cube import GEOMETRY, rust_verify
@@ -113,3 +114,28 @@ class BridgeTest(unittest.TestCase):
             compare(self.cube, s, best, binary, False)
         with self.assertRaises(SystemExit):
             compare(self.cube, s, None, None, False)
+        solve.side_effect = [long, best]
+        self.assertEqual(compare(self.cube, s, long, binary, False, True), best)
+        self.assertEqual(solve.call_args.args[0][-2:], ["--mode", "full"])
+
+    def test_portfolio(self) -> None:
+        state = self.cube.apply("F Rw")
+        inverse = CentreInverse(self.cube)
+        frames = Frames(self.cube)
+        args = argparse.Namespace(
+            portfolio=True, width=128, trim=1, budget=6, branch=12, hold=0, policy=0.25
+        )
+        search = Search(Finish(self.cube, 1), self.net, "cpu")
+        rows = [facelets(state) + "\tRw'\tRw' L"]
+        with patch.object(search, "solve", wraps=search.solve) as solve:
+            answer, _, n = continue_paths(search, frames, state, rows, args, inverse)
+        self.assertEqual(n, 2)
+        self.assertEqual(answer, "Rw' F'")
+        self.assertEqual(
+            [c.args[1] for c in solve.call_args_list], [128, 128, 512, 512]
+        )
+        self.assertEqual(
+            [c.kwargs["inverse"] for c in solve.call_args_list],
+            [inverse, None, inverse, None],
+        )
+        self.assertEqual(solve.call_args_list[1].kwargs["prefixes"], ["", "Rw'"])
