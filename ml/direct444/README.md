@@ -17,7 +17,8 @@ The [direct scoring and neural continuations study](../../bench/direct444-bridge
 tests a penalty for immediately reversing a move and compares five
 hybrid searches with normal and full mode.
 The [timed CUDA solver](../../bench/direct444-cuda.md) runs centre search,
-wing pairing and the neural finish on one GPU.
+wing pairing and the neural finish on one GPU. The [parallel search](../../bench/direct444-parallel.md)
+extends the GPU tables and distributes the same request over several devices.
 
 ## Reproduce the input bundle
 
@@ -145,6 +146,33 @@ For CPU inference with Rust tables and this checkpoint, build
 `cargo build --release --example pool444 --bin anycube` at the repository
 root. The `aim.py` tool accepts a scramble or a 96-character facelet
 state. It is a separate, untimed way to explore individual positions.
+
+## Share the four-second budget across GPUs
+
+The [parallel benchmark](../../bench/direct444-parallel.md) uses the same
+geometry and outer-turn network as the A100 experiment above. Each GPU
+needs its own large tables. The test used four H200 NVL devices with
+roughly 140 GiB each on a single Linux host. The number of workers changes
+how many branches the search reaches. Reducing the number of devices does
+not reduce the memory needed on each one.
+
+From this directory, with the checkpoint and loader path prepared as above,
+run the following command on the CUDA host.
+
+```sh
+python -m cuda444.parallel --geometry "$geometry" --model runs/finish/weights.npz \
+  --devices 4 --check --inputs - --out -
+```
+
+The optional `--check` replays paths and cross-checks the suffix tables
+on the first GPU before warmup. Wait for `ready` on stderr, then send one
+line per scramble. For a batch, give paths to `--inputs` and `--out`.
+The output must be a new file. The coordinator times each request separately
+and checks the shortest word on the input stickers. A worker can report a
+verified answer while it continues looking for a shorter one. The coordinator
+waits up to 3.78 seconds for updates. A null worker row means that its final
+report missed that cutoff. A null solution means no verified answer arrived.
+These are best-effort deadlines and assume a warm process.
 
 ## Solve one position
 
