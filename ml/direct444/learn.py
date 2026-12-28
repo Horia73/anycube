@@ -205,15 +205,25 @@ class Net(nn.Module):
 class Walks:
     """Canonical walks in reverse order, so the labels obey the search's move mask."""
 
-    def __init__(self, cube: Cube, device: str, outer_start: int = 0):
+    def __init__(
+        self, cube: Cube, device: str, outer_start: int = 0, *, outer_only: bool = False
+    ):
         self.device = "cuda" if device == "cuda" else "cpu"
-        self.perm = torch.tensor(cube.perm, dtype=torch.long, device=self.device)
+        if outer_only and outer_start:
+            raise ValueError("choose either mixed or outer-only walks")
+        # A reduced cube's centres fix its frame throughout the finish.
+        turns = cube.raw[:18] if outer_only else cube.perm
+        self.perm = torch.tensor(turns, dtype=torch.long, device=self.device)
         self.solved = torch.tensor(SOLVED, device=self.device)
         self.inverse = torch.tensor(INVERSE, device=self.device)
         rows = np.vstack((ALLOWED[:27].T, ALLOWED[-1]))
-        # 1512 is divisible by 18, 21, 24 and 27. One uniform lookup per move.
+        # Respect the mask after reversing the walk, including the first
+        # step where there is no previous turn. Use a multiple of all row sizes.
+        if outer_only:
+            rows = rows[:, :18]
+        self.period = 180 if outer_only else 1512
         self.next = torch.tensor(
-            np.stack([np.resize(np.flatnonzero(row), 1512) for row in rows]),
+            np.stack([np.resize(np.flatnonzero(row), self.period) for row in rows]),
             device=self.device,
         )
         self.outer_start = outer_start
@@ -241,7 +251,7 @@ class Walks:
         if self.outer_start > depth:
             raise ValueError("outer start exceeds walk depth")
         choices = torch.randint(
-            7560 if self.outer_start else 1512,
+            7560 if self.outer_start else self.period,
             (depth, trajectories),
             generator=g,
             device=dev,
@@ -350,7 +360,7 @@ def train(args: argparse.Namespace) -> None:
     torch.manual_seed(args.seed)
     args.out.mkdir(parents=True, exist_ok=True)
     cube = Cube(args.geometry)
-    data = Walks(cube, device, args.outer_start)
+    data = Walks(cube, device, args.outer_start, outer_only=args.outer_only)
     extra = (
         replay(cube, args.replay, device, args.replay_holds) if args.replay else None
     )
@@ -374,6 +384,8 @@ def train(args: argparse.Namespace) -> None:
     }
     if args.relations:
         config["relations"] = True
+    if args.outer_only:
+        config["outer_only"] = True
     if args.outer_start:
         config["outer_start"] = args.outer_start
     if args.centre_frame:
@@ -539,6 +551,11 @@ def main() -> None:
     )
     p.add_argument("--lr", type=float, default=0.002)
     p.add_argument("--policy", type=float, default=0.15)
+    p.add_argument(
+        "--outer-only",
+        action="store_true",
+        help="train on outer turns in the fixed centre frame",
+    )
     p.add_argument(
         "--outer-start",
         type=int,
