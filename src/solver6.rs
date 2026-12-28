@@ -779,6 +779,30 @@ impl crate::search::Problem for Reduce3<'_> {
         }
     }
 
+    #[inline(always)]
+    fn children(&self, n: &Node3, indices: &[usize], out: &mut Vec<(usize, Node3)>) {
+        // A face half turn and the corresponding two-layer half turn
+        // have exactly the same effect on the inner 4x4x4. Reuse its
+        // pairing, rank, parity and centres when both moves are legal.
+        let mut seen = [usize::MAX; P3_MOVES.len()];
+        for &k in indices {
+            let mv = &self.inner.moves3[k];
+            let child = if let Some((_, inner)) = out.get(seen[mv.k]) {
+                Node3 {
+                    a: self.s6.perms[OBL_A].apply(mv.m, n.a),
+                    b: self.s6.perms[OBL_B].apply(mv.m, n.b),
+                    ..*inner
+                }
+            } else {
+                let c = self.next(n, k);
+                self.prefetch(&c);
+                seen[mv.k] = out.len();
+                c
+            };
+            out.push((k, child));
+        }
+    }
+
     fn bound(&self, n: &Node3) -> usize {
         self.inner.bound(self.solver, n, 99, true)
     }
@@ -1263,5 +1287,28 @@ impl Solver6 {
         let given = &self.holds[*hold].1;
         let all: Vec<u8> = moves.iter().chain(sol5.moves.iter()).map(|&m| given[m as usize]).collect();
         Ok(Solution6 { moves: all, lens: [lens[0], lens[1], lens[2], sol5.moves.len()], outer_lens: sol5.lens })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::search::Problem;
+
+    #[test]
+    #[ignore = "uses the cached native 4x4 and 6x6 tables"]
+    fn reusing_the_inner_move_preserves_every_legal_child() {
+        let s6 = Stage6::load();
+        let inner = Inner6::new(&s6);
+        let solver = Solver::new();
+        let p = Reduce3 { inner: &inner, s6: &s6, solver: &solver };
+        let mut n = inner.node3(&s6, &s6.g.solved(), &Cube::solved());
+        for (i, &last) in p.moves().iter().enumerate() {
+            n = p.next(&n, i);
+            let legal: Vec<_> = (0..p.moves().len()).filter(|&k| !skip54(last, p.moves()[k])).collect();
+            let mut out = vec![];
+            p.children(&n, &legal, &mut out);
+            assert!(out.iter().copied().eq(legal.iter().map(|&k| (k, p.next(&n, k)))));
+        }
     }
 }
