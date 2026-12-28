@@ -125,8 +125,9 @@ class Worker:
                     out.setdefault(d, []).append(x)
         # Distribute another level over a deterministic permutation. Stop
         # taking work early enough to search for and replay an answer.
+        extra_time = 1.99 if n >= 8 else 1.64
         for i in range(index, 567, n):
-            if sync() - t > 1.64 or len(used) >= 24:
+            if sync() - t > extra_time or len(used) >= (36 if n >= 8 else 24):
                 break
             j = (i * 173 + 37) % 567
             a = self.stage.joint(state, 16, False, j, 567, True)
@@ -135,7 +136,9 @@ class Worker:
                 out.setdefault(16, []).append(a[16])
         pairs = {d: cp.concatenate(v) for d, v in out.items()}
         stage = sync() - t
-        u = self.red.collect_gpu(state, pairs, 27, deadline=t + 2.18)
+        u = self.red.collect_gpu(
+            state, pairs, 27, deadline=t + (2.43 if n >= 8 else 2.18)
+        )
         prep = sync() - t
         best = None
 
@@ -150,7 +153,7 @@ class Worker:
                 ]
             )
 
-        best = self.cached(state, u, best, t, 2.55, width=131072)
+        best = self.cached(state, u, best, t, 2.67 if n >= 8 else 2.55, width=131072)
         record("beam")
         best = self.improve(state, u, best, 38, min(t + 2.75, sync() + 0.34))
         record("38")

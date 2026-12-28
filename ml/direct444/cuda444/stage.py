@@ -108,6 +108,16 @@ class Stage:
         two = wings[:, wings].reshape(-1, 24)
         three = two[:, wings].reshape(-1, 24)
         self.wp = cp.asarray(maps(np.concatenate([three, wings, two]), False))
+        self.images = cp.empty(19683 * 3 * 28 if self.radius == 8 else 1, dtype=U)
+        if self.radius == 8:
+            run(
+                self.mod,
+                "low_images",
+                len(self.images),
+                self.wp,
+                self.lows,
+                self.images,
+            )
         self.allowed = cp.asarray(ALLOWED.astype(U) @ (U(1) << np.arange(27, dtype=U)))
         self.table = cp.zeros(size, dtype=cp.uint64)
         self.down = cp.zeros(size, dtype=U)
@@ -256,6 +266,7 @@ class Stage:
                     d,
                     off,
                     radix,
+                    self.images,
                 )
                 out[d] = (
                     self.pairs[: int(cnt[0])].copy()

@@ -170,10 +170,25 @@ K advance(u n, const uint4 *in, const u *perm, const ull *table, const u *down, 
             hits[j] = z;
     }
 }
+// Precompute the 3- and 4-turn images of the three low-wing sets.
+// The same tail occurs on many paths even within a single request.
+K low_images(const u *wp, const u *lows, u *images) {
+    u i = ID;
+    if (i >= 3 * BLOCK * 28)
+        return;
+    u x = lows[i % 3];
+    u k = i / 3;
+    if (k >= BLOCK) {
+        k -= BLOCK;
+        x = apply(wp + (BLOCK + k % 27) * 768, x);
+        k /= 27;
+    }
+    images[i] = apply(wp + k * 768, x);
+}
 // Map each low wing mask backwards through up to 16 moves. A pairable
 // edge contributes exactly one low wing with an even number flipped.
 K pairable(u n, const uint4 *in, const u *wp, const u *start, const u *lows, u *cnt,
-           uint4 *out, u depth, u off, u radix) {
+           uint4 *out, u depth, u off, u radix, const u *images) {
     u i = ID;
     if (i >= n)
         return;
@@ -183,12 +198,12 @@ K pairable(u n, const uint4 *in, const u *wp, const u *start, const u *lows, u *
     u hi = m < 18 ? lo + 1 : 3;
     for (u f = lo; f < hi; f++) {
         u x = lows[f];
-        if (depth == 16) {
-            u z = w.z & 0xfffff;
-            x = apply(wp + (BLOCK + z % 27) * 768, x);
-            x = apply(wp + (z / 27) * 768, x);
-        } else if (depth > 12)
-            x = apply(wp + (off + (w.z & (depth == 15 ? 32767 : 1023))) * 768, x);
+        if (depth == 16)
+            x = images[(BLOCK + (w.z & 0xfffff)) * 3 + f];
+        else if (depth == 15)
+            x = images[(w.z & 32767) * 3 + f];
+        else if (depth > 12)
+            x = apply(wp + (off + (w.z & 1023)) * 768, x);
         if (depth > 9)
             x = apply(wp + ((depth >= 12 ? 0 : off) + w.y % radix) * 768, x);
         if (depth >= 9)
