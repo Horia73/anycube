@@ -1,0 +1,295 @@
+"""Distance and inverse-move supervision from fresh 4x4 walks, optionally mixed with solved paths."""
+
+import argparse
+import json
+import math
+import time
+from pathlib import Path
+
+import numpy as np
+import torch
+from cube import ALLOWED, INVERSE, SOLVED, Cube
+from torch import Tensor, nn
+from torch.nn import functional as F
+
+
+class Block(nn.Module):
+    def __init__(self, width: int):
+        super().__init__()
+        self.layers = nn.Sequential(
+            nn.Linear(width, width, bias=False),
+            nn.BatchNorm1d(width),
+            nn.ReLU(),
+            nn.Linear(width, width, bias=False),
+            nn.BatchNorm1d(width),
+        )
+
+    def forward(self, x: Tensor) -> Tensor:
+        return F.relu(x + self.layers(x))
+
+
+class Net(nn.Module):
+    eye: Tensor
+
+    def __init__(self, width: int, blocks: int):
+        super().__init__()
+        self.width, self.blocks = width, blocks
+        self.register_buffer("eye", torch.eye(6), persistent=False)
+        self.body = nn.Sequential(
+            nn.Linear(576, width, bias=False),
+            nn.BatchNorm1d(width),
+            nn.ReLU(),
+            *(Block(width) for _ in range(blocks)),
+        )
+        self.head = nn.Linear(width, 28)
+
+    def forward(self, states: Tensor) -> tuple[Tensor, Tensor]:
+        x = self.eye[states.long()].flatten(1)
+        out = self.head(self.body(x)).float()
+        return out[:, 0] * 8 + 16, out[:, 1:]
+
+    def export(self, file: Path) -> None:
+        tmp = file.with_suffix(".tmp")
+        with tmp.open("wb") as f:
+            np.savez(
+                f,
+                width=self.width,
+                blocks=self.blocks,
+                **{k: v.cpu().numpy() for k, v in self.state_dict().items()},
+            )
+        tmp.replace(file)
+
+    @staticmethod
+    def load(file: Path, device: str) -> "Net":
+        # No pickle or Python code is needed to read weights from a rented GPU.
+        with np.load(file, allow_pickle=False) as arrays:
+            width, blocks = int(arrays["width"]), int(arrays["blocks"])
+            if not (1 <= width <= 4096 and 0 <= blocks <= 32):
+                raise ValueError("bad model size")
+            net = Net(width, blocks)
+            net.load_state_dict(
+                {k: torch.from_numpy(arrays[k]) for k in net.state_dict()}
+            )
+        return net.eval().to(device)
+
+
+class Walks:
+    """Canonical walks in reverse order, so the labels obey the search's move mask."""
+
+    def __init__(self, cube: Cube, device: str):
+        self.device = "cuda" if device == "cuda" else "cpu"
+        self.perm = torch.tensor(cube.perm, dtype=torch.long, device=self.device)
+        self.solved = torch.tensor(SOLVED, device=self.device)
+        self.inverse = torch.tensor(INVERSE, device=self.device)
+        rows = np.vstack((ALLOWED[:27].T, ALLOWED[-1]))
+        # 1512 is divisible by 18, 21, 24 and 27. One uniform lookup per move.
+        self.next = torch.tensor(
+            np.stack([np.resize(np.flatnonzero(row), 1512) for row in rows]),
+            device=self.device,
+        )
+
+    def draw(
+        self, trajectories: int, depth: int, seed: int
+    ) -> tuple[Tensor, Tensor, Tensor]:
+        dev = self.device
+        g = torch.Generator(device=dev).manual_seed(seed)
+        choices = torch.randint(1512, (depth, trajectories), generator=g, device=dev)
+        x = self.solved.expand(trajectories, 96)
+        m = torch.full((trajectories,), 27, device=dev)
+        examples, labels = [], []
+        for pick in choices.unbind():
+            m = self.next[m, pick]
+            x = x.gather(1, self.perm[m])
+            examples.append(x)
+            labels.append(self.inverse[m])
+        d = torch.arange(1, depth + 1, device=dev).repeat_interleave(trajectories)
+        return torch.cat(examples), d, torch.cat(labels)
+
+
+def replay(cube: Cube, file: Path, device: str) -> tuple[Tensor, Tensor, Tensor]:
+    """Accept only verified improvements on training walks. No benchmark inputs."""
+    rows = []
+    for line in file.read_text().splitlines():
+        scramble, word = line.split("\t")
+        st = cube.apply(scramble)
+        cube.verify(st, word)
+        moves = word.split()
+        if len(moves) >= len(scramble.split()):
+            continue
+        for i, name in enumerate(moves):
+            after = cube.apply(name, st)
+            here, _ = cube.start(st)
+            goal, _ = cube.start(after)
+            action = np.flatnonzero((here[cube.perm] == goal).all(1))
+            if len(action) != 1:
+                raise ValueError("ambiguous replay action")
+            rows.append((here, len(moves) - i, int(action[0])))
+            st = after
+    if not rows:
+        raise ValueError("no improved paths in replay")
+    states, depths, actions = zip(*rows)
+    return (
+        torch.tensor(np.stack(states), device=device),
+        torch.tensor(depths, device=device),
+        torch.tensor(actions, device=device),
+    )
+
+
+def train(args: argparse.Namespace) -> None:
+    begin = time.monotonic()
+    if not torch.cuda.is_available():
+        raise SystemExit("Training requires CUDA. Use search.py for CPU evaluation.")
+    device = "cuda"
+    if (
+        args.batch < 2
+        or min(args.steps, args.depth, args.chunk, args.every, args.width) < 1
+    ):
+        raise ValueError("positive settings and batch >= 2 required")
+    torch.manual_seed(args.seed)
+    args.out.mkdir(parents=True, exist_ok=True)
+    cube = Cube(args.geometry)
+    data = Walks(cube, device)
+    extra = replay(cube, args.replay, device) if args.replay else None
+    net = Net(args.width, args.blocks).to(device)
+    optim = torch.optim.AdamW(
+        net.parameters(), lr=args.lr, weight_decay=0.01, fused=device == "cuda"
+    )
+    start = 0
+    config = {
+        k: getattr(args, k)
+        for k in ("width", "blocks", "batch", "chunk", "depth", "seed", "lr", "policy")
+    }
+    if args.resume:
+        ck = torch.load(args.resume, map_location="cpu", weights_only=True)
+        if ck["config"] != config:
+            raise ValueError("resume configuration differs")
+        net.load_state_dict(ck["net"])
+        optim.load_state_dict(ck["optim"])
+        start = ck["step"]
+    elif args.init:
+        net.load_state_dict(Net.load(args.init, device).state_dict())
+    if start >= args.steps:
+        raise ValueError("steps must exceed resume step")
+    validation = tuple(
+        x.to(device) for x in data.draw(128, args.depth, 2**40 + args.seed)
+    )
+    amp = device == "cuda" and torch.cuda.is_bf16_supported()
+
+    def report(**items: object) -> None:
+        line = json.dumps(items, allow_nan=False)
+        print(line, flush=True)
+        with (args.out / "train.jsonl").open("a") as log:
+            print(line, file=log)
+
+    report(
+        **config,
+        device=device,
+        bf16=amp,
+        steps=args.steps,
+        start=start,
+        gpu=torch.cuda.get_device_name() if device == "cuda" else None,
+        parameters=sum(p.numel() for p in net.parameters()),
+    )
+    loss_buf = torch.zeros((), device=device)
+    prev = start
+    for step in range(start + 1, args.steps + 1):
+        offset = (step - 1) % args.chunk
+        if offset == 0 or step == start + 1:
+            seed = args.seed + step - 1 - offset
+            samples = data.draw(
+                math.ceil(args.batch * args.chunk / args.depth), args.depth, seed
+            )
+            g = torch.Generator(device=data.device).manual_seed(seed + 2**32)
+            order = torch.randperm(len(samples[0]), generator=g, device=data.device)
+        ids = order[offset * args.batch : (offset + 1) * args.batch]
+        x, d, m = (t[ids].to(device) for t in samples)
+        if extra is not None:
+            n = args.batch // 8
+            pick = torch.randint(
+                len(extra[0]),
+                (n,),
+                generator=torch.Generator().manual_seed(args.seed + step),
+            ).to(device)
+            for dst, source in zip((x, d, m), extra):
+                dst[:n] = source[pick]
+        warm = min(500, max(1, args.steps // 10))
+        scale = min(step / warm, 1.0) * (
+            0.55 + 0.45 * math.cos(math.pi * step / args.steps)
+        )
+        for group in optim.param_groups:
+            group["lr"] = args.lr * scale
+        optim.zero_grad(set_to_none=True)
+        with torch.autocast(device_type=device, dtype=torch.bfloat16, enabled=amp):
+            value, logits = net(x)
+            loss = ((value - d) / 8).square().mean() + args.policy * F.cross_entropy(
+                logits, m
+            )
+        loss.backward()
+        optim.step()
+        loss_buf += loss.detach()
+        stop = bool(args.seconds and time.monotonic() - begin >= args.seconds)
+        if step % args.every == 0 or step == args.steps or stop:
+            net.eval()
+            with torch.no_grad():
+                states, depths, actions = validation
+                estimates, logits = net(states)
+                error = (estimates - depths).abs().mean().item()
+                top1 = (logits.argmax(1) == actions).float().mean().item()
+            elapsed = time.monotonic() - begin
+            report(
+                step=step,
+                seconds=round(elapsed, 3),
+                samples=step * args.batch,
+                states_per_second=round((step - start) * args.batch / elapsed),
+                loss=loss_buf.item() / (step - prev),
+                walk_mae=error,
+                move_accuracy=top1,
+            )
+            loss_buf.zero_()
+            prev = step
+            tmp = args.out / "resume.tmp"
+            torch.save(
+                {
+                    "net": net.state_dict(),
+                    "optim": optim.state_dict(),
+                    "step": step,
+                    "config": config,
+                },
+                tmp,
+            )
+            tmp.replace(args.out / "resume.pt")
+            net.export(args.out / "weights.npz")
+            net.train()
+            if stop:
+                break
+
+
+def main() -> None:
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--geometry", type=Path, required=True)
+    p.add_argument("--out", type=Path, required=True)
+    for key, default in {
+        "seed": 444,
+        "steps": 10000,
+        "seconds": 0,
+        "batch": 4096,
+        "chunk": 32,
+        "width": 768,
+        "blocks": 4,
+        "depth": 40,
+        "every": 500,
+    }.items():
+        p.add_argument("--" + key, type=int, default=default)
+    p.add_argument("--lr", type=float, default=0.002)
+    p.add_argument("--policy", type=float, default=0.15)
+    p.add_argument("--replay", type=Path)
+    start = p.add_mutually_exclusive_group()
+    start.add_argument("--resume", type=Path)
+    start.add_argument("--init", type=Path)
+    args = p.parse_args()
+    torch.set_num_threads(3)
+    train(args)
+
+
+if __name__ == "__main__":
+    main()
