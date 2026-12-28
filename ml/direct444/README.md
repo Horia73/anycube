@@ -2,7 +2,8 @@
 
 This opt-in experiment searches the full sticker state in OBTM. The shipping
 Anycube solver and its tables are unchanged. The two searches can run
-independently or compete on a single input.
+independently or compete on a single input. See the [H200 pilot results](../../bench/direct444.md)
+for paired lengths, misses and the certified 11-move case.
 
 ## Reproduce the input bundle
 
@@ -94,7 +95,7 @@ python ml/direct444/verify.py --dir "$d/cloud/main1" --limit 100 \
 ```
 
 The check requires all rows, compares the solution text in both formats,
-and asks Rust to replay each word on its input. The first 100 positions in
+and asks Rust to replay each answer and reference on its input. The first 100 positions in
 `bench/scrambles-1000.txt` have paired, pre-existing baselines from
 `bench/default-results.tsv`. They enter reporting only. A shorter solution
 is selected per position for the fallback mean. For walks compare the

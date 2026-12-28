@@ -50,6 +50,11 @@ follow each other merged into the fewest outer block turns.
 anycube on every size from 2 to 21, with the slowest cube and the memory
 of each: the [README](../README.md#results).
 
+## Direct neural 4×4×4 experiment
+
+[H200 pilot and verified solutions](direct444.md) compares a direct neural
+search with normal mode on the same long scrambles and short walks.
+
 ## Reproducing
 
 ```bash
