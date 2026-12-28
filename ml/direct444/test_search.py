@@ -1,0 +1,76 @@
+"""Small CPU checks. No fitting and no external downloads."""
+
+import tempfile
+import unittest
+from pathlib import Path
+
+import numpy as np
+import torch
+from cube import ALLOWED, SOLVED, Cube, Finish
+from learn import Net, Walks, replay
+from search import Search
+from test_cube import GEOMETRY, rust_verify
+
+
+class NetworkTest(unittest.TestCase):
+    def setUp(self) -> None:
+        torch.set_num_threads(1)
+        self.cube = Cube(GEOMETRY)
+
+    def test_inverses_on_walks(self) -> None:
+        data = Walks(self.cube, "cpu")
+        x, d, m = data.draw(100, 14, 124)
+        states = x.numpy().reshape(14, 100, 96)
+        actions = m.numpy().reshape(14, 100)
+        self.assertTrue(ALLOWED[actions[1:], actions[:-1]].all())
+        for i in range(14):
+            prior = np.take_along_axis(states[i], self.cube.perm[actions[i]], axis=1)
+            np.testing.assert_array_equal(
+                prior, states[i - 1] if i > 0 else np.tile(SOLVED, (100, 1))
+            )
+        self.assertEqual(d.tolist(), np.repeat(np.arange(1, 15), 100).tolist())
+
+    def test_model_roundtrip(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp, torch.no_grad():
+            file = Path(tmp) / "weights.npz"
+            model = Net(32, 1).eval()
+            model.export(file)
+            loaded = Net.load(file, "cpu")
+            st = torch.tensor(SOLVED[None])
+            expected = model(st)
+            for x, y in zip(expected, loaded(st)):
+                torch.testing.assert_close(x, y)
+
+    def test_known_paths(self) -> None:
+        search = Search(Finish(self.cube, 2), Net(32, 1), "cpu")
+        checks = []
+        for scr in ["U2 Fw L2 Uw", "D B Rw' Uw", "Bw Lw'", "Uw2 Dw2", "U"]:
+            state = self.cube.apply(scr)
+            for h in (0, 7, 23):
+                word, _ = search.solve(state, 1000, 4, hold=h)
+                assert word is not None
+                self.assertLessEqual(len(word.split()), 4)
+                checks.append((scr, word))
+        rust_verify(checks)
+        self.assertIsNone(search.solve(self.cube.apply("Rw U F"), 1000, 2)[0])
+        self.assertEqual(search.solve(SOLVED, 1, 0)[0], "")
+        for branch in [3, 20, 27]:
+            _, looked = search.solve(
+                self.cube.apply("Fw B D' Uw2 L U2"), 12, 4, branch=branch
+            )
+            self.assertGreater(looked, 0)
+
+    def test_replay(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            file = Path(tmp) / "train.tsv"
+            file.write_text("R R' Bw F2 D\tD' F2 Bw'\nR\tR'\n")
+            x, d, m = replay(self.cube, file, "cpu")
+            self.assertEqual(d.tolist(), [3, 2, 1])
+            after = x.gather(
+                1, torch.tensor(self.cube.perm[m.numpy()], dtype=torch.long)
+            )
+            np.testing.assert_array_equal(after[-1].numpy(), SOLVED)
+            np.testing.assert_array_equal(after[:-1].numpy(), x[1:].numpy())
+            file.write_text("R L2 D\tU\n")
+            with self.assertRaises(ValueError):
+                replay(self.cube, file, "cpu")

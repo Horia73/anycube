@@ -171,7 +171,7 @@ def train(args: argparse.Namespace) -> None:
     if start >= args.steps:
         raise ValueError("steps must exceed resume step")
     validation = tuple(
-        x.to(device) for x in data.draw(128, args.depth, 2**40 + args.seed)
+        x.to(device) for x in data.draw(128, args.depth, 100_000_007 + args.seed)
     )
     amp = device == "cuda" and torch.cuda.is_bf16_supported()
 
