@@ -41,6 +41,14 @@ class NetworkTest(unittest.TestCase):
             for x, y in zip(expected, loaded(st)):
                 torch.testing.assert_close(x, y)
 
+    def test_average(self) -> None:
+        models = Net(16, 1), Net(32, 1)
+        search = Search(Finish(self.cube, 0), models[0], "cpu", (models[1],))
+        x = torch.tensor(SOLVED[None])
+        with torch.no_grad():
+            for a, b, y in zip(models[0](x), models[1](x), search.predict(x)):
+                torch.testing.assert_close(y, (a + b) * 0.5)
+
     def test_known_paths(self) -> None:
         search = Search(Finish(self.cube, 2), Net(32, 1), "cpu")
         checks = []

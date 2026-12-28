@@ -2,6 +2,8 @@
 
 import argparse
 import json
+import subprocess
+import sys
 import time
 from pathlib import Path
 from statistics import mean
@@ -14,10 +16,12 @@ from torch import Tensor
 
 
 class Search:
-    def __init__(self, table: Finish, net: Net, device: str):
+    def __init__(
+        self, table: Finish, net: Net, device: str, others: tuple[Net, ...] = ()
+    ):
         self.table = table
         self.cube = table.cube
-        self.net = net.eval()
+        self.models = [model.eval() for model in (net, *others)]
         self.device = device
         self.perm = torch.tensor(self.cube.perm, dtype=torch.long, device=device)
         self.allowed = torch.tensor(ALLOWED, device=device)
@@ -27,10 +31,21 @@ class Search:
         self.chunk = 65536 if device == "cuda" else 4096
         if self.amp:
             # Convert the linear weights once, not for each inference batch.
-            for layer in self.net.modules():
-                if isinstance(layer, torch.nn.Linear):
-                    layer.bfloat16()
-            self.net.eye = self.net.eye.bfloat16()
+            for model in self.models:
+                for layer in model.modules():
+                    if isinstance(layer, torch.nn.Linear):
+                        layer.bfloat16()
+                model.eye = model.eye.bfloat16()
+
+    def predict(self, states: Tensor) -> tuple[Tensor, Tensor]:
+        value, logits = self.models[0](states)
+        if len(self.models) == 1:
+            return value, logits
+        for model in self.models[1:]:
+            v, p = model(states)
+            value = value + v
+            logits = logits + p
+        return value / len(self.models), logits / len(self.models)
 
     def hashes(self, states: Tensor) -> Tensor:
         return (states * self.weights).sum(1)
@@ -88,7 +103,9 @@ class Search:
             else:
                 # Take all moves by default. In narrow searches the policy can
                 # propose a limited number per parent to reduce inference cost.
-                logits = torch.cat([self.net(x)[1] for x in states.split(self.chunk)])
+                logits = torch.cat(
+                    [self.predict(x)[1] for x in states.split(self.chunk)]
+                )
                 probs = logits.log_softmax(1).masked_fill(~valid, -torch.inf)
                 if branch < 27:
                     top, choices = probs.topk(branch, dim=1)
@@ -103,7 +120,7 @@ class Search:
                 scores = []
                 for idx in ids.split(self.chunk):
                     children = states[(idx // 27)[:, None], self.perm[idx % 27]]
-                    value, _ = self.net(children)
+                    value, _ = self.predict(children)
                     scores.append(value - policy * probs.flatten()[idx])
                 if not scores:
                     break
@@ -142,11 +159,67 @@ def run(args: argparse.Namespace) -> None:
         raise ValueError("invalid search bounds")
     cube = Cube(args.geometry)
     search = Search(
-        Finish(cube, args.radius), Net.load(args.model, args.device), args.device
+        Finish(cube, args.radius),
+        Net.load(args.model, args.device),
+        args.device,
+        tuple(Net.load(file, args.device) for file in args.ensemble),
     )
+    if args.inputs is None:
+        solve_one(args, search)
+        return
+    if args.out is None or args.anycube is not None:
+        raise ValueError(
+            "benchmarks require --out and use paired baselines from --inputs"
+        )
     for inputs in args.inputs:
         out = args.out / inputs.stem if len(args.inputs) > 1 else args.out
         evaluate(args, search, inputs, out)
+
+
+def across_holds(
+    args: argparse.Namespace, search: Search, state: np.ndarray
+) -> tuple[str | None, int]:
+    best = None
+    evaluated = 0
+    for hold in range(args.holds):
+        limit = args.budget if best is None else len(best.split()) - 1
+        if limit < 0:
+            break
+        word, seen = search.solve(
+            state, args.width, limit, args.branch, hold, args.policy
+        )
+        evaluated += seen
+        if word is not None:
+            best = word
+    return best, evaluated
+
+
+def solve_one(args: argparse.Namespace, search: Search) -> None:
+    cube = search.cube
+    if args.state is not None:
+        if len(args.state) != 96 or any(args.state.count(c) != 16 for c in "URFDLB"):
+            raise ValueError("expected 16 stickers per colour in URFDLB order")
+        state = np.array(["URFDLB".index(c) for c in args.state], dtype=np.uint8)
+    else:
+        state = cube.apply(args.scramble)
+    word, evaluated = across_holds(args, search, state)
+    method = "direct"
+    if args.anycube is not None:
+        facelets = "".join("URFDLB"[i] for i in state)
+        ordinary = subprocess.check_output(
+            [args.anycube, "solve", "--state", facelets], text=True
+        ).strip()
+        cube.verify(state, ordinary)
+        if word is None or len(ordinary.split()) < len(word.split()):
+            word, method = ordinary, "normal"
+    if word is None:
+        raise SystemExit(
+            f"No direct solution found in budget ({evaluated} child scores)."
+        )
+    print(word)
+    print(
+        f"{len(word.split())} OBTM, {method}, {evaluated} child scores", file=sys.stderr
+    )
 
 
 def evaluate(args: argparse.Namespace, search: Search, source: Path, out: Path) -> None:
@@ -171,18 +244,7 @@ def evaluate(args: argparse.Namespace, search: Search, source: Path, out: Path) 
             if baseline:
                 cube.verify(state, baseline)
             begin = time.monotonic()
-            best = None
-            evaluated = 0
-            for hold in range(args.holds):
-                limit = args.budget if best is None else len(best.split()) - 1
-                if limit < 0:
-                    break
-                word, seen = search.solve(
-                    state, args.width, limit, args.branch, hold, args.policy
-                )
-                evaluated += seen
-                if word is not None:
-                    best = word
+            best, evaluated = across_holds(args, search, state)
             length = None
             if best is not None:
                 length = len(best.split())
@@ -229,8 +291,24 @@ def evaluate(args: argparse.Namespace, search: Search, source: Path, out: Path) 
 
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--inputs", type=Path, nargs="+", required=True)
-    for key in ("geometry", "model", "out"):
+    p.add_argument(
+        "--ensemble",
+        type=Path,
+        action="append",
+        default=[],
+        help="average predictions with another set of weights",
+    )
+    source = p.add_mutually_exclusive_group(required=True)
+    source.add_argument("--inputs", type=Path, nargs="+")
+    source.add_argument("--scramble")
+    source.add_argument("--state")
+    p.add_argument("--out", type=Path)
+    p.add_argument(
+        "--anycube",
+        type=Path,
+        help="also try normal mode and keep the shorter verified word",
+    )
+    for key in ("geometry", "model"):
         p.add_argument("--" + key, type=Path, required=True)
     p.add_argument(
         "--device",
