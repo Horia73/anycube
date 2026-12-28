@@ -3,7 +3,9 @@
 This opt-in experiment searches the full sticker state in OBTM. The shipping
 Anycube solver and its tables are unchanged. The two searches can run
 independently or compete on a single input. See the [H200 pilot results](../../bench/direct444.md)
-for paired lengths, misses and the certified 11-move case.
+for paired lengths, misses and the certified 11-move case. The
+[A100 comparison](../../bench/direct444-spot.md) documents a continuation
+and a wider beam with `--parent-value`.
 
 ## Reproduce the input bundle
 

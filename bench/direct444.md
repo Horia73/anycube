@@ -10,6 +10,9 @@ The optimum on these positions is unknown.
 [Training and search instructions](../ml/direct444/README.md) ·
 [Scrambles, solutions and misses](direct444.tsv)
 
+The [follow-up on a spot GPU](direct444-spot.md) doubles the training
+data and tests a faster search on 100 additional positions.
+
 ## Long scrambles
 
 These are the first 100 rows of [scrambles-1000.txt](scrambles-1000.txt),
