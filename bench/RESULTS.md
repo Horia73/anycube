@@ -4635,6 +4635,28 @@ gave 40.080 and 39.440 respectively. Only length is compared across
 machines. Both sets of 50 native solutions passed independent sticker
 replay. The larger search remains optional.
 
+In a [second run on the same positions](native-444-exact.tsv) we gave
+the joint search 160 million nodes, kept one additional reduction
+length, and allowed the native exact pass four million nodes per cube
+for endings of up to 15 turns. The mean was 40.300 OBTM in 2.82 seconds.
+The stock default lost seven times and tied 43 times. The exact pass
+itself found no improvement on any case. The gap to Zuko was 0.860
+moves. Against the 40.260 run, this search was shorter on four, tied on
+39 and longer on seven. The two searches used different builds and
+the machine was busy during both. Neither timing is a controlled
+comparison with the other or with the published Ryzen numbers.
+
+The second run used `083819c` built with the app and the regular release
+profile. The baseline sticker verifier independently replayed every
+answer. The columns `prefix` and `ending` give the lengths before and
+after reduction. The word in `native_word` solves the original input.
+
+```sh
+RAYON_NUM_THREADS=7 ANYCUBE_DEBUG=1 "$bin" bench states.txt --states --limit 50 \
+  --tail8 --joint-nodes 160 --n2 40000 --k3 40000 --extra3 1 --n3 2000 \
+  --first 11 --deeper 12:64,13:28 --exact 4 --exact-cap 15 --out limited.tsv
+```
+
 The ordinary 4x4x4 search now generates 2,888,870,408 bytes of tables.
 Four cases produced the same words in a cache without the optional
 1.72 GB exact table. The four-turn joint search index takes about
