@@ -6,6 +6,7 @@
 //! fixed phase definitions apply. Solutions are mapped back at the end.
 
 mod tail;
+mod finish;
 use crate::big2::Big2;
 use crate::ctab::{Ctab, Near};
 use crate::c3::{C3, T3};
@@ -35,6 +36,9 @@ pub struct Params {
     /// For a limited depth-13 step, prefer short reductions with at least
     /// this much room for the 3x3x3. Zero keeps the usual total-length order.
     pub deep_room: usize,
+    /// Goal for the optional bounded search of longer 4x4 reductions.
+    /// Zero keeps the usual exhaustive first pass through all reductions.
+    pub target4: usize,
     /// Reductions to collect; the one with the shortest total wins.
     pub n3: usize,
     /// How many moves past the shortest reduction to keep collecting.
@@ -73,6 +77,7 @@ impl Default for Params {
             first333: 11,
             deeper333: vec![(12, 64), (13, 28)],
             deep_room: 17,
+            target4: 0,
             n3: 2000,
             extra3: 1,
             exact_nodes: 0,
@@ -472,6 +477,19 @@ impl Solver {
             let total = items[k].len123 + sol.len();
             if total < best.0 {
                 best = (total, k, sol.clone());
+            }
+        }
+        // A further reduction level only buys anything on cubes still
+        // over the goal. Reuse the joint endpoints and all earlier solves.
+        if p.target4 != 0 && best.0 > p.target4 && p.time_limit_ms == 0 && p.exact_nodes == 0
+            && alternatives.is_none() && reds.len() < p.n3
+        {
+            if let Some(level) = first_len.and_then(|f| f.checked_add(p.extra3)?.checked_add(1)) {
+                if let Some(hit) = self.long_finish(&found[..k], &mut seen, level, best.0, p) {
+                    best = (level as usize + hit.end.len(), items.len(), hit.end);
+                    items.push(Item { red: reds.len(), len123: level as usize, c3: hit.cube });
+                    reds.push((hit.endpoint, hit.phase3));
+                }
             }
         }
         // Pass 2: exact search. Scan every reduction for very short 3x3x3 solutions first
