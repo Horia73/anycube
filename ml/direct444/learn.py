@@ -1,6 +1,7 @@
 """Distance and inverse-move supervision from fresh 4x4 walks, optionally mixed with solved paths."""
 
 import argparse
+import hashlib
 import json
 import math
 import time
@@ -8,7 +9,7 @@ from pathlib import Path
 
 import numpy as np
 import torch
-from cube import ALLOWED, INVERSE, SOLVED, Cube
+from cube import ALLOWED, ANCHOR, INVERSE, SOLVED, Cube
 from torch import Tensor, nn
 from torch.nn import functional as F
 
@@ -106,9 +107,13 @@ class Walks:
         return torch.cat(examples), d, torch.cat(labels)
 
 
-def replay(cube: Cube, file: Path, device: str) -> tuple[Tensor, Tensor, Tensor]:
+def replay(
+    cube: Cube, file: Path, device: str, holds: int = 1
+) -> tuple[Tensor, Tensor, Tensor]:
     """Accept only verified improvements on training walks. No benchmark inputs."""
-    rows = []
+    if not 1 <= holds <= len(cube.frames):
+        raise ValueError("invalid number of replay holds")
+    states, steps, depths, actions = [], [], [], []
     for line in file.read_text().splitlines():
         scramble, word = line.split("\t")
         st = cube.apply(scramble)
@@ -116,22 +121,44 @@ def replay(cube: Cube, file: Path, device: str) -> tuple[Tensor, Tensor, Tensor]
         moves = word.split()
         if len(moves) >= len(scramble.split()):
             continue
+        states.append(st)
         for i, name in enumerate(moves):
-            after = cube.apply(name, st)
-            here, _ = cube.start(st)
-            goal, _ = cube.start(after)
-            action = np.flatnonzero((here[cube.perm] == goal).all(1))
-            if len(action) != 1:
-                raise ValueError("ambiguous replay action")
-            rows.append((here, len(moves) - i, int(action[0])))
-            st = after
-    if not rows:
+            steps.append(len(states) - 1)
+            depths.append(len(moves) - i)
+            actions.append(cube.names.index(name))
+            st = cube.apply(name, st)
+            states.append(st)
+    if not steps:
         raise ValueError("no improved paths in replay")
-    states, depths, actions = zip(*rows)
+    raw = np.stack(states)
+    rows = np.arange(len(raw))
+    src = np.asarray(steps)
+    physical = np.asarray(actions)
+    inverse = np.argsort(cube.colors, axis=1)
+    examples, labels = [], []
+    for hold in range(holds):
+        # Apply the same spatial and colour change to both ends of each
+        # transition, then put the DBL corner back on its anchor.
+        held = inverse[hold].astype(np.uint8)[raw[:, cube.frames[hold]]]
+        fits = (held[:, cube.frames[:, ANCHOR]] == SOLVED[ANCHOR]).all(2)
+        if not (fits.sum(1) == 1).all():
+            raise ValueError("invalid replay anchor")
+        fix = fits.argmax(1)
+        canonical = held[rows[:, None], cube.frames[fix]]
+        frame = cube.compose[hold, fix[src]]
+        face = inverse[frame, physical // 3 % 6]
+        # Opposite wide turns differ only by a free change of hold.
+        action = np.where(physical < 18, face, 6 + face % 3) * 3 + physical % 3
+        here = canonical[src]
+        after = here[np.arange(len(src))[:, None], cube.perm[action]]
+        if not np.array_equal(after, canonical[src + 1]):
+            raise ValueError("incorrect replay action")
+        examples.append(here)
+        labels.append(action)
     return (
-        torch.tensor(np.stack(states), device=device),
-        torch.tensor(depths, device=device),
-        torch.tensor(actions, device=device),
+        torch.tensor(np.concatenate(examples), device=device),
+        torch.tensor(np.tile(depths, holds), device=device),
+        torch.tensor(np.concatenate(labels), device=device),
     )
 
 
@@ -149,7 +176,9 @@ def train(args: argparse.Namespace) -> None:
     args.out.mkdir(parents=True, exist_ok=True)
     cube = Cube(args.geometry)
     data = Walks(cube, device)
-    extra = replay(cube, args.replay, device) if args.replay else None
+    extra = (
+        replay(cube, args.replay, device, args.replay_holds) if args.replay else None
+    )
     net = Net(args.width, args.blocks).to(device)
     optim = torch.optim.AdamW(
         net.parameters(),
@@ -163,6 +192,11 @@ def train(args: argparse.Namespace) -> None:
         k: getattr(args, k)
         for k in ("width", "blocks", "batch", "chunk", "depth", "seed", "lr", "policy")
     }
+    if args.replay:
+        config.update(
+            replay_sha256=hashlib.sha256(args.replay.read_bytes()).hexdigest(),
+            replay_holds=args.replay_holds,
+        )
     if args.resume:
         ck = torch.load(args.resume, map_location="cpu", weights_only=True)
         if ck["config"] != config:
@@ -194,6 +228,7 @@ def train(args: argparse.Namespace) -> None:
         start=start,
         gpu=torch.cuda.get_device_name() if device == "cuda" else None,
         parameters=sum(p.numel() for p in net.parameters()),
+        replay_examples=len(extra[0]) if extra is not None else 0,
     )
     loss_buf = torch.zeros((), device=device)
     # Capture the fixed-shape update only. Walks, LR schedule, validation and
@@ -319,6 +354,7 @@ def main() -> None:
     p.add_argument("--lr", type=float, default=0.002)
     p.add_argument("--policy", type=float, default=0.15)
     p.add_argument("--replay", type=Path)
+    p.add_argument("--replay-holds", type=int, default=1, choices=range(1, 25))
     start = p.add_mutually_exclusive_group()
     start.add_argument("--resume", type=Path)
     start.add_argument("--init", type=Path)

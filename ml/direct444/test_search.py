@@ -106,6 +106,23 @@ class NetworkTest(unittest.TestCase):
             )
             np.testing.assert_array_equal(after[-1].numpy(), SOLVED)
             np.testing.assert_array_equal(after[:-1].numpy(), x[1:].numpy())
+            positions, steps, moves = replay(self.cube, file, "cpu", holds=24)
+            self.assertEqual(steps.tolist(), [3, 2, 1] * 24)
+            for h in range(24):
+                state = self.cube.apply("R R' Bw F2 D")
+                for j, name in enumerate(["D'", "F2", "Bw'"]):
+                    i = h * 3 + j
+                    np.testing.assert_array_equal(
+                        positions[i].numpy(), self.cube.start(state, h)[0]
+                    )
+                    state = self.cube.apply(name, state)
+                    np.testing.assert_array_equal(
+                        positions[i].numpy()[self.cube.perm[int(moves[i].item())]],
+                        self.cube.start(state, h)[0],
+                    )
+            for h in (0, 25):
+                with self.assertRaises(ValueError):
+                    replay(self.cube, file, "cpu", holds=h)
             file.write_text("R L2 D\tU\n")
             with self.assertRaises(ValueError):
                 replay(self.cube, file, "cpu")
