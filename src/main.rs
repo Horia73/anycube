@@ -1092,6 +1092,9 @@ fn params(args: &[String]) -> Params {
     if let Some(v) = num("--joint-nodes") {
         p.joint_nodes = v as i64 * 1_000_000;
     }
+    if let Some(v) = num("--target4") {
+        p.target4 = v;
+    }
     if let Some(v) = num("--far-g") {
         p.far_g = v as u8;
     }
