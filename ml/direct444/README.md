@@ -276,6 +276,64 @@ to a new host, copy `settings.json` and the completed round directories
 with their TSV and JSONL files. A different experiment needs a new output
 directory.
 
+## Continue incomplete paths in one 4×4×4 beam
+
+The hybrid experiment accepts many partial words of different lengths.
+Each word joins the beam at its actual depth. The network sees all 96
+stickers and can propose wide turns throughout. Only the starting paths
+come from the native solver. The example returns before its final 3×3×3
+search and verifies the reduction endpoints in the input frame.
+
+After preparing the verifier above, run these steps on the CPU host.
+
+```sh
+cargo build --locked --release --no-default-features --example prefix444
+target/release/anycube scrambles --size 4 --count 100 --length 100 --seed 4440812 > test.txt
+target/release/examples/prefix444 < test.txt > test.prefixes
+target/release/examples/prefix444 --wide < test.txt > test.wide
+```
+
+For CUDA training and evaluation, copy just the three test files,
+`target/direct444/geometry.json` and the scripts `cube.py`, `learn.py`,
+`search.py`, `hybrid.py` and `bridge.py` into one directory on the GPU
+host. The mixed training stream starts three quarters of its walks with
+14 to 24 outer moves. A wide turn follows if there is room. The other
+quarter use all 27 canonical actions from the first move. Training needs
+no scramble or solution files.
+
+```sh
+python learn.py --geometry geometry.json --out mixed --width 1024 --blocks 4 \
+  --batch 8192 --graph --steps 49152 --seed 771556 --lr 0.0019 --depth 24 \
+  --chunk 16 --every 4096 --outer-start 14 --centre-frame
+python bridge.py --model mixed/weights.npz --geometry geometry.json \
+  --inputs test.txt --prefixes test.prefixes --prefixes test.wide \
+  --width 65536 --trim 1 --out beam/test
+```
+
+Each prefix row begins with the original 96 facelets and then a tab per
+path. Repeating `--prefixes` takes the union. `--trim 1` removes the last
+move of every path before deduplication. Use `--trim 0` for intact endpoints
+or `--trim 0 --inverse` to search backwards from their uniform centres.
+Replay the answers with the independent verifier after copying
+`beam/test.jsonl` and `beam/test.tsv` back to the CPU host.
+
+```sh
+python ml/direct444/verify.py --dir beam --inputs test.txt --limit 100
+```
+
+For one position, the generator can run on demand. Here the smaller
+width is a CPU convenience. Omit `--anycube` to see the neural continuation
+alone. With it, the command tries normal mode and, if `--wide` is set,
+the wider native search too. It verifies all answers and prints the
+shortest. Prefix generation is repeated by the native calls.
+
+```sh
+python ml/direct444/bridge.py --model mixed/weights.npz \
+  --geometry target/direct444/geometry.json --device cpu --width 4096 \
+  --generator target/release/examples/prefix444 --wide \
+  --anycube target/release/anycube --scramble "$(head -n 1 test.txt)"
+```
+
 ## Certify a short solution
 
 For a candidate of length N up to 11 OBTM, a separate exhaustive check can
