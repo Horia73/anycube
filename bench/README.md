@@ -59,6 +59,9 @@ measure the effect of more training and wider beams. The
 [replay and hybrid study](direct444-hybrid.md) compares direct and
 normal solutions by scramble length, certifies short solutions and
 tests neural selection against random alternatives at equal call counts.
+The [model size and GPU comparison](direct444-pieces.md) measures direct
+search on 100 further 100-turn scrambles, including a 209 M model, and
+compares training cost on four types of GPU.
 
 ## Reproducing
 

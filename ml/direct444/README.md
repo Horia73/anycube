@@ -10,6 +10,9 @@ measures the cost of shorter solutions with the same weights on 100 further
 positions. The [replay and hybrid study](../../bench/direct444-hybrid.md)
 compares direct solutions on short and long inputs and tests whether the
 network can pick better extra attempts for normal mode.
+The [model size and GPU comparison](../../bench/direct444-pieces.md)
+tests larger networks with piece information on 100-turn scrambles
+and compares throughput on four GPUs using the same training job.
 
 ## Reproduce the input bundle
 
