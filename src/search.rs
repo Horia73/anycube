@@ -282,23 +282,30 @@ pub trait Problem: Sync {
 #[inline(always)]
 pub fn fetch(table: &[u8], index: usize) {
     debug_assert!(index < table.len());
+    fetch_ptr(table.as_ptr().wrapping_add(index));
+}
+
+/// Keep the pointer raw. A table entry may be an atomic that another
+/// worker is updating, so its bytes must not be borrowed as a slice.
+#[inline(always)]
+fn fetch_ptr(address: *const u8) {
     // A hint only: it reads nothing and cannot fault.
     #[cfg(target_arch = "aarch64")]
     unsafe {
-        std::arch::asm!("prfm pldl1keep, [{p}]", p = in(reg) table.as_ptr().wrapping_add(index), options(nostack, preserves_flags, readonly));
+        std::arch::asm!("prfm pldl1keep, [{p}]", p = in(reg) address, options(nostack, preserves_flags, readonly));
     }
     #[cfg(target_arch = "x86_64")]
     unsafe {
-        std::arch::x86_64::_mm_prefetch(table.as_ptr().wrapping_add(index) as *const i8, std::arch::x86_64::_MM_HINT_T0);
+        std::arch::x86_64::_mm_prefetch(address.cast(), std::arch::x86_64::_MM_HINT_T0);
     }
     #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
-    let _ = (table, index);
+    let _ = address;
 }
 
 /// `fetch` for an entry of a table of anything.
 #[inline(always)]
 pub fn fetch_at<T>(entry: &T) {
-    fetch(unsafe { std::slice::from_raw_parts(entry as *const T as *const u8, 1) }, 0);
+    fetch_ptr(std::ptr::from_ref(entry).cast());
 }
 
 /// States made and asked for (`Problem::prefetch`) before the first of them is scored.
