@@ -330,7 +330,8 @@ Add `--full` to include a native full-mode answer. The optional
 `--portfolio` performs four neural attempts in one process. It tries
 the inverse of each intact endpoint and a forward search with one
 move removed, at the requested width and then at four times that width.
-None of the four searches has access to a complete native answer.
+Add `--extra-holds 2` to try both directions at the initial width on two
+more rotations. No beam has access to a complete native answer.
 
 ```sh
 python ml/direct444/bridge.py --model mixed/weights.npz \

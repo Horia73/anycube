@@ -123,7 +123,14 @@ class BridgeTest(unittest.TestCase):
         inverse = CentreInverse(self.cube)
         frames = Frames(self.cube)
         args = argparse.Namespace(
-            portfolio=True, width=128, trim=1, budget=6, branch=12, hold=0, policy=0.25
+            portfolio=True,
+            width=128,
+            trim=1,
+            budget=6,
+            branch=12,
+            hold=0,
+            policy=0.25,
+            extra_holds=0,
         )
         search = Search(Finish(self.cube, 1), self.net, "cpu")
         rows = [facelets(state) + "\tRw'\tRw' L"]
@@ -139,3 +146,11 @@ class BridgeTest(unittest.TestCase):
             [inverse, None, inverse, None],
         )
         self.assertEqual(solve.call_args_list[1].kwargs["prefixes"], ["", "Rw'"])
+        args.hold, args.extra_holds = 23, 2
+        with patch.object(search, "solve", wraps=search.solve) as solve:
+            answer, _, _ = continue_paths(search, frames, state, rows, args, inverse)
+        self.assertEqual(answer, "Rw' F'")
+        self.assertEqual(
+            [c.args[4] for c in solve.call_args_list], [23, 23, 23, 23, 0, 0, 1, 1]
+        )
+        self.assertTrue(all(c.args[1] == 128 for c in solve.call_args_list[4:]))

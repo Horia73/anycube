@@ -73,19 +73,23 @@ def continue_paths(
     inverse: CentreInverse | None,
 ) -> tuple[str | None, int, int]:
     """Run independent searches. An earlier answer never changes a later beam."""
-    plan = [(args.width, args.trim, inverse)]
+    plan = [(args.width, args.trim, inverse, args.hold)]
     if args.portfolio:
         if inverse is None:
             raise ValueError("the portfolio needs an inverse transform")
+        widths = [(args.width, args.hold), (4 * args.width, args.hold)]
+        widths.extend(
+            (args.width, (args.hold + i) % 24) for i in range(1, args.extra_holds + 1)
+        )
         plan = [
-            (width, trim, transform)
-            for width in (args.width, 4 * args.width)
+            (width, trim, transform, hold)
+            for width, hold in widths
             for trim, transform in ((0, inverse), (1, None))
         ]
     paths: dict[int, list[str]] = {}
     best = None
     scored = 0
-    for width, trim, transform in plan:
+    for width, trim, transform, hold in plan:
         if trim not in paths:
             paths[trim] = collect(state, rows, trim)
         word, count = search.solve(
@@ -93,7 +97,7 @@ def continue_paths(
             width,
             args.budget,
             args.branch,
-            args.hold,
+            hold,
             args.policy,
             True,
             prefixes=paths[trim],
@@ -208,6 +212,13 @@ def main() -> None:
         help="try intact inverse and trimmed forward paths at width W and 4W",
     )
     p.add_argument(
+        "--extra-holds",
+        type=int,
+        default=0,
+        choices=range(24),
+        help="extend the portfolio by trying both directions at W on further rotations",
+    )
+    p.add_argument(
         "--anycube",
         type=Path,
         help="also try native solutions on one input and keep the shortest",
@@ -239,6 +250,8 @@ def main() -> None:
         p.error("--full requires --anycube")
     if args.portfolio and (args.inverse or args.trim != 1):
         p.error("--portfolio sets its own directions and trims")
+    if args.extra_holds and not args.portfolio:
+        p.error("--extra-holds requires --portfolio")
     if not args.prefixes and not args.generator:
         p.error("specify --prefixes or --generator")
     if args.wide and not args.generator:
