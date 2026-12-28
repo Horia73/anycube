@@ -236,6 +236,11 @@ impl Big2 {
         (self.data[idx >> 2] >> ((idx & 3) * 2)) & 3
     }
 
+    #[inline(always)]
+    pub(crate) fn prefetch(&self, idx: usize) {
+        crate::search::fetch(&self.data, idx >> 2);
+    }
+
     fn generate(&self, t: &T3) -> Vec<u8> {
         let n = self.len();
         let bytes: Vec<AtomicU8> = {

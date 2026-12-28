@@ -66,18 +66,24 @@ impl<'a> Opt3<'a> {
     }
 
     /// One move from a node, without pruning.
+    #[inline(always)]
+    fn step(&self, st: &[u16; 3], axis: usize, m: u8) -> ([u16; 3], usize) {
+        let mm = self.axis_move[axis][m as usize] as usize;
+        let c = [
+            self.t.twist_mv[st[0] as usize][mm],
+            self.t.flip_mv[st[1] as usize][mm],
+            self.big.ss_mv[st[2] as usize][mm],
+        ];
+        let index = self.big.index(c[0] as usize, c[1] as usize, c[2] as usize);
+        (c, index)
+    }
+
     fn child(&self, st: &[[u16; 3]; 3], d: &[u8; 3], m: u8) -> ([[u16; 3]; 3], [u8; 3]) {
         let mut nst = [[0u16; 3]; 3];
         let mut nd = [0u8; 3];
         for a in 0..3 {
-            let mm = self.axis_move[a][m as usize] as usize;
-            let c = [
-                self.t.twist_mv[st[a][0] as usize][mm],
-                self.t.flip_mv[st[a][1] as usize][mm],
-                self.big.ss_mv[st[a][2] as usize][mm],
-            ];
-            let v = self.big.get(self.big.index(c[0] as usize, c[1] as usize, c[2] as usize));
-            nd[a] = d[a] + (v + 3 - (d[a] + 2) % 3) % 3 - 1;
+            let (c, index) = self.step(&st[a], a, m);
+            nd[a] = neighbour(d[a], self.big.get(index));
             nst[a] = c;
         }
         (nst, nd)
@@ -95,6 +101,9 @@ impl<'a> Opt3<'a> {
         let budget = AtomicI64::new(i64::MAX);
         let mut lower = root.lower_bound().max(1);
         for len in lower..known {
+            if Instant::now() >= deadline {
+                break;
+            }
             // Split the search two moves deep; the first piece to find a solution stops the rest.
             let mut jobs = Vec::new();
             for m1 in 0..18u8 {
@@ -214,26 +223,46 @@ fn bound(d: &[u8; 3]) -> usize {
     }
 }
 
+// A neighbour is at distance d-1, d or d+1. The table says which, modulo 3.
+#[inline(always)]
+fn neighbour(d: u8, value: u8) -> u8 {
+    d + (value + 3 - (d + 2) % 3) % 3 - 1
+}
+
 impl Ctx<'_> {
     fn dfs(&mut self, st: &[[u16; 3]; 3], d: &[u8; 3], rem: usize, last: u8, depth: usize) -> bool {
-        let (t, big) = (self.o.t, self.o.big);
+        let big = self.o.big;
         let limit = (rem - 1) as u8;
-        'moves: for m in 0..18u8 {
+        // The largest distance rejects the most moves. Overlap its
+        // independent reads, then pay for the other axes only on hits.
+        let mut axes = [0, 1, 2];
+        if d[axes[0]] < d[axes[1]] { axes.swap(0, 1); }
+        if d[axes[1]] < d[axes[2]] { axes.swap(1, 2); }
+        if d[axes[0]] < d[axes[1]] { axes.swap(0, 1); }
+        let first = axes[0];
+        let mut children = [(0u8, [0u16; 3], 0usize); 18];
+        let mut count = 0;
+        for m in 0..18u8 {
             if last != 255 && skip_move(last, m) {
+                continue;
+            }
+            let (c, index) = self.o.step(&st[first], first, m);
+            big.prefetch(index);
+            children[count] = (m, c, index);
+            count += 1;
+        }
+        'moves: for &(m, c, index) in &children[..count] {
+            let distance = neighbour(d[first], big.get(index));
+            if distance > limit {
                 continue;
             }
             let mut nst = [[0u16; 3]; 3];
             let mut nd = [0u8; 3];
-            for a in 0..3 {
-                let mm = self.o.axis_move[a][m as usize] as usize;
-                let c = [
-                    t.twist_mv[st[a][0] as usize][mm],
-                    t.flip_mv[st[a][1] as usize][mm],
-                    big.ss_mv[st[a][2] as usize][mm],
-                ];
-                // The neighbour is at distance d-1, d or d+1; the table says which, modulo 3.
-                let v = big.get(big.index(c[0] as usize, c[1] as usize, c[2] as usize));
-                nd[a] = d[a] + (v + 3 - (d[a] + 2) % 3) % 3 - 1;
+            nst[first] = c;
+            nd[first] = distance;
+            for a in [axes[1], axes[2]] {
+                let (c, index) = self.o.step(&st[a], a, m);
+                nd[a] = neighbour(d[a], big.get(index));
                 if nd[a] > limit {
                     continue 'moves;
                 }
@@ -283,6 +312,17 @@ mod tests {
     use crate::cube::{parse_moves, Cube};
 
     #[test]
+    fn distance_modulo_three_recovers_each_neighbour() {
+        for d in 1u8..=20 {
+            for next in d - 1..=d + 1 {
+                assert_eq!(neighbour(d, next % 3), next);
+            }
+        }
+        assert_eq!(neighbour(0, 0), 0);
+        assert_eq!(neighbour(0, 1), 1);
+    }
+
+    #[test]
     #[ignore = "needs the 1.7 GB slice table"]
     fn finds_optimal_solutions() {
         let t = T3::new();
@@ -318,6 +358,9 @@ mod tests {
         for (scr, opt) in [("R U R' U'", 4), ("F R U' B2 L D F' R2 U B D2", 11)] {
             let cube = Cube::from_moves(&parse_moves(scr).unwrap());
             let root = o.prepare(&C3::from_cube(&cube).unwrap());
+            let expired = o.solve_optimal(&root, Instant::now(), opt + 2);
+            assert!(expired.solution.is_none());
+            assert_eq!(expired.proven_lower_bound, root.lower_bound().max(1));
             let found = o.solve_optimal(&root, far, opt + 2);
             assert_eq!(found.solution.map(|s| s.len()), Some(opt), "{}", scr);
             let proven = o.solve_optimal(&root, far, opt);

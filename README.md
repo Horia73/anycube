@@ -300,6 +300,13 @@ other people's. Thank you to:
 - **[Herbert Kociemba](https://kociemba.org)**, for the
   [two-phase algorithm](https://kociemba.org/cube.htm). It solves the 3x3x3
   here and finishes every larger cube.
+- **[Arhan Chaudhary](https://github.com/ArhanChaudhary)**, for
+  [egg-solver](https://github.com/ArhanChaudhary/egg-solver). Its optimal
+  3x3x3 search and overlapping table lookups inspired the work on our
+  exact search. Both solvers were measured on the same positions.
+- **[juanAntonio14406](https://github.com/juanAntonio14406)**, for the
+  [Zuko experiments and public 4x4x4 test set](https://github.com/juanAntonio14406/zuko-4x4x4-solver)
+  and the idea of testing eight-move suffixes in the reduction search.
 - **[Chen Shuang](https://github.com/cs0x7f)**, for
   [TPR](https://github.com/cs0x7f/TPR-4x4x4-Solver) (itself based on Tsai's
   8-step method) and [cube555](https://github.com/cs0x7f/cube555). The 4x4x4
