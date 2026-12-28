@@ -74,6 +74,7 @@ class Search:
         branch: int = 27,
         hold: int = 0,
         policy: float = 0.25,
+        parent_value: bool = False,
     ) -> tuple[str | None, int]:
         """Only the state enters the search. No scramble, baseline or phase information."""
         cube = self.cube
@@ -103,9 +104,8 @@ class Search:
             else:
                 # Take all moves by default. In narrow searches the policy can
                 # propose a limited number per parent to reduce inference cost.
-                logits = torch.cat(
-                    [self.predict(x)[1] for x in states.split(self.chunk)]
-                )
+                predictions = [self.predict(x) for x in states.split(self.chunk)]
+                logits = torch.cat([p for _, p in predictions])
                 probs = logits.log_softmax(1).masked_fill(~valid, -torch.inf)
                 if branch < 27:
                     top, choices = probs.topk(branch, dim=1)
@@ -117,14 +117,20 @@ class Search:
                         ids = ids[top.flatten().isfinite()]
                 else:
                     ids = valid.flatten().nonzero().flatten()
-                scores = []
-                for idx in ids.split(self.chunk):
-                    children = states[(idx // 27)[:, None], self.perm[idx % 27]]
-                    value, _ = self.predict(children)
-                    scores.append(value - policy * probs.flatten()[idx])
-                if not scores:
+                if not len(ids):
                     break
-                values = torch.cat(scores)
+                if parent_value:
+                    # Use the distance and move logits from one evaluation per
+                    # parent. Only the shortlisted children need materializing.
+                    parent = torch.cat([v for v, _ in predictions])
+                    values = parent[ids // 27] - policy * probs.flatten()[ids]
+                else:
+                    scores = []
+                    for idx in ids.split(self.chunk):
+                        children = states[(idx // 27)[:, None], self.perm[idx % 27]]
+                        value, _ = self.predict(children)
+                        scores.append(value - policy * probs.flatten()[idx])
+                    values = torch.cat(scores)
                 if not bool(values.isfinite().all()):
                     raise FloatingPointError("non-finite scores in search")
                 looked += len(ids)
@@ -186,7 +192,7 @@ def across_holds(
         if limit < 0:
             break
         word, seen = search.solve(
-            state, args.width, limit, args.branch, hold, args.policy
+            state, args.width, limit, args.branch, hold, args.policy, args.parent_value
         )
         evaluated += seen
         if word is not None:
@@ -325,6 +331,11 @@ def main() -> None:
     }.items():
         p.add_argument("--" + key, type=int, default=default)
     p.add_argument("--policy", type=float, default=0.25)
+    p.add_argument(
+        "--parent-value",
+        action="store_true",
+        help="rank moves by the current state's distance and move probabilities",
+    )
     torch.set_num_threads(3)
     run(p.parse_args())
 

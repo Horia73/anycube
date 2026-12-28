@@ -118,6 +118,13 @@ canonical moves. Smaller limits shortlist the likeliest moves per parent
 once a level becomes too large. `--holds` tries different orientations with
 colour relabelling and tightens the budget after a hit.
 
+With `--parent-value`, moves are ranked from the current state's predicted
+distance and the policy's log probabilities. This skips the network pass
+over the proposed children. Moves with the same parent compete on policy
+alone. A wider beam can spend the saved compute on more distinct states.
+The default still estimates each child's distance. In both modes
+`evaluated` counts scored moves, not network forward passes.
+
 The search prunes repeated fingerprints. A collision could discard a path.
 The final table indexes all 5,303,422 canonical words through five moves,
 including equivalent words. Every table hit is checked against the actual

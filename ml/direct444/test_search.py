@@ -77,6 +77,24 @@ class NetworkTest(unittest.TestCase):
             )
             self.assertGreater(looked, 0)
 
+    def test_parent_value(self) -> None:
+        net = Net(16, 1)
+        search = Search(Finish(self.cube, 0), net, "cpu")
+        # At a width of 26, the root must be scored. The second layer is
+        # also scored and has one parent for each retained first turn.
+        state = self.cube.apply("Fw B D' Uw2 L U2")
+        with patch.object(search, "predict", wraps=search.predict) as predict:
+            _, candidates = search.solve(state, 26, 2, parent_value=True)
+            self.assertEqual([len(c.args[0]) for c in predict.call_args_list], [1, 26])
+            self.assertGreater(candidates, 27)
+        # Exact endings and replay must still work when pruning with this mode.
+        with torch.no_grad():
+            net.head.weight.zero_()
+            net.head.bias.zero_()
+            net.head.bias[1 + self.cube.names.index("U'")] = 10
+        answer, _ = search.solve(self.cube.apply("U"), 1, 1, parent_value=True)
+        self.assertEqual(answer, "U'")
+
     def test_replay(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             file = Path(tmp) / "train.tsv"
