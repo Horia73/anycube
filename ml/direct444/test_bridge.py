@@ -1,9 +1,11 @@
 """Prefix search, including paths entering the beam at different depths."""
 
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 
 import torch
-from bridge import collect
+from bridge import collect, compare
 from cube import Cube, Finish
 from hybrid import facelets
 from learn import Net
@@ -63,3 +65,19 @@ class BridgeTest(unittest.TestCase):
         state = self.cube.apply("D R Uw")
         word, _ = search.solve(state, 1, 3, prefixes=["U", "Uw' R' D'"])
         self.assertEqual(word, "Uw' R' D'")
+
+    @patch("bridge.subprocess.check_output")
+    def test_compare_verified_answers(self, solve) -> None:
+        s = self.cube.apply("F Rw")
+        binary = Path("anycube")
+        best, long = "Rw' F'", "Rw' R R' F'"
+        solve.side_effect = [long, best, long, best, "F"]
+        self.assertEqual(compare(self.cube, s, long, binary, True), best)
+        self.assertIn("--joint-nodes", solve.call_args.args[0])
+        self.assertEqual(compare(self.cube, s, best, binary, False), best)
+        self.assertEqual(compare(self.cube, s, None, binary, False), best)
+        self.assertEqual(compare(self.cube, s, best, None, False), best)
+        with self.assertRaises(ValueError):
+            compare(self.cube, s, best, binary, False)
+        with self.assertRaises(SystemExit):
+            compare(self.cube, s, None, None, False)

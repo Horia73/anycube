@@ -10,7 +10,7 @@ from statistics import mean
 
 import numpy as np
 import torch
-from cube import Cube, Finish
+from cube import SOLVED, Cube, Finish
 from hybrid import Frames, facelets
 from learn import Net
 from search import Search, input_state
@@ -32,6 +32,29 @@ def collect(state: np.ndarray, rows: list[str], trim: int) -> list[str]:
     return list(words)
 
 
+def compare(
+    cube: Cube, state: np.ndarray, word: str | None, binary: Path | None, wide: bool
+) -> str:
+    """Keep the shortest verified answer. Native calls never seed the beam."""
+    answers = {}
+    if binary:
+        command = [str(binary), "solve", "--state", facelets(state), "--mode", "normal"]
+        answers["normal"] = subprocess.check_output(command, text=True).strip()
+        if wide:
+            flags = ["--n2", "50000", "--k3", "50000", "--joint-nodes", "120"]
+            answers["wider"] = subprocess.check_output(
+                command + flags, text=True
+            ).strip()
+    if word is not None:
+        answers["beam"] = word
+    if not answers:
+        raise SystemExit("No solution within the beam budget.")
+    for label, answer in answers.items():
+        cube.verify(state, answer)
+        print(f"{label} {len(answer.split())} OBTM", file=sys.stderr)
+    return min(answers.values(), key=lambda s: len(s.split()))
+
+
 def run(args: argparse.Namespace) -> None:
     torch.set_num_threads(3)
     cube = Cube(args.geometry)
@@ -44,6 +67,9 @@ def run(args: argparse.Namespace) -> None:
     else:
         raw = [""]
         states = [input_state(args, cube)]
+        if np.array_equal(cube.start(states[0])[0], SOLVED):
+            print()
+            return
     pools = [p.read_text().splitlines() for p in args.prefixes]
     if args.generator:
         source = "".join(facelets(s) + "\n" for s in states)
@@ -95,9 +121,7 @@ def run(args: argparse.Namespace) -> None:
         records.append(rec)
         print(i, len(starts), length, elapsed, file=sys.stderr, flush=True)
     if not args.inputs:
-        if word is None:
-            raise SystemExit("No solution within the beam budget.")
-        print(word)
+        print(compare(cube, states[0], word, args.anycube, args.wide))
         return
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.with_suffix(".tsv").write_text("".join(words))
@@ -132,6 +156,11 @@ def main() -> None:
     )
     p.add_argument("--wide", action="store_true", help="also generate the larger pool")
     p.add_argument(
+        "--anycube",
+        type=Path,
+        help="also try native solutions on one input and keep the shortest",
+    )
+    p.add_argument(
         "--trim", type=int, default=1, help="discard the last N moves of each prefix"
     )
     p.add_argument("--limit", type=int)
@@ -147,6 +176,8 @@ def main() -> None:
     args = p.parse_args()
     if bool(args.out) != bool(args.inputs):
         p.error("--inputs and --out are required together")
+    if args.inputs and args.anycube:
+        p.error("--anycube is only available for --scramble or --state")
     if not args.prefixes and not args.generator:
         p.error("specify --prefixes or --generator")
     if args.wide and not args.generator:
