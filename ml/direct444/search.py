@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import math
 import subprocess
 import sys
 import time
@@ -10,7 +11,7 @@ from statistics import mean
 
 import numpy as np
 import torch
-from cube import ALLOWED, ANCHOR, WEIGHTS, CentreInverse, Cube, Finish
+from cube import ALLOWED, ANCHOR, INVERSE, WEIGHTS, CentreInverse, Cube, Finish
 from learn import Net
 from torch import Tensor
 
@@ -37,12 +38,17 @@ class Search:
         others: tuple[Net, ...] = (),
         *,
         history: float = 0.0,
+        reversal: float = 0.0,
         mirror: bool = False,
         cache: bool = False,
     ):
         if not 0 <= history <= 1:
             raise ValueError("history must be in [0, 1]")
         self.history = history
+        if not math.isfinite(reversal) or reversal < 0:
+            raise ValueError("reversal must be finite and nonnegative")
+        self.reversal = reversal
+        self.undo = torch.as_tensor(np.append(INVERSE, 0), device=device)
         self.cache = cache
         self.mirror = mirror
         if mirror:
@@ -91,6 +97,14 @@ class Search:
     def hashes(self, states: Tensor) -> Tensor:
         return (states * self.weights).sum(1)
 
+    def reversal_penalty(self, log_probs: Tensor, last: Tensor) -> Tensor:
+        """Score the incoming edge before masking the move that undoes it."""
+        undo = self.undo[last]
+        back = log_probs.gather(1, undo[:, None]).squeeze(1)
+        # A fresh root has no incoming edge. Ignore predictions weaker
+        # than a uniform guess, even if the network is overconfident.
+        return (back + math.log(27)).clamp_min(0).masked_fill(last == 27, 0)
+
     @staticmethod
     def contains(ordered: Tensor, values: Tensor) -> Tensor:
         return (
@@ -121,8 +135,8 @@ class Search:
         inverse: CentreInverse | None = None,
     ) -> tuple[str | None, int]:
         """Search from stickers alone, or resume incomplete words at their true depths."""
-        if self.history and not parent_value:
-            raise ValueError("history requires parent scoring")
+        if (self.history or self.reversal) and not parent_value:
+            raise ValueError("history and reversal require parent scoring")
         cube = self.cube
         starts: dict[int, list[str]] = {}
         for word in [""] if prefixes is None else dict.fromkeys(prefixes):
@@ -210,7 +224,8 @@ class Search:
                 # propose a limited number per parent to reduce inference cost.
                 predictions = [self.predict(x) for x in states.split(self.chunk)]
                 logits = torch.cat([p for _, p in predictions])
-                probs = logits.log_softmax(1).masked_fill(~valid, -torch.inf)
+                log_probs = logits.log_softmax(1)
+                probs = log_probs.masked_fill(~valid, -torch.inf)
                 if branch < 27:
                     top, choices = probs.topk(branch, dim=1)
                     ids = (
@@ -227,13 +242,16 @@ class Search:
                     # Use the distance and move logits from one evaluation per
                     # parent. Only the shortlisted children need materializing.
                     parent = torch.cat([v for v, _ in predictions])
-                    if self.history:
+                    if self.history or self.reversal:
                         # The unpruned initial levels carry no policy penalty.
                         costs = (
                             -probs
                             if penalties is None
                             else self.history * penalties[:, None] - probs
                         )
+                        if self.reversal:
+                            back = self.reversal_penalty(log_probs, last)
+                            costs = costs + self.reversal * back[:, None]
                         values = parent[ids // 27] + policy * costs.flatten()[ids]
                     else:
                         values = parent[ids // 27] - policy * probs.flatten()[ids]
@@ -286,8 +304,8 @@ class Search:
 
 
 def run(args: argparse.Namespace) -> None:
-    if args.history and not args.parent_value:
-        raise ValueError("--history requires --parent-value")
+    if (args.history or args.reversal) and not args.parent_value:
+        raise ValueError("--history and --reversal require --parent-value")
     if (
         min(args.width, args.branch, args.holds, args.limit) < 1
         or args.holds > 24
@@ -302,6 +320,7 @@ def run(args: argparse.Namespace) -> None:
         args.device,
         tuple(Net.load(file, args.device, cube) for file in args.ensemble),
         history=args.history,
+        reversal=args.reversal,
         mirror=args.mirror,
         cache=args.cache,
     )
@@ -479,6 +498,12 @@ def main() -> None:
     }.items():
         p.add_argument("--" + key, type=int, default=default)
     p.add_argument("--policy", type=float, default=0.25)
+    p.add_argument(
+        "--reversal",
+        type=float,
+        default=0.0,
+        help="penalize states where the policy prefers undoing the last move",
+    )
     p.add_argument(
         "--history",
         type=float,

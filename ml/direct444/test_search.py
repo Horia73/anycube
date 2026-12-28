@@ -33,6 +33,27 @@ class NetworkTest(unittest.TestCase):
         self.assertEqual(distance_loss(estimates, labels, 2).item(), 0.75)
         self.assertEqual(distance_loss(estimates, labels, 4).item(), 0.5)
 
+    def test_reversal_before_move_mask(self) -> None:
+        table = Finish(self.cube, 2)
+        net = Net(16, 1)
+        beam = Search(table, net, "cpu", reversal=1, history=0.65)
+        logits = torch.zeros((4, 27))
+        logits[0, 2] = logits[1, 2] = logits[3, 0] = 5
+        costs = beam.reversal_penalty(
+            logits.log_softmax(1), torch.tensor([0, 2, 1, 27])
+        )
+        self.assertGreater(float(costs[0]), 3)
+        torch.testing.assert_close(costs[1:], torch.zeros(3))
+        self.assertFalse(ALLOWED[0, 2])
+        with self.assertRaises(ValueError):
+            Search(table, net, "cpu", reversal=-1)
+        with self.assertRaises(ValueError):
+            beam.solve(SOLVED, 64, 5)
+        scramble = "Uw B R2"
+        word, _ = beam.solve(self.cube.apply(scramble), 64, 5, parent_value=True)
+        assert word is not None
+        rust_verify([(scramble, word)])
+
     def test_inverses_on_walks(self) -> None:
         data = Walks(self.cube, "cpu")
         x, d, m = data.draw(100, 14, 124)
