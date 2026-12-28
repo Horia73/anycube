@@ -1,4 +1,4 @@
-"""Paired default-mode solves, using cached tables and the baseline sticker verifier.
+"""Paired solves, using cached tables and the baseline sticker verifier.
 
 Each size uses 50 * size turns per scramble, with --seed plus the size.
 Timing excludes loading the solver. Each pair is recorded after both words
@@ -9,6 +9,7 @@ turns and elapsed time within each size. Negative means an improvement.
 Example
     python3 bench/compare-sizes.py old/anycube target/release/anycube results.tsv 4:48 6:20 7:20 8:8 9:6 10:4 13:2
     python3 bench/compare-sizes.py anycube anycube widths.tsv --old-beam 100000 --new-beam 50000 8:8 9:6
+    python3 bench/compare-sizes.py old/anycube new/anycube fast.tsv --mode fast --alternate-sizes 11:1 12:1 13:1
 """
 import argparse
 import csv
@@ -22,9 +23,11 @@ def output(*args):
     return subprocess.run(args, text=True, check=True, stdout=subprocess.PIPE).stdout
 
 
-def measure(binary, size, src, dest, beam):
+def measure(binary, size, src, dest, beam, mode):
     command = {4: "bench", 5: "bench5", 6: "bench6", 7: "bench7"}.get(size, "benchn")
     flags = ["--size", str(size)] if command == "benchn" else []
+    if mode is not None:
+        flags.extend(["--mode", mode])
     if beam is not None:
         flags.extend(["--beam", str(beam)])
     dest.unlink(missing_ok=True)
@@ -44,7 +47,7 @@ def measure(binary, size, src, dest, beam):
     return rows
 
 
-def compare(args, size, count, tmp, out):
+def compare(args, size, count, tmp, out, new_first):
     if size < 4 or count < 1:
         raise ValueError("Expected size >= 4 and count >= 1")
     beams = {"old": args.old_beam, "new": args.new_beam}
@@ -59,19 +62,24 @@ def compare(args, size, count, tmp, out):
     if len(scrambles) != requested:
         raise ValueError("Missing scrambles")
     src, dest = tmp / "batch.txt", tmp / "solutions.tsv"
+    first = ["new", "old"] if new_first else ["old", "new"]
+
+    def run(key):
+        return measure(getattr(args, key), size, src, dest, beams[key], args.mode)
+
     if args.warm_up:
         # Keep all measured scramble indices stable when warming up.
         src.write_text(scrambles.pop() + "\n")
-        for key in ("old", "new"):
-            if len(measure(getattr(args, key), size, src, dest, beams[key])) != 1:
+        for key in first:
+            if len(run(key)) != 1:
                 raise ValueError(f"Missing warm-up result for {key}")
     data = []
     batch = 4 if size < 8 else 2 if size < 10 else 1
     for start in range(0, count, batch):
         lines = scrambles[start:start + batch]
         src.write_text("\n".join(lines) + "\n")
-        order = ["old", "new"] if start // batch % 2 == 0 else ["new", "old"]
-        results = {k: measure(getattr(args, k), size, src, dest, beams[k]) for k in order}
+        order = first if start // batch % 2 == 0 else first[::-1]
+        results = {k: run(k) for k in order}
         replay = []
         for rows in results.values():
             if len(rows) != len(lines):
@@ -102,6 +110,8 @@ def main():
     parser.add_argument("output", type=Path)
     parser.add_argument("sizes", nargs="+", metavar="N:COUNT")
     parser.add_argument("--seed", type=int, default=8542200)
+    parser.add_argument("--mode", choices=["fast", "normal"], help="Pass the same mode to both binaries")
+    parser.add_argument("--alternate-sizes", action="store_true", help="Start every other size with the new binary")
     parser.add_argument("--old-beam", type=int, help="Override the baseline staging beam for sizes >= 8")
     parser.add_argument("--new-beam", type=int, help="Override the candidate staging beam for sizes >= 8")
     parser.add_argument("--warm-up", action="store_true", help="Solve one extra scramble per binary before timing each size")
@@ -110,9 +120,9 @@ def main():
     with tempfile.TemporaryDirectory() as tmp, args.output.open("x", newline="", buffering=1) as stream:
         out = csv.writer(stream, delimiter="\t", lineterminator="\n")
         out.writerow(["size", "seed", "case", "first", "old_moves", "new_moves", "old_ms", "new_ms"])
-        for spec in args.sizes:
+        for index, spec in enumerate(args.sizes):
             size, count = map(int, spec.split(":"))
-            compare(args, size, count, Path(tmp), out)
+            compare(args, size, count, Path(tmp), out, args.alternate_sizes and index % 2 == 1)
 
 
 if __name__ == "__main__":
