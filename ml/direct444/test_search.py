@@ -10,7 +10,7 @@ import numpy as np
 import torch
 from cube import ALLOWED, SOLVED, Cube, Finish
 from learn import Net, Relations, Walks, distance_loss, replay, train
-from search import Search
+from search import Search, mirror_view
 from test_cube import GEOMETRY, rust_verify
 
 
@@ -111,6 +111,22 @@ class NetworkTest(unittest.TestCase):
         with torch.no_grad():
             for a, b, y in zip(models[0](x), models[1](x), search.predict(x)):
                 torch.testing.assert_close(y, (a + b) * 0.5)
+
+    def test_reflection(self) -> None:
+        cube = self.cube
+        src, colors, moves = mirror_view(cube)
+        np.testing.assert_array_equal(src[src], np.arange(96))
+        np.testing.assert_array_equal(moves[moves], np.arange(27))
+        np.testing.assert_array_equal(colors[SOLVED[src]], SOLVED)
+        np.testing.assert_array_equal(cube.perm[:, src], src[cube.perm[moves]])
+        net = Net(32, 1, cube).eval()
+        search = Search(Finish(cube, 0), net, "cpu", mirror=True)
+        states = torch.from_numpy(SOLVED[cube.perm])
+        with torch.no_grad():
+            a, p = search.predict(states)
+            b, q = search.predict(states[moves])
+            torch.testing.assert_close(a, b)
+            torch.testing.assert_close(p, q[:, moves])
 
     def test_expand_width_and_depth(self) -> None:
         states = torch.from_numpy(SOLVED[self.cube.raw])

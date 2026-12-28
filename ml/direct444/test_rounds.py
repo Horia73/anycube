@@ -172,6 +172,11 @@ class RoundTest(unittest.TestCase):
                 self.assertRaisesRegex(ValueError, "different experiment"),
             ):
                 sweep(search, data, out, plan, 4, "test")
+            with (
+                patch.object(search, "mirror", True),
+                self.assertRaisesRegex(ValueError, "different experiment"),
+            ):
+                sweep(search, data, out, plan, 4, "test")
             records = out / "02/short.jsonl"
             lines = records.read_text().splitlines()
             first = json.loads(lines[0])

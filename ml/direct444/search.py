@@ -10,9 +10,22 @@ from statistics import mean
 
 import numpy as np
 import torch
-from cube import ALLOWED, WEIGHTS, Cube, Finish
+from cube import ALLOWED, ANCHOR, WEIGHTS, Cube, Finish
 from learn import Net
 from torch import Tensor
+
+
+def mirror_view(cube: Cube) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Reflect about a plane preserving the fixed corner, including move powers."""
+    flip = np.arange(96).reshape(6, 4, 4)[[0, 4, 2, 3, 1, 5], :, ::-1].ravel()
+    src = next(s for s in flip[cube.frames] if set(s[ANCHOR]) == set(ANCHOR))
+    colors = np.argsort(src[::16] // 16)
+    inverse = np.argsort(src)
+    # Reflecting a move's result must equal moving the reflected input.
+    by_perm = {p.tobytes(): i for i, p in enumerate(cube.perm)}
+    mapped = inverse[cube.perm[:, src]].astype(np.uint8)
+    actions = np.array([by_perm[row.tobytes()] for row in mapped])
+    return src, colors, actions
 
 
 class Search:
@@ -24,10 +37,17 @@ class Search:
         others: tuple[Net, ...] = (),
         *,
         history: float = 0.0,
+        mirror: bool = False,
     ):
         if not 0 <= history <= 1:
             raise ValueError("history must be in [0, 1]")
         self.history = history
+        self.mirror = mirror
+        if mirror:
+            self.view, self.rename, self.actions = (
+                torch.as_tensor(a, dtype=torch.long, device=device)
+                for a in mirror_view(table.cube)
+            )
         self.table = table
         self.cube = table.cube
         self.models = [model.eval() for model in (net, *others)]
@@ -47,6 +67,16 @@ class Search:
                 model.eye = model.eye.bfloat16()
 
     def predict(self, states: Tensor) -> tuple[Tensor, Tensor]:
+        value, logits = self._predict(states)
+        if self.mirror:
+            reflected = self.rename[states.index_select(1, self.view).long()]
+            other, policy = self._predict(reflected)
+            return (value + other) / 2, (
+                logits + policy.index_select(1, self.actions)
+            ) / 2
+        return value, logits
+
+    def _predict(self, states: Tensor) -> tuple[Tensor, Tensor]:
         value, logits = self.models[0](states)
         if len(self.models) == 1:
             return value, logits
@@ -197,6 +227,7 @@ def run(args: argparse.Namespace) -> None:
         args.device,
         tuple(Net.load(file, args.device, cube) for file in args.ensemble),
         history=args.history,
+        mirror=args.mirror,
     )
     if args.inputs is None:
         solve_one(args, search)
@@ -328,6 +359,11 @@ def evaluate(args: argparse.Namespace, search: Search, source: Path, out: Path) 
 
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument(
+        "--mirror",
+        action="store_true",
+        help="average predictions with the reflected state",
+    )
     p.add_argument(
         "--ensemble",
         type=Path,

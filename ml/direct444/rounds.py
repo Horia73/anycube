@@ -118,6 +118,8 @@ def sweep(
     }
     if search.history:
         metadata["history"] = search.history
+    if search.mirror:
+        metadata["mirror"] = True
     if first_hit:
         metadata["first_hit"] = True
     manifest = out / "settings.json"
@@ -224,6 +226,11 @@ def main() -> None:
     )
     p.add_argument("--radius", type=int, default=5)
     p.add_argument(
+        "--mirror",
+        action="store_true",
+        help="average predictions with the reflected state",
+    )
+    p.add_argument(
         "--history",
         type=float,
         default=0.0,
@@ -243,6 +250,7 @@ def main() -> None:
         Net.load(args.model, args.device, table.cube),
         args.device,
         history=args.history,
+        mirror=args.mirror,
     )
     if args.inputs is None:
         single(
