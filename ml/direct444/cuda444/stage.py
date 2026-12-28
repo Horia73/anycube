@@ -10,7 +10,6 @@ from finish import WINGS
 
 U = np.uint32
 CT = (16 * np.array([0, 3, 2, 5, 1, 4])[:, None] + [5, 6, 10, 9]).ravel()
-SIZE = 1 << 26
 CAP = 122_000_000
 LIM = 90_000_000
 
@@ -82,7 +81,7 @@ def decode(w, d):
     for k in range((d + 5) // 6):
         x = w[:, k].copy()
         if k == 2:
-            x &= 1023
+            x &= 1048575 if d == 16 else 32767 if d == 15 else 1023
         for i in reversed(range(k * 6, min(k * 6 + 6, d))):
             z[:, i] = x % 27
             x //= 27
@@ -90,10 +89,17 @@ def decode(w, d):
 
 
 class Stage:
-    def __init__(self, cube):
+    def __init__(self, cube, bits=26, cap=CAP, limit=LIM):
+        if bits not in (26, 29):
+            raise ValueError("use 26 bits for depth seven or 29 for depth eight")
+        self.cap = cap
+        self.limit = limit
+        self.radius = 8 if bits > 26 else 7
+        size = 1 << bits
         self.cube = cube
         self.mod = cp.RawModule(
-            code=Path(__file__).with_suffix(".cu").read_text(), options=("--std=c++17",)
+            code=Path(__file__).with_suffix(".cu").read_text(),
+            options=("--std=c++17", f"-DSTAGE_BITS={bits}"),
         )
         centers, wings, wing = pieces(cube)
         self.lows = cp.asarray(get_axes(cube, wing))
@@ -103,16 +109,20 @@ class Stage:
         three = two[:, wings].reshape(-1, 24)
         self.wp = cp.asarray(maps(np.concatenate([three, wings, two]), False))
         self.allowed = cp.asarray(ALLOWED.astype(U) @ (U(1) << np.arange(27, dtype=U)))
-        self.table = cp.zeros(SIZE, dtype=cp.uint64)
-        self.down = cp.zeros(SIZE, dtype=U)
-        self.same = cp.zeros(SIZE, dtype=U)
+        self.table = cp.zeros(size, dtype=cp.uint64)
+        self.down = cp.zeros(size, dtype=U)
+        self.same = cp.zeros(size, dtype=U)
         key = (0xFF0000 << 24) | 255
-        start = ((key ^ (key >> 19)) * 0x9E3779B97F4A7C15) >> (64 - 26) & (SIZE - 1)
+        start = ((key ^ (key >> 19)) * 0x9E3779B97F4A7C15) >> (64 - bits) & (size - 1)
         self.table[start] = key
+        # Bit 0/1 marks whether an even/odd number of wide quarter turns
+        # can stage this partition along a shortest centre path.
+        self.par = cp.zeros(size, dtype=U)
+        self.par[start] = 1
         front = cp.array([start], dtype=U)
-        for d in range(1, 8):
+        for d in range(1, self.radius + 1):
             count = cp.zeros(1, dtype=U)
-            nxt = cp.empty(min(SIZE, len(front) * 27), dtype=U)
+            nxt = cp.empty(min(size, len(front) * 27) if d < 8 else 1, dtype=U)
             run(
                 self.mod,
                 "expand",
@@ -126,20 +136,28 @@ class Stage:
                 self.down,
                 self.same,
                 d,
+                self.par,
             )
             n = int(count[0])
             front = nxt[:n]
-            if n != [0, 3, 54, 717, 8955, 116301, 1506114, 18693124][d]:
+            if n != [0, 3, 54, 717, 8955, 116301, 1506114, 18693124, 195489242][d]:
                 raise RuntimeError(f"Incorrect number of centre states at depth {d}")
-        self.buff = [cp.empty((CAP, 4), U) for i in range(2)]
-        self.hits = cp.empty((LIM, 4), U)
+        self.buff = [cp.empty((cap, 4), U) for i in range(2)]
+        self.hits = cp.empty((limit, 4), U)
         self.pairs = cp.empty((1 << 20, 4), U)
 
-    def joint(self, state, depth=13, verbose=False, chunk=0, total=1):
-        # The 14-move pass works on a partition by first move.
+    def joint(
+        self, state, depth=13, verbose=False, chunk=0, total=1, gpu=False, lower=None
+    ):
+        # For 16 turns, subdivide each first move into 21 ranges over
+        # its legal successors. Some ranges may be empty.
         # Each frontier has a fixed capacity. Any excess branches are dropped.
-        if depth not in (13, 14) or not 0 <= chunk < total:
+        if depth not in (13, 14, 15, 16) or not 0 <= chunk < total:
             raise ValueError("invalid joint depth or partition")
+        if depth == 15 and self.radius < 8:
+            raise ValueError("depth 15 needs a radius-eight table")
+        if depth == 16 and (total != 567 or self.radius < 8):
+            raise ValueError("depth 16 needs 567 partitions and a radius-eight table")
         out = {}
         t = sync()
         ep = edges(state)
@@ -157,12 +175,16 @@ class Stage:
             ],
             dtype=U,
         )
-        for i in range(depth - 7):
+        for i in range(depth - self.radius):
             # The first level is one warp in ascending move order. Later
             # frontiers use atomics and can arrive in a different order each run.
-            if i == 1 and total > 1:
+            if i == 1 and depth == 16:
+                w = w[chunk // 21 : chunk // 21 + 1]
+            elif i == 2 and depth == 16:
+                w = w[len(w) * (chunk % 21) // 21 : len(w) * (chunk % 21 + 1) // 21]
+            elif i == 1 and total > 1:
                 w = w[len(w) * chunk // total : len(w) * (chunk + 1) // total]
-            offline = i < depth - 8
+            offline = i < depth - self.radius - 1
             dst = self.buff[i % 2]
             count = cp.zeros(1, dtype=U)
             run(
@@ -175,16 +197,17 @@ class Stage:
                 self.table,
                 count,
                 dst,
-                CAP,
+                self.cap,
                 i,
                 depth - i - 1,
                 int(offline),
+                self.par,
             )
             n = int(count[0])
             w = dst[:n]
             if verbose:
                 print("start", i + 1, n, sync() - t, flush=True)
-        for i in range(depth - 7, depth):
+        for i in range(depth - self.radius, depth):
             dst = self.buff[i % 2]
             count = cp.zeros(1, dtype=U)
             nh = cp.zeros(1, dtype=U)
@@ -201,26 +224,29 @@ class Stage:
                 self.allowed,
                 count,
                 dst,
-                CAP,
+                self.cap,
                 i,
                 depth - i,
                 nh,
                 self.hits,
-                LIM,
+                self.limit,
+                self.par,
             )
             n = int(count[0])
             h = int(nh[0])
             w = dst[:n]
             d = i + 1
-            if h and (depth == 13 or d == 14):
+            if h and d >= (
+                lower if lower is not None else (6 if depth == 13 else depth)
+            ):
                 cnt = cp.zeros(1, dtype=U)
                 off = {0: 0, 1: 19683, 2: 19683 + 27}[d % 3]
                 radix = 27 ** min(3, max(d - 9, 0))
                 run(
                     self.mod,
                     "pairable",
-                    min(h, LIM),
-                    min(h, LIM),
+                    min(h, self.limit),
+                    min(h, self.limit),
                     self.hits,
                     self.wp,
                     begin,
@@ -231,7 +257,11 @@ class Stage:
                     off,
                     radix,
                 )
-                out[d] = self.pairs[: int(cnt[0])].get()
+                out[d] = (
+                    self.pairs[: int(cnt[0])].copy()
+                    if gpu
+                    else self.pairs[: int(cnt[0])].get()
+                )
             if verbose:
                 print("next", d, n, h, len(out.get(d, ())), sync() - t, flush=True)
         return out

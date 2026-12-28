@@ -3,7 +3,7 @@ using ull = unsigned long long;
 #define D __device__ __forceinline__
 #define K extern "C" __global__ void
 #define ID (blockIdx.x * blockDim.x + threadIdx.x)
-#define SIZE (1u << 26)
+#define SIZE (1u << STAGE_BITS)
 #define FULL ((1u << 27) - 1)
 #define MASK 0xffffffu
 #define BLOCK 19683
@@ -18,7 +18,9 @@ D ull norm(u x, u y) {
     u z = MASK ^ x ^ y;
     return (ull)min(x, min(y, z)) | ((ull)max(x, max(y, z)) << 24);
 }
-D u addr(ull key) { return ((key ^ (key >> 19)) * 0x9e3779b97f4a7c15ull) >> (64 - 26); }
+D u addr(ull key) {
+    return ((key ^ (key >> 19)) * 0x9e3779b97f4a7c15ull) >> (64 - STAGE_BITS);
+}
 D u lookup(ull key, const ull *table) {
     u i = addr(key);
     for (;;) {
@@ -32,25 +34,34 @@ D u lookup(ull key, const ull *table) {
 }
 D u inverse(u m) { return (m / 3) * 3 + 2 - m % 3; }
 K expand(u n, const u *front, u *next, u *count, const u *perm, ull *table, u *down, u *same,
-         u d) {
+         u d, u *par) {
     u i = ID;
     if (i >= n * 27)
         return;
     u m = i % 27;
     ull x = table[front[i / 27]];
+    // Reversing a quarter-wide move swaps the two parity classes.
+    u bits = par[front[i / 27]];
+    if (m >= 18 && m % 3 != 1)
+        bits = ((bits & 1) << 1) | (bits >> 1);
     auto p = perm + m * 768;
     ull key = norm(apply(p, x & MASK), apply(p, (x >> 24) & MASK));
     u j = addr(key);
     for (;;) {
         ull val = atomicCAS(table + j, 0ull, key | ((ull)d << 48));
         if (!val) {
-            next[atomicAdd(count, 1)] = j;
+            u newidx = atomicAdd(count, 1);
+            if (d < 8)
+                next[newidx] = j;
+            atomicOr(par + j, bits);
             atomicOr(down + j, 1u << inverse(m));
             return;
         }
         if ((val & 0xffffffffffffull) == key) {
-            if ((val >> 48) == d)
+            if ((val >> 48) == d) {
+                atomicOr(par + j, bits);
                 atomicOr(down + j, 1u << inverse(m));
+            }
             if ((val >> 48) == d - 1)
                 atomicOr(same + j, 1u << inverse(m));
             return;
@@ -59,15 +70,19 @@ K expand(u n, const u *front, u *next, u *count, const u *perm, ull *table, u *d
     }
 }
 D bool odd(u m) { return m >= 18 && m % 3 != 1; }
-// A word has six, six and at most two base-27 digits, then metadata.
+// A word has six, six and up to four base-27 digits, then metadata.
 D uint4 add(uint4 w, u depth, u m) {
+    if (depth == 15) {
+        w.z = ((w.z & 32767) * 27 + m) | (m << 20);
+        return w;
+    }
     if (depth < 6)
         w.x = 27 * w.x + m;
     else if (depth < 12)
         w.y = 27 * w.y + m;
     else
         w.z = (w.z & 1023) * 27 + m;
-    w.z = (w.z & 1023) | (m << 10);
+    w.z = depth == 14 ? w.z | (m << 15) : (w.z & 1023) | (m << 10);
     return w;
 }
 D u reserve(u *cnt, bool valid) {
@@ -82,7 +97,7 @@ D u reserve(u *cnt, bool valid) {
     return base + __popc(mask & ((1u << lane) - 1));
 }
 K init(u n, const uint4 *in, const u *perm, const ull *table, u *cnt, uint4 *out, u cap,
-       u depth, u rem, u offline) {
+       u depth, u rem, u offline, const u *par) {
     u i = ID;
     if (i >= n * 27)
         return;
@@ -97,7 +112,8 @@ K init(u n, const uint4 *in, const u *perm, const ull *table, u *cnt, uint4 *out
     bool ok = true;
     if (!offline) {
         u s = lookup(norm(x, y), table);
-        ok = s != SIZE && (table[s] >> 48) <= rem;
+        ok = s != SIZE && ((table[s] >> 48) < rem ||
+                           ((table[s] >> 48) == rem && (par[s] & (1u << ((w.z >> 15) & 1)))));
         w.w = s;
     } else {
         w.w = x | (y << 24);
@@ -111,13 +127,14 @@ K init(u n, const uint4 *in, const u *perm, const ull *table, u *cnt, uint4 *out
 // wing-parity candidate without storing a whole extra level of paths.
 K advance(u n, const uint4 *in, const u *perm, const ull *table, const u *down, const u *same,
           const u *allowed, u *cnt, uint4 *out, u cap, u depth, u rem, u *nh, uint4 *hits,
-          u lim) {
+          u lim, const u *par) {
     u i = ID;
     if (i >= n)
         return;
     uint4 w = in[i];
     ull v = table[w.w];
-    u d = v >> 48, last = (w.z >> 10) & 31, parity = (w.z >> 15) & 1;
+    u d = v >> 48, shift = depth == 15 ? 15 : 10, last = (w.z >> shift) & 31,
+      parity = (w.z >> (shift + 5)) & 1;
     u mask = down[w.w];
     if (d < rem)
         mask |= same[w.w];
@@ -131,11 +148,15 @@ K advance(u n, const uint4 *in, const u *perm, const ull *table, const u *down, 
         if (rem == 1 && (q || m % 3 == 1))
             continue;
         uint4 z = add(w, depth, m);
-        z.z |= q << 15;
+        z.z |= q << (depth == 14 ? 20 : 15);
         if (rem > 1) {
             auto p = perm + m * 768;
             u s = lookup(norm(apply(p, v & MASK), apply(p, (v >> 24) & MASK)), table);
             if (s == SIZE || (table[s] >> 48) >= rem)
+                continue;
+            if ((table[s] >> 48) == rem - 1 && !(par[s] & (1u << q)))
+                continue;
+            if (rem == 2 && (table[s] >> 48) == 0 && q)
                 continue;
             z.w = s;
             u j = reserve(cnt, true);
@@ -149,7 +170,7 @@ K advance(u n, const uint4 *in, const u *perm, const ull *table, const u *down, 
             hits[j] = z;
     }
 }
-// Map each low wing mask backwards through up to 14 moves. A pairable
+// Map each low wing mask backwards through up to 16 moves. A pairable
 // edge contributes exactly one low wing with an even number flipped.
 K pairable(u n, const uint4 *in, const u *wp, const u *start, const u *lows, u *cnt,
            uint4 *out, u depth, u off, u radix) {
@@ -157,13 +178,17 @@ K pairable(u n, const uint4 *in, const u *wp, const u *start, const u *lows, u *
     if (i >= n)
         return;
     uint4 w = in[i];
-    u m = (w.z >> 10) & 31;
-    for (u f = 0; f < 3; f++) {
-        if (m < 18 && m / 3 % 3 != f)
-            continue;
+    u m = (w.z >> (depth == 16 ? 20 : depth == 15 ? 15 : 10)) & 31;
+    u lo = m < 18 ? m / 3 % 3 : 0;
+    u hi = m < 18 ? lo + 1 : 3;
+    for (u f = lo; f < hi; f++) {
         u x = lows[f];
-        if (depth > 12)
-            x = apply(wp + (off + (w.z & 1023)) * 768, x);
+        if (depth == 16) {
+            u z = w.z & 0xfffff;
+            x = apply(wp + (BLOCK + z % 27) * 768, x);
+            x = apply(wp + (z / 27) * 768, x);
+        } else if (depth > 12)
+            x = apply(wp + (off + (w.z & (depth == 15 ? 32767 : 1023))) * 768, x);
         if (depth > 9)
             x = apply(wp + ((depth >= 12 ? 0 : off) + w.y % radix) * 768, x);
         if (depth >= 9)
