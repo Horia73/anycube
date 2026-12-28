@@ -152,7 +152,11 @@ def train(args: argparse.Namespace) -> None:
     extra = replay(cube, args.replay, device) if args.replay else None
     net = Net(args.width, args.blocks).to(device)
     optim = torch.optim.AdamW(
-        net.parameters(), lr=args.lr, weight_decay=0.01, fused=device == "cuda"
+        net.parameters(),
+        lr=args.lr,
+        weight_decay=0.01,
+        fused=True,
+        capturable=args.graph,
     )
     start = 0
     config = {
@@ -185,12 +189,36 @@ def train(args: argparse.Namespace) -> None:
         **config,
         device=device,
         bf16=amp,
+        graph=args.graph,
         steps=args.steps,
         start=start,
         gpu=torch.cuda.get_device_name() if device == "cuda" else None,
         parameters=sum(p.numel() for p in net.parameters()),
     )
     loss_buf = torch.zeros((), device=device)
+    # Capture the fixed-shape update only. Walks, LR schedule, validation and
+    # checkpoints stay outside the graph. Warm up on the same side stream.
+    rate = torch.tensor(args.lr, device=device)
+    graph = torch.cuda.CUDAGraph() if args.graph else None
+    if graph is not None:
+        for group in optim.param_groups:
+            group["lr"] = rate
+            group["capturable"] = True
+    xb = torch.empty((args.batch, 96), dtype=torch.uint8, device=device)
+    db = torch.empty(args.batch, dtype=torch.long, device=device)
+    mb = torch.empty_like(db)
+
+    def update(x: Tensor, d: Tensor, m: Tensor) -> None:
+        optim.zero_grad(set_to_none=True)
+        with torch.autocast(device_type=device, dtype=torch.bfloat16, enabled=amp):
+            value, logits = net(x)
+            loss = ((value - d) / 8).square().mean() + args.policy * F.cross_entropy(
+                logits, m
+            )
+        loss.backward()
+        optim.step()
+        loss_buf.add_(loss.detach())
+
     prev = start
     for step in range(start + 1, args.steps + 1):
         offset = (step - 1) % args.chunk
@@ -216,17 +244,22 @@ def train(args: argparse.Namespace) -> None:
         scale = min(step / warm, 1.0) * (
             0.55 + 0.45 * math.cos(math.pi * step / args.steps)
         )
-        for group in optim.param_groups:
-            group["lr"] = args.lr * scale
-        optim.zero_grad(set_to_none=True)
-        with torch.autocast(device_type=device, dtype=torch.bfloat16, enabled=amp):
-            value, logits = net(x)
-            loss = ((value - d) / 8).square().mean() + args.policy * F.cross_entropy(
-                logits, m
-            )
-        loss.backward()
-        optim.step()
-        loss_buf += loss.detach()
+        if graph is None:
+            for group in optim.param_groups:
+                group["lr"] = args.lr * scale
+            update(x, d, m)
+        else:
+            rate.fill_(args.lr * scale)
+            xb.copy_(x)
+            db.copy_(d)
+            mb.copy_(m)
+            if step - start <= 10:
+                update(xb, db, mb)
+            else:
+                if step - start == 11:
+                    with torch.cuda.graph(graph, stream=torch.cuda.current_stream()):
+                        update(xb, db, mb)
+                graph.replay()
         stop = bool(args.seconds and time.monotonic() - begin >= args.seconds)
         if step % args.every == 0 or step == args.steps or stop:
             net.eval()
@@ -280,6 +313,9 @@ def main() -> None:
         "every": 500,
     }.items():
         p.add_argument("--" + key, type=int, default=default)
+    p.add_argument(
+        "--graph", action="store_true", help="replay optimizer steps in a CUDA graph"
+    )
     p.add_argument("--lr", type=float, default=0.002)
     p.add_argument("--policy", type=float, default=0.15)
     p.add_argument("--replay", type=Path)
@@ -288,7 +324,11 @@ def main() -> None:
     start.add_argument("--init", type=Path)
     args = p.parse_args()
     torch.set_num_threads(3)
-    train(args)
+    if args.graph and torch.cuda.is_available():
+        with torch.cuda.stream(torch.cuda.Stream()):
+            train(args)
+    else:
+        train(args)
 
 
 if __name__ == "__main__":
