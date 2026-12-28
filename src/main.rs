@@ -823,18 +823,17 @@ fn row(args: &[String]) {
             Box::new(move |g, scr, _| named(g, &t.solve(&small(scr)?)))
         }
         3 => {
-            use anycube::c3::{C3, T3};
-            let t = T3::new();
-            let two = anycube::two3::Two3::load(&t);
-            let effort = effort3(args);
-            let adaptive = opt(args, "--depth").is_none() && effort == anycube::two3::Effort::NORMAL;
+            let search = search3(args);
             let counted = args.iter().any(|a| a == "--ways");
             Box::new(move |g, scr, _| {
-                let c3 = small(scr)?.with_home_centres().and_then(|c| C3::from_cube(&c));
+                let c3 = small(scr)?.with_home_centres().and_then(|c| anycube::c3::C3::from_cube(&c));
                 let c3 = c3.ok_or_else(|| "not a 3x3x3 state".to_string())?;
-                let (sol, ways) = if adaptive { two.balanced(&t, &c3) } else { two.solve_counted(&t, &c3, effort) };
+                let (sol, ways, proof) = search(&c3);
                 if counted {
                     eprint!("{:>10} ways  ", ways);
+                }
+                if let Some(lower) = proof {
+                    eprint!("{}  ", proof_note(lower, sol.len()));
                 }
                 named(g, &sol)
             })
@@ -987,47 +986,51 @@ fn effort3(args: &[String]) -> anycube::two3::Effort {
     }
 }
 
-fn solve3(cube: &Cube, state: Option<&str>, args: &[String]) {
-    use anycube::c3::{C3, T3};
+/// Keep the same search and time limit for a single cube and a batch.
+/// The optional lower bound distinguishes a proof from a timed-out search.
+fn search3(args: &[String]) -> impl Fn(&anycube::c3::C3) -> (Vec<u8>, u64, Option<usize>) {
     use anycube::two3::{Effort, Two3};
-    let c3 = cube
-        .with_home_centres()
-        .and_then(|c| C3::from_cube(&c))
-        .unwrap_or_else(|| fail("not a 3x3x3 state"));
     let effort = effort3(args);
-    let t0 = Instant::now();
-    let t = T3::new();
+    let adaptive = opt(args, "--depth").is_none() && effort == Effort::NORMAL;
+    let t = anycube::c3::T3::new();
     let two = Two3::load(&t);
-    let mut sol = if opt(args, "--depth").is_none() && effort == Effort::NORMAL {
-        two.balanced(&t, &c3).0
-    } else {
-        two.solve(&t, &c3, effort)
-    };
-    let mut note = "two-phase search".to_string();
-    if opt(args, "--mode") == Some("full") {
-        // Exact search on all cores; falls back to the two-phase solution at the time limit.
-        let secs = opt(args, "--time").and_then(|s| s.parse::<u64>().ok()).unwrap_or(120_000);
-        let deadline = Instant::now() + std::time::Duration::from_millis(secs);
-        // Few cubes need more than 18 moves, and proving that there is nothing shorter than a
-        // solution in hand takes a fraction of the time of finding one: a deeper two-phase
-        // search first, if the first one is not there yet.
+    let exact = (opt(args, "--mode") == Some("full")).then(|| {
+        let ms = opt(args, "--time").and_then(|s| s.parse::<u64>().ok()).unwrap_or(120_000);
+        (anycube::big2::Big2::load(&t), std::time::Duration::from_millis(ms))
+    });
+    move |c3| {
+        let (mut sol, ways) = if adaptive { two.balanced(&t, c3) } else { two.solve_counted(&t, c3, effort) };
+        let Some((big, limit)) = &exact else { return (sol, ways, None) };
+        let o = anycube::opt3::Opt3::new(&t, big).with_inverse(&two);
+        let deadline = Instant::now() + *limit;
+        // A shorter incumbent can save a whole level of exact search.
+        // Its refinement and the proof share one deadline per cube.
         if sol.len() > 18 && effort.depth < Effort::DEEP.depth {
-            if let Some(shorter) = two.solve_within_until(&t, &c3, Effort::DEEP, 18, deadline) {
+            if let Some(shorter) = two.solve_within_until(&t, c3, Effort::DEEP, 18, deadline) {
                 sol = shorter;
             }
         }
-        let big = anycube::big2::Big2::load(&t);
-        let o = anycube::opt3::Opt3::new(&t, &big).with_inverse(&two);
-        let res = o.solve_optimal(&o.prepare(&c3), deadline, sol.len());
-        note = match res.solution {
-            Some(s) => {
-                sol = s;
-                "optimal".to_string()
-            }
-            None if res.proven_lower_bound >= sol.len() => "optimal".to_string(),
-            None => format!("not proven optimal: no solution shorter than {} moves", res.proven_lower_bound),
-        };
+        let res = o.solve_optimal(&o.prepare(c3), deadline, sol.len());
+        (res.solution.unwrap_or(sol), ways, Some(res.proven_lower_bound))
     }
+}
+
+fn proof_note(lower: usize, len: usize) -> String {
+    if lower >= len {
+        "optimal".to_string()
+    } else {
+        format!("not proven optimal: no solution shorter than {} moves", lower)
+    }
+}
+
+fn solve3(cube: &Cube, state: Option<&str>, args: &[String]) {
+    let c3 = cube
+        .with_home_centres()
+        .and_then(|c| anycube::c3::C3::from_cube(&c))
+        .unwrap_or_else(|| fail("not a 3x3x3 state"));
+    let t0 = Instant::now();
+    let (sol, _, proof) = search3(args)(&c3);
+    let note = proof.map_or_else(|| "two-phase search".to_string(), |lower| proof_note(lower, sol.len()));
     check_solution(3, state, args, &format_moves(&sol));
     println!("{}", format_moves(&sol));
     eprintln!("{} moves, {}, {:.0} ms", sol.len(), note, t0.elapsed().as_secs_f64() * 1e3);

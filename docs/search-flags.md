@@ -35,6 +35,11 @@ of `bench/scrambles333-100.txt`:
 the exact search's time limit. The initial solution and loading the
 tables take additional time.
 
+For a batch, `anycube row scrambles.txt --size 3 --mode full` loads
+the tables once and starts a fresh time limit on each cube. Both
+`solve` and `row` report whether the solution was proved optimal.
+If the time runs out first, the diagnostic gives the lower bound.
+
 ## 5x5x5
 
 `--mode fast|normal|full` sets all of them; each can be overridden.

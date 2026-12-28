@@ -27,6 +27,31 @@ fn facelets(size: usize, moves: &str) -> String {
 }
 
 #[test]
+#[ignore = "uses the cached native 3x3 and 1.7 GB slice tables"]
+fn full_rows_report_proofs_and_do_not_claim_an_expired_one() {
+    let path = std::env::temp_dir().join(format!("anycube-full-{}", std::process::id()));
+    let scr = "R U R' U'";
+    std::fs::write(&path, format!("{scr}\n{scr}\n")).unwrap();
+    let result = anycube(&["row", path.to_str().unwrap(), "--size", "3", "--mode", "full"]);
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    assert!(String::from_utf8_lossy(&result.stdout).starts_with("3\t2\t4.00\t"));
+    let log = String::from_utf8_lossy(&result.stderr);
+    assert_eq!(log.lines().filter(|s| s.starts_with("optimal  cube")).count(), 2, "{log}");
+
+    let hard = std::fs::read_to_string("bench/scrambles333-100.txt").unwrap();
+    let hard = hard.lines().next().unwrap();
+    std::fs::write(&path, format!("{hard}\n")).unwrap();
+    let flags = ["--size", "3", "--mode", "full", "--depth", "11", "--time", "0"];
+    let row = anycube(&[&["row", path.to_str().unwrap()][..], &flags].concat());
+    std::fs::remove_file(path).unwrap();
+    let single = anycube(&[&["solve", hard][..], &flags].concat());
+    for output in [row, single] {
+        let log = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success() && log.contains("not proven optimal"), "{log}");
+    }
+}
+
+#[test]
 fn tail_filter_is_only_for_four() {
     let result = anycube(&["solve", "--size", "3", "--tail8", "R"]);
     assert!(!result.status.success());
