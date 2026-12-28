@@ -102,6 +102,17 @@ is selected per position for the fallback mean. For walks compare the
 number solved within the known bound as well as total solves. A mean over
 solved cases alone can improve when a solver misses difficult cases.
 
+Pass `--against` with the directory of a second run to compare verified
+answers on the same inputs. `mean_change` is the new length minus the
+previous length, averaged over cases solved by both. Negative values
+indicate shorter solutions. The counts for solving only one or neither
+are separate from the shorter, tied and longer counts.
+
+```sh
+python ml/direct444/verify.py --dir "$d/cloud/main2" --against "$d/cloud/main1" \
+  --limit 100 --inputs "$d/walk20.txt" "$d/long.txt"
+```
+
 ## How the search works
 
 A fixed DBL corner removes the free whole-cube rotations. The search has

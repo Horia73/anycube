@@ -3,10 +3,29 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from verify import check
+from verify import check, paired
 
 
 class ReportTest(unittest.TestCase):
+    def test_pairing(self) -> None:
+        result = paired([None, 1, 2, 3, 4, None], [None, None, 2, 4, 2, 0])
+        self.assertEqual(
+            result,
+            {
+                "both": 3,
+                "only_before": 1,
+                "only_after": 1,
+                "neither": 1,
+                "shorter": 1,
+                "same": 1,
+                "longer": 1,
+                "mean_change": -1 / 3,
+            },
+        )
+        self.assertIsNone(paired([1, None], [None, 1])["mean_change"])
+        with self.assertRaises(ValueError):
+            paired([2], [])
+
     def test_partial_and_absent_answers(self) -> None:
         with tempfile.TemporaryDirectory() as d:
             root = Path(d) / "control"
@@ -38,7 +57,17 @@ class ReportTest(unittest.TestCase):
                 return check(inputs, root, 2, binary)
 
             self.assertEqual(write(["R' U'", None])["solved"], 1)
+            earlier = Path(d) / "previous"
+            for ext in (".jsonl", ".tsv"):
+                earlier.with_suffix(ext).write_text(root.with_suffix(ext).read_text())
             self.assertEqual(write([None, None])["with_fallback"], 2)
+            result = check(inputs, root, 2, binary, earlier)
+            self.assertEqual(result["before"]["solved"], 1)
+            self.assertEqual(result["paired"]["only_before"], 1)
+            self.assertEqual(result["paired"]["neither"], 1)
+            earlier.with_suffix(".tsv").write_text("")
+            with self.assertRaises(ValueError):
+                check(inputs, root, 2, binary, earlier)
             with self.assertRaises(ValueError):
                 write(["U R", None])
             with self.assertRaises(ValueError):

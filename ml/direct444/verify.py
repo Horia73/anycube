@@ -8,7 +8,26 @@ from pathlib import Path
 from statistics import mean
 
 
-def check(source: Path, results: Path, count: int, binary: Path) -> dict:
+def paired(before: list[int | None], after: list[int | None]) -> dict:
+    """Compare lengths on joint hits, and report differences in coverage separately."""
+    if len(before) != len(after):
+        raise ValueError("unmatched attempts")
+    delta = [y - x for x, y in zip(before, after) if x is not None and y is not None]
+    return {
+        "both": len(delta),
+        "only_before": sum(x is not None and y is None for x, y in zip(before, after)),
+        "only_after": sum(x is None and y is not None for x, y in zip(before, after)),
+        "neither": sum(x is None and y is None for x, y in zip(before, after)),
+        "shorter": sum(d < 0 for d in delta),
+        "same": delta.count(0),
+        "longer": sum(d > 0 for d in delta),
+        "mean_change": mean(delta) if delta else None,
+    }
+
+
+def checked_results(
+    source: Path, results: Path, count: int, binary: Path
+) -> tuple[dict, list[int | None]]:
     inputs = source.read_text().splitlines()[:count]
     records = [
         json.loads(line)
@@ -73,7 +92,18 @@ def check(source: Path, results: Path, count: int, binary: Path) -> dict:
         "baseline": mean(base) if base else None,
         "with_fallback": mean(kept) if kept else None,
         "mean_seconds": mean(seconds),
-    }
+    }, [record["length"] for record in records]
+
+
+def check(
+    source: Path, results: Path, count: int, binary: Path, against: Path | None = None
+) -> dict:
+    report, lengths = checked_results(source, results, count, binary)
+    if against is not None:
+        previous, initial = checked_results(source, against, count, binary)
+        report["before"] = previous
+        report["paired"] = paired(initial, lengths)
+    return report
 
 
 if __name__ == "__main__":
@@ -82,6 +112,16 @@ if __name__ == "__main__":
     p.add_argument("--inputs", type=Path, nargs="+", required=True)
     p.add_argument("--limit", type=int, required=True)
     p.add_argument("--binary", type=Path, default=Path("target/release/anycube"))
+    p.add_argument(
+        "--against",
+        type=Path,
+        help="directory with the earlier results on the same inputs",
+    )
     args = p.parse_args()
     for path in args.inputs:
-        print(json.dumps(check(path, args.dir / path.stem, args.limit, args.binary)))
+        against = args.against / path.stem if args.against is not None else None
+        print(
+            json.dumps(
+                check(path, args.dir / path.stem, args.limit, args.binary, against)
+            )
+        )
