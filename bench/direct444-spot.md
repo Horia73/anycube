@@ -7,6 +7,10 @@ parent. The normal Anycube solver is unchanged.
 
 [Per-position results](direct444-spot.tsv) · [Instructions](../ml/direct444/README.md)
 
+The [next experiment](direct444-rounds.md) reuses the extended weights
+and measures the effect of progressively wider searches and additional
+holds on another 100 positions.
+
 ## New positions
 
 We set aside rows 101–200 of `scrambles-1000.txt` before the experiment.

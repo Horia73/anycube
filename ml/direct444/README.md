@@ -5,7 +5,9 @@ Anycube solver and its tables are unchanged. The two searches can run
 independently or compete on a single input. See the [H200 pilot results](../../bench/direct444.md)
 for paired lengths, misses and the certified 11-move case. The
 [A100 comparison](../../bench/direct444-spot.md) documents a continuation
-and a wider beam with `--parent-value`.
+and a wider beam with `--parent-value`. The [seven-round experiment](../../bench/direct444-rounds.md)
+measures the cost of shorter solutions with the same weights on 100 further
+positions.
 
 ## Reproduce the input bundle
 
@@ -164,7 +166,8 @@ directory contains cumulative JSONL and TSV results usable by
 `verify.py`. Times and proposal counts are cumulative per position.
 
 Use `--rounds N` to run the first N stages of the seven-round benchmark
-schedule. For a single position, replace `--inputs` and `--out` with
+schedule. These examples use the [test inputs](../../bench/direct444-rounds.md#reproduce).
+For a single position, replace `--inputs` and `--out` with
 `--scramble` or `--state`. Each improvement is reported on stderr. The
 final answer goes to stdout. These settings target a CUDA GPU.
 
