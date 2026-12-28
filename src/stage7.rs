@@ -57,7 +57,7 @@ use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
 
 const GOAL_RL: u32 = 0xFF_0000;
 const GOAL_UD: u32 = 0x00_00FF;
-const N_UD: usize = 12870;
+pub(crate) const N_UD: usize = 12870;
 const FAR: u8 = 255;
 const UNSEEN: u8 = 15;
 
@@ -140,7 +140,7 @@ pub struct Stage7 {
     /// bound on the moves that make them agree, by the mask of places where
     /// they differ.
     m2: Vec<u8>,
-    diff2: [Bytes; 3],
+    pub(crate) diff2: [Bytes; 3],
     /// Steps 1 and 2 as one search (`MERGED`): every move, and the bounds of
     /// step 2 with every move allowed.
     m1: Vec<u8>,
@@ -151,7 +151,7 @@ pub struct Stage7 {
     /// triple agree.
     m4: Vec<u8>,
     mv4: [Vec<u16>; 6],
-    pair4: [Bytes; 3],
+    pub(crate) pair4: [Bytes; 3],
     /// The six orders in which the axes can be staged, as frames: frame
     /// `2 * k` has the cube turned so that axis `k` is its R/L axis, frame
     /// `2 * k + 1` is that frame turned a quarter about R (its other two

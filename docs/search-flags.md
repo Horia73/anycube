@@ -129,6 +129,10 @@ to try the previous search width. Set `--axes 0` for a fixed order
 (default 1 chooses the order) and `--more 0` to stop after the shortest
 length (default 1 searches one extra level).
 
+`--double 3` forms two pairs of rows of a ring in one search on both
+staging axes (`1` or `2` for one axis only, `0`, the default, for none).
+It pays only with a wide beam, such as `--beam 400000`, and is slow.
+
 The edge search carries up to 16 distinct full cubes from one orbit to
 the next.
 

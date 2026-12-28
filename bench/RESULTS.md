@@ -4520,3 +4520,38 @@ the same moves as the baseline in all 16 cases.
 ```sh
 python3 bench/compare-sizes.py "$old" "$new" repeat.tsv --warm-up --seed 7313900 --same-words 6:8 7:8 10:6
 ```
+
+## Any size: two pairs of rows in one staging search (2026-12-28, branch `claude/shorter-all`)
+
+Asked: 5 to 20% fewer moves on every size. This is a first step for the
+large cubes, about 2%, and it is not in the default.
+
+A staging step forms one pair of oblique orbits in 9 to 10 moves. Counted
+in what it achieves (13.5 nats an orbit on the first axis) two pairs at once
+should lose less at the ends. `src/stage9.rs` forms two neighbouring pairs
+of a ring as a 9x9x9 made of layers, with the 7x7x7 tables (`--double`).
+
+13x13x13, lines 3 to 7 of `bench/scrambles131313-20.txt`, M1 Pro with other
+sessions running (seconds are indicative):
+
+| `--double` | `--beam` | Staging | Seconds |
+|---:|---:|---:|---:|
+| 0 | 50,000 | 279.4 | 1.5 |
+| 0 | 400,000 | 280.2 | 15.1 |
+| 3 | 400,000 | 271.0 | 22.4 |
+
+| Whole solves | Moves | Centres | Edges | Seconds |
+|---|---:|---:|---:|---:|
+| default | 687.0 (687, 698, 677, 690, 683) | 498.6 | 171.2 | 7.1 |
+| `--double 3 --beam 400000` | 671.8 (667, 674, 671, 656, 691) | 485.4 | 169.2 | 33.8 |
+
+- Four of the five are shorter, one is longer. Five cubes of one size: other
+  sizes were not measured.
+- A wider beam alone gives nothing. The double step needs the width: on the
+  first axis at 50,000 states it is no shorter than two single steps (six
+  cubes: 279.5 against 279.8).
+- Other scores for the first axis at 50,000 states (the table counted 0, 2,
+  8 or 64 times against the number of places that differ, its square, the
+  two mates against each other as well) gave 279.2 to 285.7: nothing.
+- On the second axis the ring of the outer pair's column has to be followed
+  too: turns of three layers against four take it apart.

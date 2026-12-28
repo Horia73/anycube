@@ -672,6 +672,7 @@ fn staging(args: &[String]) -> anycube::staging::Staging {
             _ => fail("--axes must be 0 or 1"),
         },
         more: numeric_option(args, "--more", d.more),
+        double: numeric_option(args, "--double", d.double),
     }
 }
 

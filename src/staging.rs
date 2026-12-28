@@ -39,16 +39,19 @@ pub struct Staging {
     /// its results for. With none, only the cubes that reach the shortest
     /// total go on, and on some steps that is one cube of the sixteen.
     pub more: usize,
+    /// Whether two pairs of rows are formed in one search: on the first
+    /// axis (1), the second (2), both (3) or neither (0).
+    pub double: usize,
 }
 
 impl Staging {
     pub fn normal() -> Staging {
-        Staging { width: 16, fan: 8, beam: 50_000, axes: true, more: 1 }
+        Staging { width: 16, fan: 8, beam: 50_000, axes: true, more: 1, double: 0 }
     }
 
     /// One cube, one axis order: the staging as it was before candidates.
     pub fn single() -> Staging {
-        Staging { width: 1, fan: 1, beam: 20_000, axes: false, more: 0 }
+        Staging { width: 1, fan: 1, beam: 20_000, axes: false, more: 0, double: 0 }
     }
 }
 
@@ -62,6 +65,7 @@ struct Cand {
     to_start: Vec<usize>,
 }
 
+#[derive(Clone)]
 /// One step: a small cube made of some layers, and how deep its turns reach in ours.
 enum Step {
     /// A ring onto its faces, as the x and t centres of a 5x5x5.
@@ -70,6 +74,28 @@ enum Step {
     Rows6([usize; 6], [usize; 3]),
     /// Rows formed, as a 7x7x7.
     Rows7([usize; 7], [usize; 3]),
+    /// Two pairs of rows formed at once, as a 9x9x9.
+    Rows9([usize; 9], [usize; 4]),
+}
+
+/// Steps next to each other that form rows of one ring, two in one. On the
+/// second axis the last of all stays by itself: it also finishes the outer
+/// ring (`Stage7::finish_rows`).
+fn in_twos(steps: &[Step], pass: usize) -> Vec<Step> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < steps.len() {
+        if let (Step::Rows7(x, d), Some(Step::Rows7(y, e))) = (&steps[i], steps.get(i + 1)) {
+            if d[1] == e[1] && !(pass == 1 && *e == [1, 2, 3]) {
+                out.push(Step::Rows9([0, x[1], y[2], x[2], x[3], x[4], y[4], x[5], x[6]], [1, d[1], e[2], d[2]]));
+                i += 2;
+                continue;
+            }
+        }
+        out.push(steps[i].clone());
+        i += 1;
+    }
+    out
 }
 
 /// The cube turned as a whole (0 = x, 1 = y, 2 = z). With `own`, the
@@ -168,6 +194,8 @@ impl SolverN {
             } else {
                 &steps[..]
             };
+            let doubled = if p.double >> pass & 1 == 1 { in_twos(steps, pass) } else { steps.to_vec() };
+            let steps = &doubled[..];
             for (number, step) in steps.iter().enumerate() {
                 cands = self.advance(g, cands, step, pass, p)?;
                 if trace {
@@ -246,6 +274,15 @@ impl SolverN {
                     .unwrap_or_default();
                 (found, &depths[..])
             }
+            Step::Rows9(layers, depths) => {
+                let subs: Vec<(Vec<u8>, usize)> = cands.iter().map(|c| (g.sub_facelets(&c.f, layers), c.moves.len() - least)).collect();
+                let found = [(1, 0), (10, 1)]
+                    .iter()
+                    .map(|&(times, salt)| self.s9.rows(&self.s7, stage5, pass, &subs, p.beam * times, p.fan * cands.len(), salt, depths[1] > 2, p.more))
+                    .find(|found| !found.is_empty())
+                    .unwrap_or_default();
+                (found, &depths[..])
+            }
         };
         if found.is_empty() {
             return Err(format!("no staging found for a step {} layers deep", depths[depths.len() - 1]));
@@ -288,8 +325,9 @@ mod tests {
     #[test]
     #[ignore = "uses the cached native 4x4 to 7x7 tables"]
     fn staged_rows_keep_both_outer_wing_permutations_even() {
-        let solver = SolverN::load();
-        for n in [7, 8, 9, 10] {
+        let mut solver = SolverN::load();
+        for (n, double) in [(7, 0), (8, 0), (9, 0), (10, 0), (11, 3), (12, 3)] {
+            solver.staging.double = double;
             let g = Geometry::new(n);
             let mut f = g.solved();
             let mut seed = n as u64;

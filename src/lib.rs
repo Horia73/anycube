@@ -48,6 +48,7 @@ pub mod solver7;
 pub mod stage5;
 pub mod stage6;
 pub mod stage7;
+pub mod stage9;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod staging;
 pub mod sym;

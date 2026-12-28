@@ -66,6 +66,7 @@ pub struct SolverN {
     /// 5x5x5 solvers, its staging, and its inner steps.
     pub(crate) six: Solver6,
     pub(crate) s7: Stage7,
+    pub(crate) s9: crate::stage9::Stage9,
     home4: Home4,
     pub(crate) orbits5: Vec<crate::orbits::CentreOrbit>,
     /// How wide the staging of the centres goes.
@@ -231,7 +232,8 @@ impl SolverN {
         // Outer x, oblique, outer t, oblique, inner x, inner t: the obliques with the inner and with the outer ones.
         let home7 = AxisSolver::new("777", &all(&s7.orbits), 54, &[&[1, 3, 4, 5], &[1, 3, 0, 2]]);
         let home4 = Home4::new(&six.solver4.tabs);
-        SolverN { six, s7, home4, orbits5, staging: crate::staging::Staging::normal(), home5, home6, home7 }
+        let s9 = crate::stage9::Stage9::new(&s7);
+        SolverN { six, s7, s9, home4, orbits5, staging: crate::staging::Staging::normal(), home5, home6, home7 }
     }
 
     /// The four layers as a 4x4x4, reduced: its moves.
