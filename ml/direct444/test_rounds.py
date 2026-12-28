@@ -133,6 +133,11 @@ class RoundTest(unittest.TestCase):
             self.assertEqual(result["paired"]["shorter"], 1)
             with self.assertRaisesRegex(ValueError, "different experiment"):
                 sweep(search, data, out, plan, 4, "changed")
+            with (
+                patch.object(search, "history", 0.65),
+                self.assertRaisesRegex(ValueError, "different experiment"),
+            ):
+                sweep(search, data, out, plan, 4, "test")
             records = out / "02/short.jsonl"
             lines = records.read_text().splitlines()
             first = json.loads(lines[0])

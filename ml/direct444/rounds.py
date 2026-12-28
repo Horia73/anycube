@@ -109,6 +109,8 @@ def sweep(
         "radius": search.table.radius,
         "stages": stages,
     }
+    if search.history:
+        metadata["history"] = search.history
     manifest = out / "settings.json"
     settings = json.dumps(metadata, sort_keys=True, indent=2) + "\n"
     if manifest.exists():
@@ -204,6 +206,12 @@ def main() -> None:
     )
     p.add_argument("--budget", type=int, default=96)
     p.add_argument("--radius", type=int, default=5)
+    p.add_argument(
+        "--history",
+        type=float,
+        default=0.0,
+        help="discount for accumulated move penalties",
+    )
     p.add_argument("--device", choices=("cpu", "cuda"), default="cuda")
     args = p.parse_args()
     if (args.inputs is None) != (args.out is None):
@@ -213,7 +221,9 @@ def main() -> None:
     stages = args.stage or SCHEDULE[: args.rounds]
     torch.set_num_threads(3)
     table = Finish(Cube(args.geometry), args.radius)
-    search = Search(table, Net.load(args.model, args.device), args.device)
+    search = Search(
+        table, Net.load(args.model, args.device), args.device, history=args.history
+    )
     if args.inputs is None:
         single(search, input_state(args, search.cube), stages, args.budget)
         return

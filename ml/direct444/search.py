@@ -17,8 +17,17 @@ from torch import Tensor
 
 class Search:
     def __init__(
-        self, table: Finish, net: Net, device: str, others: tuple[Net, ...] = ()
+        self,
+        table: Finish,
+        net: Net,
+        device: str,
+        others: tuple[Net, ...] = (),
+        *,
+        history: float = 0.0,
     ):
+        if not 0 <= history <= 1:
+            raise ValueError("history must be in [0, 1]")
+        self.history = history
         self.table = table
         self.cube = table.cube
         self.models = [model.eval() for model in (net, *others)]
@@ -77,6 +86,8 @@ class Search:
         parent_value: bool = False,
     ) -> tuple[str | None, int]:
         """Only the state enters the search. No scramble, baseline or phase information."""
+        if self.history and not parent_value:
+            raise ValueError("history requires parent scoring")
         cube = self.cube
         root, frame = cube.start(state, hold)
         states = torch.as_tensor(root[None], device=self.device)
@@ -84,6 +95,7 @@ class Search:
         links: list[Tensor] = []
         last = torch.tensor([27], device=self.device)
         looked = 0
+        penalties = None
         for depth in range(budget + 1):
             hit = self.finish(states, hashed)
             if hit is not None:
@@ -99,6 +111,7 @@ class Search:
             if depth + self.table.radius >= budget:
                 break
             valid = self.allowed[last]
+            costs = None
             if states.size(0) * 27 <= width:
                 ids = valid.flatten().nonzero().flatten()
             else:
@@ -123,7 +136,16 @@ class Search:
                     # Use the distance and move logits from one evaluation per
                     # parent. Only the shortlisted children need materializing.
                     parent = torch.cat([v for v, _ in predictions])
-                    values = parent[ids // 27] - policy * probs.flatten()[ids]
+                    if self.history:
+                        # The unpruned initial levels carry no policy penalty.
+                        costs = (
+                            -probs
+                            if penalties is None
+                            else self.history * penalties[:, None] - probs
+                        )
+                        values = parent[ids // 27] + policy * costs.flatten()[ids]
+                    else:
+                        values = parent[ids // 27] - policy * probs.flatten()[ids]
                 else:
                     scores = []
                     for idx in ids.split(self.chunk):
@@ -151,11 +173,16 @@ class Search:
             hashed = child_ids[selected]
             seen = torch.cat((seen, hashed)).sort().values
             links.append(ids[selected])
+            if costs is not None:
+                # Deduplication can reorder the beam. Carry the paths that survived.
+                penalties = costs.flatten()[links[-1]]
             last = links[-1] % 27
         return None, looked
 
 
 def run(args: argparse.Namespace) -> None:
+    if args.history and not args.parent_value:
+        raise ValueError("--history requires --parent-value")
     if (
         min(args.width, args.branch, args.holds, args.limit) < 1
         or args.holds > 24
@@ -169,6 +196,7 @@ def run(args: argparse.Namespace) -> None:
         Net.load(args.model, args.device),
         args.device,
         tuple(Net.load(file, args.device) for file in args.ensemble),
+        history=args.history,
     )
     if args.inputs is None:
         solve_one(args, search)
@@ -334,6 +362,12 @@ def main() -> None:
     }.items():
         p.add_argument("--" + key, type=int, default=default)
     p.add_argument("--policy", type=float, default=0.25)
+    p.add_argument(
+        "--history",
+        type=float,
+        default=0.0,
+        help="discount for accumulated move penalties with --parent-value",
+    )
     p.add_argument(
         "--parent-value",
         action="store_true",

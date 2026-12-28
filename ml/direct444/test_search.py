@@ -102,6 +102,26 @@ class NetworkTest(unittest.TestCase):
         answer, _ = search.solve(self.cube.apply("U"), 1, 1, parent_value=True)
         self.assertEqual(answer, "U'")
 
+    def test_discounted_paths(self) -> None:
+        net = Net(16, 1)
+        table = Finish(self.cube, 0)
+        for bad in (-1, 1.1, float("nan")):
+            with self.assertRaises(ValueError):
+                Search(table, net, "cpu", history=bad)
+        search = Search(table, net, "cpu", history=0.65)
+        with self.assertRaisesRegex(ValueError, "parent scoring"):
+            search.solve(SOLVED, 10, 3)
+        with torch.no_grad():
+            net.head.weight.zero_()
+            net.head.bias.zero_()
+            net.head.bias[1 + self.cube.names.index("U'")] = 10
+            net.head.bias[1 + self.cube.names.index("R'")] = 9
+        word, _ = search.solve(self.cube.apply("R U"), 2, 2, parent_value=True)
+        self.assertEqual(word, "U' R'")
+        self.assertIsNone(
+            search.solve(self.cube.apply("U R Fw D"), 30, 3, 5, parent_value=True)[0]
+        )
+
     def test_replay(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             file = Path(tmp) / "train.tsv"
