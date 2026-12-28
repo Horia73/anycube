@@ -4581,6 +4581,29 @@ egg-solver dependency. Sticker replay checked the reference words and
 the results of anycube's fast, fixed-depth and adaptive searches. The
 reference timing came from a separate run, so there is no speed ranking.
 
+The [native full search](native-333-full.tsv) at `083819c` proved all
+64 optima independently, matching the egg-solver h6 lengths in every
+case (17.65625 HTM). Each search saw only its scramble. The reference
+lengths were compared after the run. The same sticker model verified
+all returned words. In the regular release build with the app, seven
+Rayon workers and a 60-second proof budget per cube, the mean solve
+took 5.50 seconds and the median 2.93. Other jobs shared the machine.
+Only three positions required 19 turns. At 52.03, 51.11 and 37.67
+seconds they accounted for 40% of the total elapsed search time.
+
+The batch command now uses the same full search as a single solve.
+Older versions ran the two-phase search alone for `row --mode full`.
+The last two columns of the file come from the proof status and
+elapsed time printed per case. A proof reaching the solution length
+is reported as `optimal`.
+
+```sh
+cargo build --locked --release --bin anycube
+bin=target/release/anycube
+"$bin" scrambles --size 3 --seed 1299 --length 50 --count 64 > target/optimal-input
+RAYON_NUM_THREADS=7 "$bin" row target/optimal-input --size 3 --mode full --time 60000
+```
+
 [The first exact-search probe](native-333-proof.tsv) used the same 20 inputs twice
 with the order reversed. The exact pass tests the largest of the three
 axis distances first and prefetches those independent reads before
