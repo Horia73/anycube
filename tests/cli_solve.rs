@@ -27,6 +27,16 @@ fn facelets(size: usize, moves: &str) -> String {
 }
 
 #[test]
+fn tail_filter_is_only_for_four() {
+    let result = anycube(&["solve", "--size", "3", "--tail8", "R"]);
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("4x4x4"));
+    let result = anycube(&["solve", "--size", "4", "--tail8", "R R'"]);
+    assert!(result.status.success());
+    assert!(String::from_utf8_lossy(&result.stdout).trim().is_empty());
+}
+
+#[test]
 fn bench_reads_indexed_and_plain_four_states_in_order() {
     let path = std::env::temp_dir().join(format!("anycube-states-{}", std::process::id()));
     let path_str = path.to_str().unwrap();

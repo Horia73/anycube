@@ -72,7 +72,9 @@ impl Tail {
                 rem - 1,
             );
         };
-        if rem > 5 {
+        // The small table is initialized lazily within a search worker.
+        // Only the larger table, built before solving, needs parallelism.
+        if rem > 5 && words.len() > (1 << 22) {
             P3_MOVES.par_iter().enumerate().for_each(child);
         } else {
             P3_MOVES.iter().enumerate().for_each(child);
