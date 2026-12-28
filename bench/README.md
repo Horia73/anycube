@@ -54,6 +54,11 @@ of each: the [README](../README.md#results).
 
 [H200 pilot and verified solutions](direct444.md) compares a direct neural
 search with normal mode on the same long scrambles and short walks.
+The [A100 model](direct444-spot.md) and [seven rounds of search](direct444-rounds.md)
+measure the effect of more training and wider beams. The
+[replay and hybrid study](direct444-hybrid.md) compares direct and
+normal solutions by scramble length, certifies short solutions and
+tests neural selection against random alternatives at equal call counts.
 
 ## Reproducing
 

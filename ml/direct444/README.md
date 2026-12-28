@@ -7,7 +7,9 @@ for paired lengths, misses and the certified 11-move case. The
 [A100 comparison](../../bench/direct444-spot.md) documents a continuation
 and a wider beam with `--parent-value`. The [seven-round experiment](../../bench/direct444-rounds.md)
 measures the cost of shorter solutions with the same weights on 100 further
-positions.
+positions. The [replay and hybrid study](../../bench/direct444-hybrid.md)
+compares direct solutions on short and long inputs and tests whether the
+network can pick better extra attempts for normal mode.
 
 ## Reproduce the input bundle
 
@@ -58,6 +60,11 @@ step and saves a checkpoint. This option does **not** release a rental.
   `--replay training.tsv` in a new directory. Each row is a training walk,
   a tab and a shorter solution. Every solution is checked before use.
   Keep all evaluation sets out of replay. The pilot used fresh walks only.
+  `--replay-holds 24` maps both ends of each step through every orientation
+  and verifies the transformed move. With `--replay-divisor 8`, one eighth
+  of a batch comes from those examples. Use `--replay-bounds` to penalize
+  only overestimates of the remaining solution length on replayed states.
+  The move targets and the loss on fresh walks stay unchanged.
 
 ## Solve one position
 
@@ -74,6 +81,42 @@ Add `--anycube /path/to/anycube` to also run the installed normal solver
 and print the shorter verified word. It may build its regular tables on
 first use. Without that option a miss exits with an error. On success
 stdout holds the solution and stderr holds diagnostics.
+
+### Direct CPU search for short scrambles
+
+With the replay model, a budget of 14 and three increasing beam widths,
+the following search solved all 130 positions in the
+[short test](../../bench/direct444-short14.tsv). It has no reduction phase.
+It can miss a solution, including one within the budget. With
+`--first-hit` each position stops at the first successful stage.
+
+```sh
+python rounds.py --model weights.npz --geometry geometry.json --device cpu \
+  --scramble "F2 Lw Fw' L' U Lw B2 D' Lw' Uw2 Fw2 F' U' Fw2" \
+  --budget 14 --history 0.65 --first-hit --stage 0,1024,12,0.25 \
+  --stage 0,16384,12,0.25 --stage 0,65536,12,0.25
+```
+
+### Optional hybrid search for long scrambles
+
+Run this example at the repository root with the replay model available.
+`hybrid.py` needs the local Rust executable. It is separate from the
+CUDA training bundle. Both single-position commands accept `--state`.
+
+```sh
+python ml/direct444/hybrid.py --model ml/direct444/runs/beat/weights.npz \
+  --geometry target/direct444/geometry.json --anycube target/release/anycube \
+  --scramble "$(sed -n '326p' bench/scrambles-1000.txt)" \
+  --both --retry-above 40 --compact
+```
+
+The hybrid keeps the verified normal solution and tries four more calls
+when it exceeds 40 turns. The model picks one rotation, one reflection
+and two first moves on different axes. Each candidate is replayed in the
+original orientation, including its opening turn. `--compact` merges
+compatible turns before comparing lengths. Use `--retry-above 0` to try
+all four on every unsolved cube. Omit `--both` for frames only or replace
+it with `--openings` for first moves only. Extra calls take time.
 
 ## Measure and verify
 
@@ -139,6 +182,9 @@ over the proposed children. Moves with the same parent compete on policy
 alone. A wider beam can spend the saved compute on more distinct states.
 The default still estimates each child's distance. In both modes
 `evaluated` counts scored moves, not network forward passes.
+In parent scoring, `--history H` adds a fraction H of the previous
+accumulated negative log probability to each move's penalty. This starts
+at the first level that needs pruning. The default H is zero.
 
 The search prunes repeated fingerprints. A collision could discard a path.
 The final table indexes all 5,303,422 canonical words through five moves,

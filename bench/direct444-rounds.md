@@ -8,6 +8,9 @@ saved another 1.38 moves per cube and added 7.26 seconds.
 
 [All solutions and timings](direct444-rounds.tsv) · [Code and setup](../ml/direct444/README.md)
 
+The [next experiment](direct444-hybrid.md) trains on verified paths,
+changes how the beam ranks moves and tries a hybrid on new positions.
+
 ## Average length and cumulative search time
 
 All seven rows include the same 100 cases. The solver retains a new answer
