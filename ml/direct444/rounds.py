@@ -68,16 +68,35 @@ def improve(
     return True
 
 
+def try_models(
+    models: tuple[Search, ...],
+    state: np.ndarray,
+    rec: dict,
+    spec: Stage,
+    budget: int,
+    first_hit: bool,
+) -> bool:
+    """Run separate beams. Every new model must beat the best actual path."""
+    changed = False
+    for model in models:
+        if rec["length"] == 0 or (first_hit and rec["solution"] is not None):
+            break
+        if improve(model, state, rec, spec, budget):
+            changed = True
+    return changed
+
+
 def single(
     search: Search,
     state: np.ndarray,
     stages: list[Stage],
     budget: int,
     first_hit: bool = False,
+    others: tuple[Search, ...] = (),
 ) -> None:
     rec = attempt(0)
     for number, spec in enumerate(stages, 1):
-        if improve(search, state, rec, spec, budget):
+        if try_models((search, *others), state, rec, spec, budget, first_hit):
             print(
                 f"Round {number}, {rec['length']} OBTM, {rec['seconds']:.3f} s",
                 file=sys.stderr,
@@ -95,18 +114,21 @@ def sweep(
     out: Path,
     stages: list[Stage],
     budget: int,
-    model_id: str,
+    model_id: str | list[str],
     first_hit: bool = False,
+    others: tuple[Search, ...] = (),
 ) -> None:
     if budget < 0 or not stages:
         raise ValueError("expected a nonnegative budget and at least one stage")
+    if others and (not isinstance(model_id, list) or len(model_id) != 1 + len(others)):
+        raise ValueError("expected one ID per model")
     scrambles = source.read_text().splitlines()
     if not scrambles or any(not s.strip() or "\t" in s for s in scrambles):
         raise ValueError("expected one nonempty scramble per line, without answers")
     cube = search.cube
     states = [cube.apply(scramble) for scramble in scrambles]
     out.mkdir(parents=True, exist_ok=True)
-    metadata = {
+    metadata: dict[str, object] = {
         "model": model_id,
         "geometry": hashlib.sha256(
             cube.raw.tobytes() + cube.frames.tobytes()
@@ -169,9 +191,9 @@ def sweep(
             continue
         improved = 0
         for i, state in enumerate(states):
-            if first_hit and rows[i]["solution"] is not None:
-                continue
-            improved += improve(search, state, rows[i], spec, budget)
+            improved += try_models(
+                (search, *others), state, rows[i], spec, budget, first_hit
+            )
         # The JSONL file is the commit point. A preemption can cost at most one round.
         tmp = results.with_suffix(".tmp")
         tmp.write_text("".join(json.dumps(row) + "\n" for row in rows))
@@ -202,6 +224,13 @@ def main() -> None:
     p = argparse.ArgumentParser(description=__doc__)
     for name in ("model", "geometry"):
         p.add_argument("--" + name, type=Path, required=True)
+    p.add_argument(
+        "--also-model",
+        type=Path,
+        action="append",
+        default=[],
+        help="try a separate beam with another model at each stage (repeatable)",
+    )
     source = p.add_mutually_exclusive_group(required=True)
     source.add_argument("--inputs", type=Path)
     source.add_argument("--scramble")
@@ -252,27 +281,38 @@ def main() -> None:
     stages = args.stage or SCHEDULE[: args.rounds]
     torch.set_num_threads(3)
     table = Finish(Cube(args.geometry), args.radius)
-    search = Search(
-        table,
-        Net.load(args.model, args.device, table.cube),
-        args.device,
-        history=args.history,
-        mirror=args.mirror,
-        cache=args.cache,
+    paths = [args.model, *args.also_model]
+    search, *rest = (
+        Search(
+            table,
+            Net.load(path, args.device, table.cube),
+            args.device,
+            history=args.history,
+            mirror=args.mirror,
+            cache=args.cache,
+        )
+        for path in paths
     )
     if args.inputs is None:
         single(
-            search, input_state(args, search.cube), stages, args.budget, args.first_hit
+            search,
+            input_state(args, search.cube),
+            stages,
+            args.budget,
+            args.first_hit,
+            tuple(rest),
         )
         return
+    ids = [hashlib.sha256(path.read_bytes()).hexdigest() for path in paths]
     sweep(
         search,
         args.inputs,
         args.out,
         stages,
         args.budget,
-        hashlib.sha256(args.model.read_bytes()).hexdigest(),
+        ids if rest else ids[0],
         args.first_hit,
+        tuple(rest),
     )
 
 

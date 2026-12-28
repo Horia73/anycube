@@ -18,6 +18,38 @@ from verify import check
 
 
 class RoundTest(unittest.TestCase):
+    def test_multiple_models(self) -> None:
+        table = Finish(Cube(GEOMETRY), 1)
+        first = Search(table, Net(16, 1), "cpu")
+        second = Search(table, Net(32, 1, table.cube), "cpu")
+        state = table.cube.apply("Fw")
+        for stop in (True, False):
+            out = io.StringIO()
+            with (
+                patch.object(first, "solve", return_value=("Fw Fw Fw", 7)),
+                patch.object(second, "solve", return_value=("Fw'", 5)) as solve,
+                redirect_stdout(out),
+                redirect_stderr(io.StringIO()),
+            ):
+                single(first, state, SCHEDULE[:1], 6, stop, (second,))
+            self.assertEqual(out.getvalue(), "Fw Fw Fw\n" if stop else "Fw'\n")
+            if stop:
+                solve.assert_not_called()
+            else:
+                self.assertEqual(solve.call_args.args[2], 2)
+        with tempfile.TemporaryDirectory() as root:
+            data = Path(root) / "short.txt"
+            data.write_text("Fw\n")
+            run = Path(root) / "combined"
+            args = (first, data, run, SCHEDULE[:1], 3)
+            with patch.object(first, "solve", return_value=(None, 7)):
+                sweep(*args, ["a", "b"], True, (second,))
+            self.assertEqual((run / "01/short.tsv").read_text(), "Fw\tFw'\n")
+            with self.assertRaisesRegex(ValueError, "different experiment"):
+                sweep(*args, ["b", "a"], True, (second,))
+            with self.assertRaisesRegex(ValueError, "one ID"):
+                sweep(*args, "a", True, (second,))
+
     def test_first_hit(self) -> None:
         search = Search(Finish(Cube(GEOMETRY), 1), Net(16, 1), "cpu")
         state = search.cube.apply("Fw")
