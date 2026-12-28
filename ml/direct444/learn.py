@@ -84,11 +84,28 @@ class Block(nn.Module):
 
 class Net(nn.Module):
     eye: Tensor
+    paint: Tensor
 
-    def __init__(self, width: int, blocks: int, relations: Cube | None = None):
+    def __init__(
+        self,
+        width: int,
+        blocks: int,
+        relations: Cube | None = None,
+        *,
+        centre_frame: Cube | None = None,
+    ):
         super().__init__()
         self.width, self.blocks = width, blocks
         self.relations = Relations(relations) if relations is not None else None
+        self.centre_frame = centre_frame is not None
+        if centre_frame is not None:
+            # Two adjacent reference centres fix a colour frame when the
+            # centres are uniform. Else the lookup still gives a permutation.
+            # Only the model input changes. Search always uses all 96 stickers.
+            lut = np.tile(np.arange(6, dtype=np.uint8), (36, 1))
+            for colors in centre_frame.colors:
+                lut[6 * int(colors[0]) + int(colors[1])] = np.argsort(colors)
+            self.register_buffer("paint", torch.from_numpy(lut), persistent=False)
         features = 576 + (Relations.size if self.relations is not None else 0)
         self.register_buffer("eye", torch.eye(6), persistent=False)
         self.body = nn.Sequential(
@@ -100,6 +117,9 @@ class Net(nn.Module):
         self.head = nn.Linear(width, 28)
 
     def forward(self, states: Tensor) -> tuple[Tensor, Tensor]:
+        if self.centre_frame:
+            pair = states[:, 5].long() * 6 + states[:, 21]
+            states = self.paint[pair].gather(1, states.long())
         x = self.eye[states.long()].flatten(1)
         if self.relations is not None:
             x = torch.cat((x, self.relations(states).to(x.dtype)), dim=1)
@@ -116,6 +136,8 @@ class Net(nn.Module):
             raise ValueError("use the same or double width and at least as many blocks")
         if self.relations is None and source.relations is not None:
             raise ValueError("cannot remove piece relations from a trained model")
+        if self.centre_frame != source.centre_frame:
+            raise ValueError("cannot change the colour frame of a trained model")
         target = self.state_dict()
         for key, weight in source.state_dict().items():
             if (
@@ -152,6 +174,7 @@ class Net(nn.Module):
                 width=self.width,
                 blocks=self.blocks,
                 relations=self.relations is not None,
+                centre_frame=self.centre_frame,
                 **{k: v.cpu().numpy() for k, v in self.state_dict().items()},
             )
         tmp.replace(file)
@@ -164,9 +187,15 @@ class Net(nn.Module):
             if not (1 <= width <= 4096 and 0 <= blocks <= 32):
                 raise ValueError("bad model size")
             use_relations = bool(arrays.get("relations", False))
-            if use_relations and cube is None:
+            centre_frame = bool(arrays.get("centre_frame", False))
+            if (use_relations or centre_frame) and cube is None:
                 raise ValueError("this model requires the cube geometry")
-            net = Net(width, blocks, cube if use_relations else None)
+            net = Net(
+                width,
+                blocks,
+                cube if use_relations else None,
+                centre_frame=cube if centre_frame else None,
+            )
             net.load_state_dict(
                 {k: torch.from_numpy(arrays[k]) for k in net.state_dict()}
             )
@@ -176,7 +205,7 @@ class Net(nn.Module):
 class Walks:
     """Canonical walks in reverse order, so the labels obey the search's move mask."""
 
-    def __init__(self, cube: Cube, device: str):
+    def __init__(self, cube: Cube, device: str, outer_start: int = 0):
         self.device = "cuda" if device == "cuda" else "cpu"
         self.perm = torch.tensor(cube.perm, dtype=torch.long, device=self.device)
         self.solved = torch.tensor(SOLVED, device=self.device)
@@ -187,18 +216,52 @@ class Walks:
             np.stack([np.resize(np.flatnonzero(row), 1512) for row in rows]),
             device=self.device,
         )
+        self.outer_start = outer_start
+        if outer_start:
+            if outer_start < 0:
+                raise ValueError("negative outer start")
+            # 7560 is divisible by all unrestricted, outer-only and
+            # wide-only successor counts for a run of outer turns.
+            kinds = [rows, rows & (np.arange(27) < 18), rows & (np.arange(27) >= 18)]
+            self.mixed = torch.tensor(
+                np.stack(
+                    [
+                        [np.resize(np.flatnonzero(row), 7560) for row in mask]
+                        for mask in kinds
+                    ]
+                ),
+                device=self.device,
+            )
 
     def draw(
         self, trajectories: int, depth: int, seed: int
     ) -> tuple[Tensor, Tensor, Tensor]:
         dev = self.device
         g = torch.Generator(device=dev).manual_seed(seed)
-        choices = torch.randint(1512, (depth, trajectories), generator=g, device=dev)
+        if self.outer_start > depth:
+            raise ValueError("outer start exceeds walk depth")
+        choices = torch.randint(
+            7560 if self.outer_start else 1512,
+            (depth, trajectories),
+            generator=g,
+            device=dev,
+        )
+        if self.outer_start:
+            # A quarter of walks remain unrestricted for the direct search.
+            # Others begin with a random number of outer turns from solved.
+            boundary = torch.randint(
+                self.outer_start, depth + 1, (trajectories,), generator=g, device=dev
+            )
+            boundary[::4] = -1
         x = self.solved.expand(trajectories, 96)
         m = torch.full((trajectories,), 27, device=dev)
         examples, labels = [], []
-        for pick in choices.unbind():
-            m = self.next[m, pick]
+        for i, pick in enumerate(choices.unbind()):
+            if self.outer_start:
+                kind = boundary.gt(i).long() + 2 * boundary.eq(i).long()
+                m = self.mixed[kind, m, pick]
+            else:
+                m = self.next[m, pick]
             x = x.gather(1, self.perm[m])
             examples.append(x)
             labels.append(self.inverse[m])
@@ -287,11 +350,16 @@ def train(args: argparse.Namespace) -> None:
     torch.manual_seed(args.seed)
     args.out.mkdir(parents=True, exist_ok=True)
     cube = Cube(args.geometry)
-    data = Walks(cube, device)
+    data = Walks(cube, device, args.outer_start)
     extra = (
         replay(cube, args.replay, device, args.replay_holds) if args.replay else None
     )
-    net = Net(args.width, args.blocks, cube if args.relations else None).to(device)
+    net = Net(
+        args.width,
+        args.blocks,
+        cube if args.relations else None,
+        centre_frame=cube if args.centre_frame else None,
+    ).to(device)
     optim = torch.optim.AdamW(
         net.parameters(),
         lr=args.lr,
@@ -306,6 +374,10 @@ def train(args: argparse.Namespace) -> None:
     }
     if args.relations:
         config["relations"] = True
+    if args.outer_start:
+        config["outer_start"] = args.outer_start
+    if args.centre_frame:
+        config["centre_frame"] = True
     if args.replay:
         config.update(
             replay_sha256=hashlib.sha256(args.replay.read_bytes()).hexdigest(),
@@ -467,6 +539,17 @@ def main() -> None:
     )
     p.add_argument("--lr", type=float, default=0.002)
     p.add_argument("--policy", type=float, default=0.15)
+    p.add_argument(
+        "--outer-start",
+        type=int,
+        default=0,
+        help="start 3/4 of walks from solved with at least this many outer turns",
+    )
+    p.add_argument(
+        "--centre-frame",
+        action="store_true",
+        help="express input colours relative to two reference centres",
+    )
     p.add_argument(
         "--relations",
         action="store_true",

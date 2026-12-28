@@ -57,6 +57,40 @@ class NetworkTest(unittest.TestCase):
             for x, y in zip(expected, loaded(st)):
                 torch.testing.assert_close(x, y)
 
+    def test_outer_walks(self) -> None:
+        walks = Walks(self.cube, "cpu", outer_start=10)
+        x, _, m = walks.draw(160, 20, 42)
+        moves = m.numpy().reshape(20, 160)
+        ordinary = np.arange(160) % 4 == 0
+        self.assertTrue((moves[:10, ~ordinary] < 18).all())
+        self.assertTrue((moves[:10, ordinary] >= 18).any())
+        self.assertTrue((moves[10:, ~ordinary] >= 18).any())
+        self.assertTrue(ALLOWED[moves[1:], moves[:-1]].all())
+        states = x.numpy().reshape(20, 160, 96)
+        for i in range(20):
+            recovered = np.take_along_axis(states[i], self.cube.perm[moves[i]], axis=1)
+            np.testing.assert_array_equal(
+                recovered, states[i - 1] if i else np.tile(SOLVED, (160, 1))
+            )
+        with self.assertRaises(ValueError):
+            walks.draw(1, 9, 0)
+
+    def test_centre_frame(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp, torch.no_grad():
+            path = Path(tmp) / "weights.npz"
+            net = Net(16, 1, centre_frame=self.cube).eval()
+            net.export(path)
+            loaded = Net.load(path, "cpu", self.cube)
+            with self.assertRaises(ValueError):
+                Net.load(path, "cpu")
+            with self.assertRaises(ValueError):
+                net.initialize(Net(16, 1))
+            state = self.cube.apply("R L2 U F D")
+            views = torch.tensor(self.cube.colors[:, state])
+            for a, b in zip(net(views), loaded(views)):
+                torch.testing.assert_close(a, b)
+                torch.testing.assert_close(a, a[:1].expand_as(a))
+
     def test_piece_relations(self) -> None:
         cube = self.cube
         features = Relations(cube)
