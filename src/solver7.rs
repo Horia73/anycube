@@ -52,8 +52,9 @@ pub struct Matching {
     /// oblique pattern, second oblique pattern). A move's cost is shared out
     /// so that the three axes may be added: a face turn counts for its own
     /// axis, a wide half turn half for each of the other two.
-    t: [[Vec<u8>; 2]; 3],
-    x: [[Vec<u8>; 2]; 3],
+    // Both choices are read together. Their distances share a cache line.
+    t: [Vec<[u8; 2]>; 3],
+    x: [Vec<[u8; 2]>; 3],
 }
 
 /// Cheapest way to a goal from every state. Move `j` takes state `s` to
@@ -191,7 +192,8 @@ impl Matching {
         for tab in [&t0, &t1, &t2].iter().flat_map(|t| t.iter()).chain([&x0, &x1, &x2].iter().flat_map(|t| t.iter())) {
             assert!(tab.iter().all(|&d| d != FAR), "every staged pattern can be matched");
         }
-        Matching { moves, rank8, t: [t0, t1, t2], x: [x0, x1, x2] }
+        let pair = |[a, b]: [Vec<u8>; 2]| a.into_iter().zip(b).map(|(x, y)| [x, y]).collect();
+        Matching { moves, rank8, t: [t0, t1, t2].map(pair), x: [x0, x1, x2].map(pair) }
     }
 }
 
@@ -208,8 +210,8 @@ impl Match<'_> {
     fn axis(&self, n: &[u32; 5], axis: usize) -> u8 {
         let pat = |k: usize| self.m.rank8[((n[k] >> (8 * axis)) & 255) as usize] as usize;
         let (t, x) = (pat(1) * 70 + pat(4), (pat(0) * 70 + pat(2)) * 70 + pat(3));
-        let (tt, xt) = (&self.m.t[axis], &self.m.x[axis]);
-        tt[0][t].max(xt[0][x]).min(tt[1][t].max(xt[1][x]))
+        let (tt, xt) = (self.m.t[axis][t], self.m.x[axis][x]);
+        tt[0].max(xt[0]).min(tt[1].max(xt[1]))
     }
 }
 
