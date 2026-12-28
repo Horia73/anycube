@@ -262,6 +262,15 @@ impl Two3 {
         self.search(t, cube, effort, Some(max_len), 0, None, None).0
     }
 
+    /// Like `solve_within`, but stop at the deadline even if no solution
+    /// fits. The caller already has a longer solution in hand.
+    pub fn solve_within_until(
+        &self, t: &T3, cube: &C3, effort: Effort, max_len: usize, until: Instant,
+    ) -> Option<Vec<u8>> {
+        let halt = Halt { until, stop: AtomicBool::new(false) };
+        self.search(t, cube, effort, Some(max_len), 0, None, Some(&halt)).0
+    }
+
     /// Many short solutions instead of one: for a robot, whose time for a
     /// solution is not its length, to choose among. Every way into the
     /// domino subgroup is followed on the three axes, for the cube and its
@@ -993,6 +1002,9 @@ mod tests {
             let c3 = C3::from_cube(&cube).unwrap();
             let free = two.solve(&t, &c3, effort);
             let same = two.solve_within(&t, &c3, effort, free.len()).expect("a solution of the length found without a limit");
+            assert!(two.solve_within_until(&t, &c3, effort, free.len(), Instant::now()).is_none());
+            let later = Instant::now() + std::time::Duration::from_secs(30);
+            assert_eq!(two.solve_within_until(&t, &c3, effort, free.len(), later), Some(same.clone()));
             assert_eq!(same.len(), free.len(), "scramble {}", scr);
             let mut c = cube;
             c.apply_seq(&same);

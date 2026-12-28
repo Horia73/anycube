@@ -990,7 +990,7 @@ fn solve3(cube: &Cube, state: Option<&str>, args: &[String]) {
         // solution in hand takes a fraction of the time of finding one: a deeper two-phase
         // search first, if the first one is not there yet.
         if sol.len() > 18 && effort.depth < Effort::DEEP.depth {
-            if let Some(shorter) = two.solve_within(&t, &c3, Effort::DEEP, 18) {
+            if let Some(shorter) = two.solve_within_until(&t, &c3, Effort::DEEP, 18, deadline) {
                 sol = shorter;
             }
         }
