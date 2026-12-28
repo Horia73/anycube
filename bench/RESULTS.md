@@ -4657,6 +4657,30 @@ RAYON_NUM_THREADS=7 ANYCUBE_DEBUG=1 "$bin" bench states.txt --states --limit 50 
   --first 11 --deeper 12:64,13:28 --exact 4 --exact-cap 15 --out limited.tsv
 ```
 
+Keeping the shorter verified word from the two runs gives 40.160.
+This requires both searches. A separate offline experiment revisited
+the last wide turn of the saved answers, including the stock answer,
+on positions still at 40 moves or more. It tried cuts up to nine turns
+back with two turns of slack, and up to 256 distinct reductions per
+position. With a first phase of at most 11 moves it saved one move
+on case 30, giving 40.140 overall. Deepening the first four candidates
+to 13 and the next 28 to 12 gave no further saving. This is not a
+shipping preset. The only replacement word was
+
+```text
+Uw' F2 Uw Fw U B2 Fw' Rw' B Uw F2 R2 B' D' R D2 Uw2 R Uw2 R2 L' U2 Rw2 U2 L Fw2 U D2 L U D' L' F' D2 R2 L U2 L F2
+```
+
+The [sticker replay tool](replay444.rs) checks the saved solutions and
+counts their moves without loading any solver tables. Build the library
+with the development profile in the reproduction section below, then run
+
+```sh
+rustc --edition 2021 -L dependency=target/release/deps \
+  --extern anycube=target/release/libanycube.rlib bench/replay444.rs -o target/replay444
+target/replay444 states.txt bench/native-444-seed42.tsv bench/native-444-exact.tsv
+```
+
 The ordinary 4x4x4 search now generates 2,888,870,408 bytes of tables.
 Four cases produced the same words in a cache without the optional
 1.72 GB exact table. The four-turn joint search index takes about
