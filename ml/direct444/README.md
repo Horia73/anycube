@@ -22,7 +22,7 @@ bash ml/direct444/prepare.sh
 
 This builds the Rust verifier and exports the 36 sticker permutations and
 24 rotations. It runs the small tests without fitting a model. The resulting
-`target/direct444/bundle.tar.gz` contains just three Python scripts, the
+`target/direct444/bundle.tar.gz` contains just four Python scripts, the
 geometry and fixed test inputs. Upload only this bundle to an empty directory
 on the GPU machine. No credentials, account files or Rust build are needed
 there.
@@ -144,6 +144,31 @@ including equivalent words. Every table hit is checked against the actual
 stickers and the full answer is replayed in the original hold. This gives
 an exact ending and a verified solution. Beam pruning prevents a global
 optimality guarantee.
+
+## Save improvements after every round
+
+`rounds.py` runs one parent-scored beam per input per round. Each
+`--stage` sets the hold (0–23), beam width, proposals per parent and
+policy weight. Use an input file containing only scrambles, one per line.
+For instance, on the GPU with the extended model, run this two-round test.
+
+```sh
+python rounds.py --model more/weights.npz --geometry geometry.json \
+  --inputs walk20.txt --out sweep --budget 96 \
+  --stage 0,65536,12,0.25 --stage 1,262144,12,0.25
+```
+
+A hit caps all later searches on that position at one move shorter than
+the best answer. A miss retains any verified answer. Each numbered
+directory contains cumulative JSONL and TSV results usable by
+`verify.py`. Times and proposal counts are cumulative per position.
+
+After an interruption, repeat the same command with the same model,
+geometry, inputs and settings. The script replays saved answers before
+continuing. The final JSONL rename marks a completed round. If moving
+to a new host, copy `settings.json` and the completed round directories
+with their TSV and JSONL files. A different experiment needs a new output
+directory.
 
 ## Certify a short solution
 
