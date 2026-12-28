@@ -821,10 +821,12 @@ fn row(args: &[String]) {
             let t = T3::new();
             let two = anycube::two3::Two3::load(&t);
             let effort = effort3(args);
+            let adaptive = opt(args, "--depth").is_none() && effort == anycube::two3::Effort::NORMAL;
             let counted = args.iter().any(|a| a == "--ways");
             Box::new(move |g, scr, _| {
                 let c3 = small(scr)?.with_home_centres().and_then(|c| C3::from_cube(&c));
-                let (sol, ways) = two.solve_counted(&t, &c3.ok_or_else(|| "not a 3x3x3 state".to_string())?, effort);
+                let c3 = c3.ok_or_else(|| "not a 3x3x3 state".to_string())?;
+                let (sol, ways) = if adaptive { two.balanced(&t, &c3) } else { two.solve_counted(&t, &c3, effort) };
                 if counted {
                     eprint!("{:>10} ways  ", ways);
                 }
@@ -989,7 +991,11 @@ fn solve3(cube: &Cube, state: Option<&str>, args: &[String]) {
     let t0 = Instant::now();
     let t = T3::new();
     let two = Two3::load(&t);
-    let mut sol = two.solve(&t, &c3, effort);
+    let mut sol = if opt(args, "--depth").is_none() && effort == Effort::NORMAL {
+        two.balanced(&t, &c3).0
+    } else {
+        two.solve(&t, &c3, effort)
+    };
     let mut note = "two-phase search".to_string();
     if opt(args, "--mode") == Some("full") {
         // Exact search on all cores; falls back to the two-phase solution at the time limit.

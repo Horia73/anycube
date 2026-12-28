@@ -6,11 +6,21 @@
 
 | Flag | fast | normal | full | Meaning |
 |---|---|---|---|---|
-| `--depth` | 12 | 14 | 14, then 15 | longest first phase of the two-phase search that is tried in full |
+| `--depth` | 12 | adaptive | adaptive, then 15 | setting a number selects a fixed first-phase depth |
 | `--variants` | 6 | 6 | 6 | how many of the six variants (three axes, the cube and its inverse) are tried at that length; the shorter lengths are tried in all six |
 | `--time` | | | 120000 | milliseconds the search for the optimal solution may take; past them the two-phase solution is returned |
 
-Each move of `--depth` takes about 13 times as long. On the 100 scrambles
+Native normal mode first tries all six variants through depth 13.
+At 18 moves or more it tries one extra quarter turn outside the domino
+subgroup on each axis, searching through depth 12 from these positions.
+This can change the last turn of a solution, or the first when searching
+the inverse. The extra turn counts towards the limit. If the answer
+still takes at least 18 moves, the ordinary search continues at depth 14.
+At 19 moves or more the extra-turn search also tries depth 13.
+Every pass keeps the previous answer on ties. The tables are the same
+as before. Use `--depth 14` to repeat the previous fixed search.
+
+Each move of fixed `--depth` takes about 13 times as long. On the 100 scrambles
 of `bench/scrambles333-100.txt`:
 
 | `--depth` | 12 | 13 | 14 | 15 |
@@ -18,8 +28,10 @@ of `bench/scrambles333-100.txt`:
 | Moves | 18.84 | 18.41 | 18.13 | 17.87 |
 | Seconds | 0.002 | 0.02 | 0.20 | 2.9 |
 
-`full` asks for 15 only when 14 has found nothing under 19 moves, and then
-only for a solution of 18 or fewer.
+`full` asks for 15 only when the initial search has found nothing under
+19 moves, and then only for a solution of 18 or fewer. That step shares
+the exact search's time limit. The initial solution and loading the
+tables take additional time.
 
 ## 5x5x5
 

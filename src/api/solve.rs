@@ -78,7 +78,11 @@ pub(crate) fn two3() -> &'static crate::two3::Two3 {
 #[cfg(not(target_arch = "wasm32"))]
 fn solve3(c3: &C3, mode: Mode) -> Vec<u8> {
     use crate::two3::Effort;
-    two3().solve(t3(), c3, if mode == Mode::Fast { Effort::FAST } else { Effort::NORMAL })
+    if mode == Mode::Fast {
+        two3().solve(t3(), c3, Effort::FAST)
+    } else {
+        two3().balanced(t3(), c3).0
+    }
 }
 
 /// In the browser there is one core and no file to keep a table in: the search of `c3.rs`.

@@ -15,6 +15,7 @@ once.
 | `phase1-333.bin`, `phase2-333.bin` | 179 MB | 5 s | the two-phase search of the 3x3x3, which finishes every size |
 | `pairing.bin` | 240 MB | 20 s | moves to pair the dedges in phase 3 |
 | `tail444-seven.bin` | 32 MiB | on first use | seven-move phase 3 suffixes by wing permutation, centres and parity |
+| `tail444-eight-256.bin` | 256 MiB | on first use with `--tail8` | optional joint test one move earlier in the 4x4x4 search |
 | nine small files | 70 MB | under 1 s | everything else, so that start-up reads instead of rebuilding |
 
 The 2x2x2 solver needs only `cube222.bin` (3.7 MB). The 3x3x3 solver needs

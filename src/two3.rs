@@ -39,7 +39,7 @@ pub struct Effort {
 impl Effort {
     /// A few milliseconds.
     pub const FAST: Effort = Effort { depth: 12, variants: 6 };
-    /// The default: a fraction of a second.
+    /// Full fixed-depth control for the normal search.
     pub const NORMAL: Effort = Effort { depth: 14, variants: 6 };
     /// A few seconds: what `--mode full` asks for before it looks for the optimal solution.
     pub const DEEP: Effort = Effort { depth: 15, variants: 6 };
@@ -262,6 +262,48 @@ impl Two3 {
         self.search(t, cube, effort, Some(max_len), 0, None, None).0
     }
 
+    /// Native 3x3 normal mode. Give a short answer a smaller budget and
+    /// try different last moves before paying for another full level.
+    /// Returns the solution and the number of subgroup arrivals examined.
+    pub fn balanced(&self, t: &T3, cube: &C3) -> (Vec<u8>, u64) {
+        let (mut best, mut ways) = self.solve_counted(t, cube, Effort { depth: 13, variants: 6 });
+        if best.len() >= 18 {
+            let (word, count) = self.premove(t, cube, 12, 0, best.len() - 1);
+            ways += count;
+            if let Some(word) = word { best = word; }
+        }
+        if best.len() >= 18 {
+            let (word, count) = self.search(t, cube, Effort::NORMAL, Some(best.len() - 1), 14, None, None);
+            ways += count;
+            if let Some(word) = word { best = word; }
+        }
+        if best.len() >= 19 {
+            let (word, count) = self.premove(t, cube, 13, 13, best.len() - 1);
+            ways += count;
+            if let Some(word) = word { best = word; }
+        }
+        (best, ways)
+    }
+
+    /// Try a quarter turn outside the domino subgroup at the other
+    /// end of the solution. If (m * cube) * word = I, then
+    /// cube * word * m = I. Try the inverse as well so either end can
+    /// take the extra turn. The bound includes that turn.
+    fn premove(&self, t: &T3, cube: &C3, depth: usize, first: usize, max_len: usize) -> (Option<Vec<u8>>, u64) {
+        let Some(room) = max_len.checked_sub(1) else { return (None, 0) };
+        let mut variants = Vec::with_capacity(48);
+        for (r, rinv, rot) in &t.frames {
+            let conj = rinv.mul(cube).mul(rot);
+            for (c, inverse) in [(conj, false), (conj.inverse(), true)] {
+                for m in [3u8, 5, 6, 8, 12, 14, 15, 17] {
+                    variants.push((t.moves[m as usize].mul(&c), *r, inverse, m));
+                }
+            }
+        }
+        let effort = Effort { depth, variants: variants.len() };
+        self.search_variants(t, &variants, effort, Some(room), first, None, None)
+    }
+
     /// Like `solve_within`, but stop at the deadline even if no solution
     /// fits. The caller already has a longer solution in hand.
     pub fn solve_within_until(
@@ -460,18 +502,32 @@ impl Two3 {
         if *cube == C3::identity() {
             return (Some(Vec::new()), 0);
         }
-        let ct = cube_tables();
-        let mut variants = Vec::new();
+        let mut variants = Vec::with_capacity(6);
         for (r, rinv, rot) in &t.frames {
             let conj = rinv.mul(cube).mul(rot);
-            variants.push((conj, *r, false));
-            variants.push((conj.inverse(), *r, true));
+            variants.push((conj, *r, false, NO_MOVE));
+            variants.push((conj.inverse(), *r, true, NO_MOVE));
         }
+        self.search_variants(t, &variants, effort, max_len, first_depth, collect, halt)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn search_variants(
+        &self,
+        t: &T3,
+        variants: &[(C3, usize, bool, u8)],
+        effort: Effort,
+        max_len: Option<usize>,
+        first_depth: usize,
+        collect: Option<&Collector>,
+        halt: Option<&Halt>,
+    ) -> (Option<Vec<u8>>, u64) {
+        let ct = cube_tables();
         let follow = followers();
         // The roots, and every start two moves in: the pieces of work of the longer lengths.
         let mut roots = Vec::new();
         let mut starts = Vec::new();
-        for (v, (c, _, _)) in variants.iter().enumerate() {
+        for (v, (c, _, _, _)) in variants.iter().enumerate() {
             let (tw, fl, sl) = t.coords(c);
             let d = self.first.exact(t, tw, fl, sl);
             let node = Node { tw: tw as u16, fl: fl as u16, sl: sl as u16, d, cp: perm_rank(&c.cp) as u16, ..Node::default() };
@@ -550,7 +606,10 @@ impl Two3 {
             };
         }
         let Some((_, v, mut sol)) = out.into_inner().unwrap() else { return (None, probes) };
-        let (_, r, inverse) = variants[v];
+        let (_, r, inverse, premove) = variants[v];
+        if premove != NO_MOVE {
+            sol.push(premove);
+        }
         if inverse {
             sol = inv_seq(&sol);
         }
@@ -963,6 +1022,50 @@ mod tests {
         assert_eq!(finish_order(&cubes, &found, 2, 19), (vec![], 40));
         assert_eq!(finish_order(&cubes, &found, usize::MAX, 17), (vec![0, 3, 4, 1, 2], 40));
         assert_eq!(finish_order(&[], &[], 28, 17), (vec![], 0));
+    }
+
+    #[test]
+    fn a_premove_is_returned_to_the_right_end_in_every_frame() {
+        let t = T3::new();
+        let two = Two3::load(&t);
+        let cube = Cube::from_moves(&parse_moves("R F2 U'").unwrap());
+        let c3 = C3::from_cube(&cube).unwrap();
+        let effort = Effort { depth: 5, variants: 1 };
+        for &(r, rinv, rot) in &t.frames {
+            let conj = rinv.mul(&c3).mul(&rot);
+            for (c, inverse) in [(conj, false), (conj.inverse(), true)] {
+                for m in [3u8, 8, 12, 17] {
+                    let variants = [(t.moves[m as usize].mul(&c), r, inverse, m)];
+                    let (sol, _) = two.search_variants(&t, &variants, effort, Some(4), 0, None, None);
+                    let sol = sol.unwrap();
+                    let mut check = cube;
+                    check.apply_seq(&sol);
+                    assert!(check.is_solved());
+                    assert!(sol.len() <= 5);
+                }
+            }
+        }
+        assert!(two.premove(&t, &c3, 5, 0, 2).0.is_none());
+        assert_eq!(two.balanced(&t, &C3::identity()).0, Vec::<u8>::new());
+    }
+
+    #[test]
+    fn balanced_uses_both_ends_and_repeats_across_pool_sizes() {
+        let t = T3::new();
+        let two = Two3::load(&t);
+        let scr = "F2 D' U' R L2 D2 F' R L' R2 F D U D U' F2 U L2 F2 R2 B L' U L' R B' D' R' B' F R L' B2 L' D F' R2 L R2 B2 D2 B2 D2 U2 L2 R' B U D F";
+        let cube = Cube::from_moves(&parse_moves(scr).unwrap());
+        let c3 = C3::from_cube(&cube).unwrap();
+        let run = |workers| {
+            let pool = rayon::ThreadPoolBuilder::new().num_threads(workers).build().unwrap();
+            pool.install(|| two.balanced(&t, &c3).0)
+        };
+        let sol = run(1);
+        assert_eq!(sol, run(4));
+        assert_eq!(sol.len(), 18);
+        let mut check = cube;
+        check.apply_seq(&sol);
+        assert!(check.is_solved());
     }
 
     #[test]
