@@ -49,7 +49,8 @@ Upgrading generates this file once and leaves the older 320 MiB
 `centres555-x.bin` and `centres555-t.bin` (300 MB each, 100 s to generate).
 
 The 6x6x6 and 7x7x7 solvers add about 0.7 GB (`axes-*.bin`, `stage666-*.bin`,
-`stage777-*.bin`).
+`stage777-*.bin`). The 6x6x6 wing split index is built in memory and
+shared across all cubes that use the inner 6x6x6 solver.
 
 Sizes from 8 up need no tables of their own size: they use the ones above,
 and fifteen small ones for matching rows of centres (`ring-*.bin`, 24 MB

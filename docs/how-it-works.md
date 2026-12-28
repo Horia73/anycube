@@ -232,6 +232,13 @@ up to six beam searches. Each candidate enters at the level given by
 its cost relative to the cheapest in its group. The resulting staged
 cubes compete again when the solver splits the inner wings.
 
+The split must put twelve chosen wings in the low half and leave
+the R/L centres ready for the inner 4x4x4 reduction. Starting with
+these two conditions, the solver works backwards through four turns
+and records which first moves are possible for each position. The
+34,280 entries stay in memory. Forward search still tests the oblique
+centres, checks every result and visits candidate moves in order.
+
 On 7x7x7, staging and matching each retain candidates up to two moves
 past the shortest. The solver can try setup turns before pairing both
 the inner and outer wings, using the same search as the 5x5x5.

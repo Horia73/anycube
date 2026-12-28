@@ -42,6 +42,9 @@ use crate::tables::{ct3_mask, ct3_parity, edges_pairable, sigma_move, sigma_of, 
 use rayon::prelude::*;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
 
+mod split;
+use split::SplitMask;
+
 const FAR: u8 = 255;
 const LOW_HALF: u32 = 0xFFF;
 
@@ -527,6 +530,21 @@ impl Inner6 {
         cap: usize,
         accept: &(dyn Fn(&[u8]) -> bool + Sync),
     ) -> Vec<Vec<u8>> {
+        self.split_with(s6, f, ep, matched, labellings, cap, accept, None)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn split_with(
+        &self,
+        s6: &Stage6,
+        f: &[u8],
+        ep: &[u8; 24],
+        matched: bool,
+        labellings: usize,
+        cap: usize,
+        accept: &(dyn Fn(&[u8]) -> bool + Sync),
+        filter: Option<(&SplitMask, u8)>,
+    ) -> Vec<Vec<u8>> {
         let primary = |o: usize| {
             let col = s6.orbits[o].colours(f);
             (0..24).fold(0u32, |m, i| m | ((col[i] < 3) as u32) << i)
@@ -559,8 +577,11 @@ impl Inner6 {
             let mixed = crate::search::mixed_order(jobs.len());
             let found = crate::search::InOrder::run(jobs.len(), cap, |job, order| {
                 let (wings, i) = jobs[mixed[job]];
-                let mut run = Run2 { s6, inner: self, matched, accept, job, order, out: Vec::new(), path: [0; 32] };
-                run.dfs(&Node2 { wings, a, b }, i, depth, 0);
+                let mut run = Run2 {
+                    s6, inner: self, matched, accept, job, order, out: Vec::new(), path: [0; 32],
+                    filter: filter.map(|x| x.0),
+                };
+                run.dfs(&Node2 { wings, a, b }, i, depth, 0, filter.map_or(0, |x| x.1));
                 run.out
             });
             if !found.is_empty() {
@@ -835,6 +856,7 @@ struct Run2<'a> {
     s6: &'a Stage6,
     inner: &'a Inner6,
     matched: bool,
+    filter: Option<&'a SplitMask>,
     accept: &'a (dyn Fn(&[u8]) -> bool + Sync),
     /// Its number among the searches of this depth, and the results of all of them (`InOrder`).
     job: usize,
@@ -844,7 +866,7 @@ struct Run2<'a> {
 }
 
 impl Run2<'_> {
-    fn dfs(&mut self, n: &Node2, i: usize, rem: usize, depth: usize) -> bool {
+    fn dfs(&mut self, n: &Node2, i: usize, rem: usize, depth: usize, rl: u8) -> bool {
         let m = self.inner.moves2[i];
         if self.matched && (18..36).contains(&m) {
             return false;
@@ -871,8 +893,16 @@ impl Run2<'_> {
         if self.order.over(self.job) {
             return true;
         }
-        for j in 0..self.inner.moves2.len() {
-            if !skip54(m, self.inner.moves2[j]) && self.dfs(&next, j, rem - 1, depth + 1) {
+        let mut moves = u32::MAX >> (32 - self.inner.moves2.len());
+        let mut child_rl = rl;
+        if let Some(filter) = self.filter {
+            child_rl = filter.step(i, rl);
+            moves &= filter.moves(next.wings, child_rl, rem - 1);
+        }
+        while moves != 0 {
+            let j = moves.trailing_zeros() as usize;
+            moves &= moves - 1;
+            if !skip54(m, self.inner.moves2[j]) && self.dfs(&next, j, rem - 1, depth + 1, child_rl) {
                 return true;
             }
         }
@@ -1073,8 +1103,12 @@ impl Solver6 {
     }
 
     /// The centres and the parity of the inner cube must suit its last phase.
-    fn suits(&self, f1: &[u8], path: &[u8]) -> bool {
-        let c = self.inner_cube(&self.apply(f1, path));
+    fn suits(&self, mut c: Cube, path: &[u8]) -> bool {
+        // The inner 4x4 projection feels a two-layer turn as a face turn
+        // and a three-layer turn as a wide turn.
+        for &m in path {
+            c.apply(if m >= 18 { m - 18 } else { m });
+        }
         let t = &self.solver4.tabs;
         t.ct3[t.ct3_index(ct3_mask(&c), ct3_parity(&c))] != crate::tables::UNREACHED
     }
@@ -1082,10 +1116,14 @@ impl Solver6 {
     /// Step 2 from a staged cube, the results that leave step 3 least to do
     /// first: (moves, cube). `matched` is for the quick way.
     fn splits(&self, f1: &[u8], matched: bool) -> Vec<Split> {
-        let suits = |path: &[u8]| self.suits(f1, path);
+        let c = self.inner_cube(f1);
+        let suits = |path: &[u8]| self.suits(c, path);
+        static FILTER: std::sync::OnceLock<SplitMask> = std::sync::OnceLock::new();
+        let filter = FILTER.get_or_init(|| SplitMask::new(&self.inner, &self.solver4));
+        let start = (ct3_mask(&c) >> 16) as u8;
         let mut out: Vec<(usize, Vec<u8>, Vec<u8>)> = self
             .inner
-            .split(&self.s6, f1, &self.inner_cube(f1).ep, matched, 16, 64, &suits)
+            .split_with(&self.s6, f1, &c.ep, matched, 16, 64, &suits, Some((filter, start)))
             .into_iter()
             .map(|sp| {
                 let f2 = self.apply(f1, &sp);
