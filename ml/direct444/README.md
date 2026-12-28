@@ -151,8 +151,8 @@ state. It is a separate, untimed way to explore individual positions.
 
 The [parallel benchmark](../../bench/direct444-parallel.md) uses the same
 geometry and outer-turn network as the A100 experiment above. Each GPU
-needs its own large tables. The test used four H200 NVL devices with
-roughly 140 GiB each on a single Linux host. The number of workers changes
+needs its own large tables. The tests used four and eight H200 NVL
+devices with roughly 140 GiB each on a single Linux host. The number of workers changes
 how many branches the search reaches. Reducing the number of devices does
 not reduce the memory needed on each one.
 
