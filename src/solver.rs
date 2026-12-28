@@ -129,6 +129,7 @@ pub struct Solution {
 
 pub struct Solver {
     tail: std::sync::OnceLock<tail::Tail>,
+    tail8: Option<tail::Tail>,
     pub tabs: Tabs,
     pub t3: T3,
     pub big2: Big2,
@@ -194,7 +195,12 @@ impl Solver {
             *ok = pat.count_ones() == 4 && tabs.p2[tabs.p2_index(0x00FF | (pat as u32) << 16, 0)] == 0;
         }
         let near = Near::new(&tabs.bp);
-        Solver { tail: std::sync::OnceLock::new(), tabs, t3, big2, two, ctab, near, rl_ok, frames, classes }
+        Solver { tail: std::sync::OnceLock::new(), tail8: None, tabs, t3, big2, two, ctab, near, rl_ok, frames, classes }
+    }
+
+    /// Also reject impossible phase-3 branches one move earlier (256 MiB).
+    pub fn enable_tail8(&mut self) {
+        self.tail8.get_or_insert_with(|| tail::Tail::eight(&self.tabs));
     }
 
     /// The 18 variants of a cube: (re-expressed cube, frame rotation).
@@ -703,9 +709,15 @@ impl Solver {
         }
         // A 6x6x6 also loads Solver for its coordinates. Build the joint
         // filter only for a search that actually needs it.
-        let tail = (rem == tail::DEPTH + 1).then(|| self.tail.get_or_init(|| tail::Tail::load(tabs)));
-        // Ask for the independent sigma bounds in a batch. For seven
-        // moves left, only survivors of the joint test need that read.
+        let tail = if rem == tail::DEPTH + 1 {
+            Some(self.tail.get_or_init(|| tail::Tail::load(tabs)))
+        } else if rem == tail::DEPTH + 2 {
+            self.tail8.as_ref()
+        } else {
+            None
+        };
+        // Prefetch either the joint tests or the independent sigma
+        // bounds. Very few children pass a joint test.
         let mut kids = [(0u8, [0; 12], 0u32, 0u8, 0usize); P3_MOVES.len()];
         let mut count = 0;
         for (k, &m) in P3_MOVES.iter().enumerate() {
@@ -725,15 +737,16 @@ impl Solver {
             }
             let s = sigma_move(&tabs.pl[k], &tabs.phinv[k], sg);
             let rank = sigma_rank(&s);
-            if tail.is_some_and(|t| !t.contains(rank, x, q)) {
-                continue;
+            if let Some(t) = tail {
+                t.fetch(rank, x, q);
+            } else {
+                crate::search::fetch(&tabs.sigma, rank);
             }
-            crate::search::fetch(&tabs.sigma, rank);
             kids[count] = (m, s, x, q, rank);
             count += 1;
         }
         for &(m, s, x, q, rank) in &kids[..count] {
-            if tabs.sigma[rank] as usize >= rem {
+            if tail.is_some_and(|t| !t.contains(rank, x, q)) || tabs.sigma[rank] as usize >= rem {
                 continue;
             }
             path[depth] = m;

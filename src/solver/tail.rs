@@ -1,4 +1,4 @@
-//! A blocked Bloom filter for phase 3 with exactly seven moves to go.
+//! Blocked Bloom filters for phase 3 with exactly seven or eight moves to go.
 //! Independent wing and centre bounds both allow many states that cannot
 //! finish together. Enumerate legal suffixes backwards, starting with a
 //! wide half turn (a final face turn is left to the 3x3x3). A collision can
@@ -13,28 +13,39 @@ use crate::tables::{
     load_or_gen, p3_flips_parity, sigma_move, sigma_rank, table_dir, Bytes, Tabs, P3_MOVES,
 };
 
-const WORDS: usize = 1 << 22;
+use rayon::prelude::*;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+
 pub(super) const DEPTH: usize = 7;
 
-pub(super) struct Tail(Bytes);
+pub(super) struct Tail {
+    bytes: Bytes,
+    bits: u32,
+}
 
 impl Tail {
     pub(super) fn load(tabs: &Tabs) -> Self {
-        Self(load_or_gen(
-            &table_dir().join("tail444-seven.bin"),
-            WORDS * 8,
-            || {
-                let mut words = vec![0u64; WORDS];
-                let sg = std::array::from_fn(|i| i as u8);
-                Self::visit(tabs, &mut words, &sg, 0x0f0f0f, 0, 255, DEPTH);
-                words.into_iter().flat_map(u64::to_le_bytes).collect()
-            },
-        ))
+        Self::build(tabs, DEPTH, 22, "tail444-seven.bin")
+    }
+
+    pub(super) fn eight(tabs: &Tabs) -> Self {
+        Self::build(tabs, DEPTH + 1, 25, "tail444-eight-256.bin")
+    }
+
+    fn build(tabs: &Tabs, depth: usize, bits: u32, file: &str) -> Self {
+        let len = 1usize << bits;
+        let bytes = load_or_gen(&table_dir().join(file), len * 8, || {
+            let words: Vec<_> = (0..len).map(|_| AtomicU64::new(0)).collect();
+            let sg = std::array::from_fn(|i| i as u8);
+            Self::visit(tabs, &words, &sg, 0x0f0f0f, 0, 255, depth);
+            words.into_iter().flat_map(|w| w.into_inner().to_le_bytes()).collect()
+        });
+        Self { bytes, bits }
     }
 
     fn visit(
         t: &Tabs,
-        words: &mut [u64],
+        words: &[AtomicU64],
         sg: &[u8; 12],
         mask: u32,
         parity: u8,
@@ -42,13 +53,13 @@ impl Tail {
         rem: usize,
     ) {
         if rem == 0 {
-            let (i, m) = Self::address(sigma_rank(sg), mask, parity);
-            words[i] |= m;
+            let (i, m) = Self::address(sigma_rank(sg), mask, parity, words.len().ilog2());
+            words[i].fetch_or(m, Relaxed);
             return;
         }
-        for (k, &m) in P3_MOVES.iter().enumerate() {
+        let child = |(k, &m): (usize, &u8)| {
             if (last == 255 && m < 18) || (last != 255 && skip_move(m, last)) {
-                continue;
+                return;
             }
             let child = sigma_move(&t.pl[k], &t.phinv[k], sg);
             Self::visit(
@@ -60,11 +71,16 @@ impl Tail {
                 m,
                 rem - 1,
             );
+        };
+        if rem > 5 {
+            P3_MOVES.par_iter().enumerate().for_each(child);
+        } else {
+            P3_MOVES.iter().enumerate().for_each(child);
         }
     }
 
     #[inline(always)]
-    fn address(rank: usize, mask: u32, parity: u8) -> (usize, u64) {
+    fn address(rank: usize, mask: u32, parity: u8, bits: u32) -> (usize, u64) {
         // Each goal of gen_ct3 differs from 0x0f0f0f by complementing
         // two whole axis bytes. Phase 3 never moves centres between axes,
         // so normalize the first bit of each of the first two bytes to 0.
@@ -72,15 +88,21 @@ impl Tail {
         let key = (rank as u64) << 25 | (parity as u64) << 24 | canon as u64;
         let h = (key ^ (key >> 21)).wrapping_mul(0x9E37_79B9_7F4A_7C15);
         (
-            (h >> (64 - WORDS.ilog2())) as usize,
+            (h >> (64 - bits)) as usize,
             (1u64 << (h & 63)) | (1u64 << (h >> 6 & 63)) | (1u64 << (h >> 12 & 63)),
         )
     }
 
     #[inline(always)]
+    pub(super) fn fetch(&self, rank: usize, mask: u32, parity: u8) {
+        let (i, _) = Self::address(rank, mask, parity, self.bits);
+        crate::search::fetch(&self.bytes, i * 8);
+    }
+
+    #[inline(always)]
     pub(super) fn contains(&self, rank: usize, mask: u32, parity: u8) -> bool {
-        let (i, m) = Self::address(rank, mask, parity);
-        u64::from_le_bytes(self.0[i * 8..i * 8 + 8].try_into().unwrap()) & m == m
+        let (i, m) = Self::address(rank, mask, parity, self.bits);
+        u64::from_le_bytes(self.bytes[i * 8..i * 8 + 8].try_into().unwrap()) & m == m
     }
 }
 
@@ -96,8 +118,8 @@ mod tests {
         for complement in [0x00_ffff, 0xff_00ff, 0xffff_00] {
             for parity in [0, 1] {
                 assert_eq!(
-                    Tail::address(98_765_432, mask, parity),
-                    Tail::address(98_765_432, mask ^ complement, parity)
+                    Tail::address(98_765_432, mask, parity, 25),
+                    Tail::address(98_765_432, mask ^ complement, parity, 25)
                 );
             }
         }
@@ -107,7 +129,11 @@ mod tests {
     #[ignore = "uses the cached native 4x4 tables"]
     fn legal_suffixes_into_all_four_orientations_survive() {
         let tabs = Tabs::load();
-        let tail = Tail::load(&tabs);
+        check_suffixes(&Tail::load(&tabs), DEPTH);
+        check_suffixes(&Tail::eight(&tabs), DEPTH + 1);
+    }
+
+    fn check_suffixes(tail: &Tail, depth: usize) {
         let mut goals = 0;
         let mut seed = 1234567u32;
         for rotation in &tables().rots {
@@ -118,10 +144,10 @@ mod tests {
             goals += 1;
             for _ in 0..256 {
                 let mut suffix = Vec::new();
-                while suffix.len() < DEPTH {
+                while suffix.len() < depth {
                     seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
                     let m = P3_MOVES[seed as usize % P3_MOVES.len()];
-                    if suffix.len() + 1 == DEPTH && m < 18 {
+                    if suffix.len() + 1 == depth && m < 18 {
                         continue;
                     }
                     if !suffix.last().is_some_and(|&last| skip_move(last, m)) {
