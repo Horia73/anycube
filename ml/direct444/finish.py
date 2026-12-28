@@ -84,14 +84,27 @@ class Pool:
                 [b"URFDLB".index(x) for x in facelets], dtype=np.uint8
             )
             self.rows = np.frombuffer(f.read(), dtype=np.uint8).reshape(-1, 48)
-        lengths = self.rows[:, 0]
+        self._index(str(path))
+
+    @classmethod
+    def from_rows(cls, state: np.ndarray, rows: np.ndarray) -> "Pool":
+        pool = cls.__new__(cls)
+        pool.state = state
+        pool.rows = rows
+        pool._index("GPU")
+        return pool
+
+    def _index(self, source: str) -> None:
         if (
-            len(facelets) != 96
-            or not len(lengths)
-            or max(lengths) > 27
-            or np.any(lengths[:-1] > lengths[1:])
+            self.state.shape != (96,)
+            or self.rows.shape[1:] != (48,)
+            or not len(self.rows)
+            or self.rows.dtype != np.uint8
         ):
-            raise ValueError(f"invalid or empty pool {path}")
+            raise ValueError(f"invalid or empty pool {source}")
+        lengths = self.rows[:, 0]
+        if lengths.max() > 27 or np.any(lengths[:-1] > lengths[1:]):
+            raise ValueError(f"invalid or empty pool {source}")
         self.first, self.last = int(lengths[0]), int(lengths[-1])
         self.ends = lengths.searchsorted(np.arange(29))
 
@@ -201,6 +214,7 @@ class Beam:
         policy: float = 0.28,
         history: float = 0.55,
         hold: int = 0,
+        deadline: float | None = None,
     ) -> str | None:
         if width < 1 or limit < 0 or not 0 <= hold < 24:
             raise ValueError("invalid search bounds or hold")
@@ -222,6 +236,8 @@ class Beam:
         visited = keys.new_zeros(slots)
         best = None
         for depth in range(pool.first, limit + 1):
+            if deadline is not None and time.perf_counter() >= deadline:
+                break
             before = len(x)
             incoming.append(before)
             if depth <= pool.last:

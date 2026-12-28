@@ -76,6 +76,18 @@ class FinishTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 Pool(path)
         beam = Beam(Ball(self.cube, 2, "cpu"), Net(16, 1))
+        from_memory = Pool.from_rows(state, roots.rows)
+        np.testing.assert_array_equal(from_memory.ends, roots.ends)
+        self.assertIsNone(beam.solve(from_memory, 4096, True, 5, deadline=0.0))
+        self.assertIsNotNone(beam.solve(from_memory, 4096, True, 5))
+        for bad in (
+            roots.rows[::-1],
+            roots.rows[:, :0],
+            roots.rows[:0],
+            roots.rows.flatten(),
+        ):
+            with self.assertRaises(ValueError):
+                Pool.from_rows(state, bad)
         verified = []
         for reverse in [False, True]:
             for hold in [0, 3, 17]:
