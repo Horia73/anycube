@@ -16,6 +16,8 @@ and compares throughput on four GPUs using the same training job.
 The [direct scoring and neural continuations study](../../bench/direct444-bridge.md)
 tests a penalty for immediately reversing a move and compares five
 hybrid searches with normal and full mode.
+The [timed CUDA solver](../../bench/direct444-cuda.md) runs centre search,
+wing pairing and the neural finish on one GPU.
 
 ## Reproduce the input bundle
 
@@ -96,6 +98,53 @@ python learn.py --geometry geometry.json --init relations.npz --out wide \
   --width 2048 --blocks 6 --relations --steps 32768 --batch 16384 \
   --depth 40 --chunk 8 --every 4096 --lr 0.00036 --seed 771554 --graph
 ```
+
+## Solve long 4×4×4 scrambles on a resident GPU
+
+The [timed CUDA experiment](../../bench/direct444-cuda.md) includes the
+search for reductions, neural search, and sticker verification. The program
+takes only a scramble as input. It never uses a bank of solutions.
+It is an optional hybrid for long scrambles. The ordinary solver has no
+CUDA dependency.
+
+Run the existing input preparation once to export the sticker geometry.
+The GPU needs the files in this directory (including `cuda444/*.cu`) and
+`target/direct444/geometry.json`. The test host used an A100 with 40 GB,
+Python 3.11, PyTorch 2.7.1+cu126, NumPy 2.2.6 and cupy-cuda12x 13.6.0.
+The training command below is only needed to produce the checkpoint.
+The model sees only walks of outer turns for the final search.
+
+```sh
+cd ml/direct444
+geometry=../../target/direct444/geometry.json
+python learn.py --geometry "$geometry" --out runs/finish \
+  --width 768 --blocks 5 --batch 8192 --graph --steps 65536 \
+  --seed 771557 --lr 0.002 --depth 21 --chunk 24 --every 4096 --outer-only
+```
+
+With a saved checkpoint, these commands run the integration checks and
+start a persistent solver. If Python supplies the CUDA runtime, expose the
+directory containing `libnvrtc.so.12` to the loader.
+
+```sh
+export LD_LIBRARY_PATH="$(python -c 'import nvidia.cuda_nvrtc as c; print(c.__path__[0])')/lib:${LD_LIBRARY_PATH:-}"
+python -m cuda444.check --geometry "$geometry" --model runs/finish/weights.npz
+python -m cuda444.timed --geometry "$geometry" --model runs/finish/weights.npz \
+  --inputs - --out -
+```
+
+After `ready` appears on stderr, each line on stdin is a scramble. The
+program writes one JSON object per line to stdout. Paths in place of
+`-` read a whole batch and create a new output file. A null solution
+indicates a miss, an empty solution an already solved cube. All turns
+in a returned word count toward its OBTM length. The GPU search has
+bounded frontiers and can produce different answers on repeated runs.
+Its deadlines are soft. A single kernel can run past a time check.
+
+For CPU inference with Rust tables and this checkpoint, build
+`cargo build --release --example pool444 --bin anycube` at the repository
+root. The `aim.py` tool accepts a scramble or a 96-character facelet
+state. It is a separate, untimed way to explore individual positions.
 
 ## Solve one position
 
