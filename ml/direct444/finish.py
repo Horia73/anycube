@@ -170,7 +170,9 @@ class Ball:
         ordered, order = values.sort(stable=True)
         return ordered, labels[order]
 
-    def match(self, states: Tensor, keys: Tensor) -> tuple[int, list[int]] | None:
+    def match(
+        self, states: Tensor, keys: Tensor, *, depth: int | None = None
+    ) -> tuple[int, list[int]] | None:
         pos = torch.searchsorted(self.keys, keys).clamp_max_(len(self.keys) - 1)
         hit = (self.keys[pos] == keys).nonzero().flatten()
         if not len(hit):
@@ -253,7 +255,7 @@ class Beam:
                 links.append(keys)
                 continue
             visited.scatter_reduce_(0, keys & (slots - 1), keys, "amax")
-            hit = b.match(x, keys)
+            hit = b.match(x, keys, depth=depth)
             if hit is not None:
                 row, tail = hit
                 if depth + len(tail) <= limit:
