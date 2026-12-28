@@ -218,6 +218,21 @@ impl Solver {
     pub(crate) fn solve_with_alternatives(
         &self, cube: &Cube, p: &Params, alternatives: Option<&mut Vec<Vec<u8>>>,
     ) -> Result<Solution, String> {
+        self.run(cube, p, alternatives, None)?.ok_or_else(|| "missing final search".into())
+    }
+
+    /// One prefix per distinct reduced position, expressed in the input frame.
+    /// Stops before solving any of the 3x3x3 positions. Prefixes need a finish.
+    pub fn reduction_prefixes(&self, cube: &Cube, p: &Params) -> Result<Vec<Vec<u8>>, String> {
+        let mut prefixes = Vec::new();
+        self.run(cube, p, None, Some(&mut prefixes))?;
+        Ok(prefixes)
+    }
+
+    fn run(
+        &self, cube: &Cube, p: &Params, alternatives: Option<&mut Vec<Vec<u8>>>,
+        prefixes: Option<&mut Vec<Vec<u8>>>,
+    ) -> Result<Option<Solution>, String> {
         cube.validate()?;
         let ct = cube_tables();
         let tabs = &self.tabs;
@@ -453,6 +468,17 @@ impl Solver {
                 ends.len()
             );
         }
+        let assemble = |item: usize, end: &[u8]| {
+            let (i, moves3) = &reds[items[item].red];
+            let c2 = &found[*i];
+            let frame = variants[c2.variant].frame;
+            c2.moves.iter().chain(moves3).chain(end)
+                .map(|&m| ct.relabel[frame][m as usize]).collect::<Vec<u8>>()
+        };
+        if let Some(paths) = prefixes {
+            paths.extend((0..items.len()).map(|i| assemble(i, &[])));
+            return Ok(None);
+        }
         // Pass 1: two-phase search on every reduction, then deeper on the ones that came out
         // best. Past its share of the time limit each takes the first solution it finds.
         let reduced: Vec<(usize, C3)> = items.iter().map(|it| (it.len123, it.c3)).collect();
@@ -541,13 +567,6 @@ impl Solver {
         }
         let shortest_reduction = items.iter().map(|it| it.len123).min().unwrap_or(0);
         let (_, item, moves333) = best;
-        let assemble = |item: usize, end: &[u8]| {
-            let (i, moves3) = &reds[items[item].red];
-            let c2 = &found[*i];
-            let frame = variants[c2.variant].frame;
-            c2.moves.iter().chain(moves3).chain(end)
-                .map(|&m| ct.relabel[frame][m as usize]).collect::<Vec<u8>>()
-        };
         if let Some(alts) = alternatives {
             let mut order: Vec<_> = (0..items.len()).collect();
             order.sort_by_key(|&k| (items[k].len123 + two[k].len(), items[k].len123));
@@ -562,11 +581,11 @@ impl Solver {
             return Err("internal error: solution does not solve the cube".into());
         }
         let len1 = c2.len1 as usize;
-        Ok(Solution {
+        Ok(Some(Solution {
             moves,
             lens: [len1, c2.moves.len() - len1, moves3.len(), moves333.len()],
             shortest_reduction,
-        })
+        }))
     }
 
     /// The length of the shortest phase-3 solution of a cube phase 3 can start from.
