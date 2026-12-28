@@ -4767,6 +4767,39 @@ RAYON_NUM_THREADS=7 python3 bench/compare-sizes.py "$old" "$new" sizes.tsv \
   --seed 2871200 --same-words --warm-up 4:16 5:16 6:8 7:8 8:4 9:4 10:2
 ```
 
+### Fast mode on sizes 11 through 21
+
+The [eleven paired runs](native-fast-large.tsv) compare `31a9fe0`
+against `0676cc7` with `--mode fast` on both sides. The older version
+uses the normal staging beam of 50,000 on these sizes even in fast
+mode. The new fast beam is 25,000. The builds used the regular release
+profile without default features, seven Rayon workers and cached
+tables. Each size had a single scramble of 50 turns per layer, no
+warmup, and both solutions passed the baseline sticker verifier.
+The first binary alternated between sizes.
+
+The total elapsed solve time fell from 174.992 to 149.062 seconds
+(14.8% less) and total turns went from 12,439 to 12,443. Nine cases
+ran faster. Seven solutions were shorter. Sizes 16 and 18 ran faster
+with longer solutions. Both 20 and 21 took longer and used more turns.
+With just one pair per size and other jobs running on the same machine,
+these totals describe this batch only. The normal mode keeps the
+larger beam on every size.
+
+We repeated size 20 in the opposite order, outside those totals.
+The same lengths came back (1,745 and 1,758). Elapsed time went
+from 25.248 to 26.949 seconds, a 6.7% slowdown compared with 28.4%
+on the first pair. A narrower staging beam can leave more work for
+the later stages.
+
+```sh
+RAYON_NUM_THREADS=7 python3 bench/compare-sizes.py "$old" "$new" fast.tsv \
+  --seed 9773300 --mode fast --alternate-sizes \
+  11:1 12:1 13:1 14:1 15:1 16:1 17:1 18:1 19:1 20:1 21:1
+RAYON_NUM_THREADS=7 python3 bench/compare-sizes.py "$old" "$new" repeat.tsv \
+  --seed 9773300 --mode fast 20:1
+```
+
 ### Repeating the measurements
 
 Build each revision in its own worktree. The paired 3x3x3 normal
