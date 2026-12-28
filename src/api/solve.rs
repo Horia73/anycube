@@ -320,8 +320,11 @@ mod big {
                     (sol.moves.iter().map(|&m| m as usize).collect(), parts, false)
                 }
                 _ => {
-                    // One solver for every size from 8 up; it has no modes.
-                    let sol = sn().solve(g, f)?;
+                    let sol = if mode == Mode::Fast {
+                        sn().solve_with_staging(g, f, &crate::staging::Staging::fast())?
+                    } else {
+                        sn().solve(g, f)?
+                    };
                     let l = sol.lens;
                     (sol.moves, vec![("centres", l[0]), ("edges", l[1]), ("3x3x3", l[2])], false)
                 }

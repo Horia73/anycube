@@ -668,7 +668,11 @@ fn rowtest(args: &[String]) {
 
 /// Shared centre search options for solve, benchn and stagen.
 fn staging(args: &[String]) -> anycube::staging::Staging {
-    let d = anycube::staging::Staging::normal();
+    let d = if opt(args, "--mode") == Some("fast") {
+        anycube::staging::Staging::fast()
+    } else {
+        anycube::staging::Staging::normal()
+    };
     let positive = |name: &str, default| match numeric_option(args, name, default) {
         0 => fail(&format!("{name} must be positive")),
         n => n,
@@ -852,7 +856,8 @@ fn row(args: &[String]) {
             Box::new(move |_, _, f| Ok(wide(s.solve(f, &p)?.moves)))
         }
         _ => {
-            let s = anycube::nnn::SolverN::load();
+            let mut s = anycube::nnn::SolverN::load();
+            s.staging = staging(args);
             Box::new(move |g, _, f| s.solve(g, f).map(|sol| sol.moves))
         }
     };

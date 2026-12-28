@@ -137,10 +137,13 @@ opposite colour pairs and three physical axes. Use `--holds 1` for
 the fixed first pair and the exact first step, or 2 through 6 for
 several separate holds.
 
-For `solve` from size 8 up, `benchn` and `stagen`, the centre search
+For `solve` and `row` from size 8 up, `benchn` and `stagen`, the centre search
 retains up to `--fan` continuations per candidate (8) and `--width`
 candidates overall (16). The row searches share `--beam` states per
-level (50000). These three counts must be positive. Use `--beam 100000`
+level (50000 in normal mode, 25000 in fast mode). An explicit
+`--beam` overrides the mode. The local app and native library use
+the same widths. A smaller beam can lead to different solutions,
+including longer ones. These three counts must be positive. Use `--beam 100000`
 to try the previous search width. Set `--axes 0` for a fixed order
 (default 1 chooses the order) and `--more 0` to stop after the shortest
 length (default 1 searches one extra level).

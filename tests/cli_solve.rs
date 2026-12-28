@@ -192,6 +192,21 @@ fn late_turns_use_the_same_cube_as_moves_or_stickers() {
 }
 
 #[test]
+#[ignore = "uses the cached native large-cube tables"]
+fn fast_large_cube_uses_the_same_beam_in_the_app_and_cli() {
+    use anycube::api::{check, solve, Input, Mode};
+    let text = std::fs::read_to_string("bench/scrambles888-20.txt").unwrap();
+    let scramble = text.lines().next().unwrap();
+    let checked = check(8, Input::Moves(scramble), 8).unwrap();
+    let api = solve(&checked, Mode::Fast).unwrap();
+    for (flag, value) in [("--mode", "fast"), ("--beam", "25000")] {
+        let out = anycube(&["solve", "--size", "8", flag, value, scramble]);
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(String::from_utf8(out.stdout).unwrap().trim(), api.solution);
+    }
+}
+
+#[test]
 fn large_cube_staging_flags_are_checked_even_on_a_solved_cube() {
     for (flag, value) in [("--beam", "0"), ("--width", "0"), ("--fan", "0"), ("--axes", "2"), ("--more", "-1")] {
         let out = anycube(&["solve", "--size", "8", "R R'", flag, value]);

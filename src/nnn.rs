@@ -244,16 +244,24 @@ impl SolverN {
     /// Solves a cube of size 6 or more given as its facelets (faces U R F D
     /// L B, row by row; colours 0 to 5 in that order).
     pub fn solve(&self, g: &Geometry, facelets: &[u8]) -> Result<SolutionN, String> {
+        self.solve_with_staging(g, facelets, &self.staging)
+    }
+
+    /// Share a loaded solver between requests with different centre
+    /// search budgets. Both attempts use the caller's settings.
+    pub(crate) fn solve_with_staging(
+        &self, g: &Geometry, facelets: &[u8], staging: &crate::staging::Staging,
+    ) -> Result<SolutionN, String> {
         if !crate::rings::Ring::supports(g) {
-            return self.attempt(g, facelets, false);
+            return self.attempt(g, facelets, false, staging);
         }
-        match self.attempt(g, facelets, true) {
+        match self.attempt(g, facelets, true, staging) {
             Ok(sol) => Ok(sol),
             Err(e) => {
                 if std::env::var_os("CUBEN_TRACE").is_some() {
                     eprintln!("  {}; the long way instead", e);
                 }
-                self.attempt(g, facelets, false)
+                self.attempt(g, facelets, false, staging)
             }
         }
     }
@@ -261,7 +269,9 @@ impl SolverN {
     /// `matched`: the centres are only made to agree with their neighbours
     /// towards the middle (`rings`), and the edge steps bring them home.
     /// Otherwise every centre is brought home first (`axes`).
-    fn attempt(&self, g: &Geometry, facelets: &[u8], matched: bool) -> Result<SolutionN, String> {
+    fn attempt(
+        &self, g: &Geometry, facelets: &[u8], matched: bool, staging: &crate::staging::Staging,
+    ) -> Result<SolutionN, String> {
         let n = g.n;
         if n < 6 {
             return Err("sizes below 6 have solvers of their own".to_string());
@@ -294,7 +304,7 @@ impl SolverN {
         // An even cube with nothing solved yet has no faces of its own: its
         // centres may end on any faces, an axis to a pair.
         let none = |what: &str, layers: &[usize]| format!("no {} found for the centres of layers {:?}", what, layers);
-        let stages = self.stage_centres(g, &w.f, odd || !matched, &self.staging)?;
+        let stages = self.stage_centres(g, &w.f, odd || !matched, staging)?;
         // Keep the staging choice open until the outer row has been
         // matched. A longer staging can give a much shorter matching.
         let first_row = if matched && n >= 8 && crate::rings::Ring::short_outer(g) && stages.len() > 1 {

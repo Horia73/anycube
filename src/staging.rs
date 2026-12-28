@@ -46,6 +46,12 @@ impl Staging {
         Staging { width: 16, fan: 8, beam: 50_000, axes: true, more: 1 }
     }
 
+    /// Explore fewer centre positions per level. Keep the candidate
+    /// count and the choice of axes for the later row and edge phases.
+    pub fn fast() -> Staging {
+        Staging { beam: 25_000, ..Staging::normal() }
+    }
+
     /// One cube, one axis order: the staging as it was before candidates.
     pub fn single() -> Staging {
         Staging { width: 1, fan: 1, beam: 20_000, axes: false, more: 0 }
