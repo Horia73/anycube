@@ -116,14 +116,26 @@ class Search:
         hold: int = 0,
         policy: float = 0.25,
         parent_value: bool = False,
+        *,
+        prefixes: list[str] | None = None,
     ) -> tuple[str | None, int]:
-        """Only the state enters the search. No scramble, baseline or phase information."""
+        """Search from stickers alone, or resume incomplete words at their true depths."""
         if self.history and not parent_value:
             raise ValueError("history requires parent scoring")
         cube = self.cube
-        root, frame = cube.start(state, hold)
-        states = torch.as_tensor(root[None], device=self.device)
-        hashed = seen = self.hashes(states)
+        starts: dict[int, list[str]] = {}
+        for word in [""] if prefixes is None else dict.fromkeys(prefixes):
+            depth = len(word.split())
+            if depth <= budget:
+                starts.setdefault(depth, []).append(word)
+        if not starts:
+            return None, 0
+        first = min(starts)
+        # A new group joins after all paths advanced from the preceding
+        # depth. Keep the offset to recover the originating word and frame.
+        origins: dict[int, tuple[int, list[tuple[str, int]]]] = {}
+        states = torch.empty((0, 96), dtype=torch.uint8, device=self.device)
+        seen = hashed = torch.empty(0, dtype=torch.long, device=self.device)
         visited = None
         if self.cache:
             # Keep one full fingerprint per slot. With all six colours present
@@ -131,25 +143,59 @@ class Search:
             slots = 1 << (width * 128 - 1).bit_length()
             mask = slots - 1
             visited = torch.zeros(slots, dtype=hashed.dtype, device=self.device)
-            visited[hashed & mask] = hashed
         links: list[Tensor] = []
-        last = torch.tensor([27], device=self.device)
+        last = torch.empty(0, dtype=torch.long, device=self.device)
         looked = 0
         penalties = None
-        for depth in range(budget + 1):
+        for depth in range(first, budget + 1):
+            if depth in starts:
+                group = starts[depth]
+                roots, frames = zip(
+                    *(cube.start(cube.apply(w, state), hold) for w in group)
+                )
+                origins[depth] = (len(states), list(zip(group, frames)))
+                added = torch.as_tensor(np.stack(roots), device=self.device)
+                keys = self.hashes(added)
+                if not len(states):
+                    states, hashed = added, keys
+                else:
+                    states = torch.cat((states, added))
+                    hashed = torch.cat((hashed, keys))
+                if visited is None:
+                    seen = torch.cat((seen, keys)).sort().values
+                else:
+                    visited.scatter_reduce_(0, keys & mask, keys, "amax")
+                last = torch.cat((last, last.new_full((len(group),), 27)))
+                if penalties is not None:
+                    penalties = torch.cat((penalties, penalties.new_zeros(len(group))))
             hit = self.finish(states, hashed)
             if hit is not None:
                 row, tail = hit
                 if depth + len(tail) <= budget:
                     path = []
-                    for ids in reversed(links):
-                        row, m = divmod(int(ids[row]), 27)
+                    for level in range(depth, first - 1, -1):
+                        if level in origins and row >= origins[level][0]:
+                            offset, paths = origins[level]
+                            stem, frame = paths[row - offset]
+                            break
+                        row, m = divmod(int(links[level - first - 1][row]), 27)
                         path.append(m)
-                    word = cube.format(path[::-1] + tail, frame)
+                    else:
+                        raise RuntimeError("unreachable beam origin")
+                    word = (stem + " " + cube.format(path[::-1] + tail, frame)).strip()
                     cube.verify(state, word)
                     return word, looked
             if depth + self.table.radius >= budget:
-                break
+                # A later initial word might already be inside the table.
+                if depth >= max(starts):
+                    break
+                states, hashed, last = states[:0], hashed[:0], last[:0]
+                penalties = None
+                links.append(last)
+                continue
+            if not len(states):
+                links.append(last)
+                continue
             valid = self.allowed[last]
             costs = None
             if states.size(0) * 27 <= width:
@@ -212,7 +258,12 @@ class Search:
             take[1:] &= ordered[1:] != ordered[:-1]
             selected = offsets[take].sort().values[:width]
             if not len(selected):
-                break
+                if depth >= max(starts):
+                    break
+                states, hashed, last = states[:0], hashed[:0], last[:0]
+                penalties = None
+                links.append(last)
+                continue
             states = children[selected]
             hashed = child_ids[selected]
             if visited is None:
