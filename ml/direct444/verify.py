@@ -20,6 +20,7 @@ def check(source: Path, results: Path, count: int, binary: Path) -> dict:
             f"expected {count} cases, found {len(inputs)} inputs and {len(records)} results"
         )
     solved, base, kept, seconds, rows = [], [], [], [], []
+    references = []
     at_most = 0
     wins = 0
     for i, (raw, item) in enumerate(zip(inputs, records)):
@@ -44,6 +45,7 @@ def check(source: Path, results: Path, count: int, binary: Path) -> dict:
             at_most += int(length <= len(scramble.split()))
             rows.append(scramble + "\t" + word)
         if baseline:
+            references.append(raw)
             b = len(baseline.split())
             base.append(b)
             kept.append(min(length, b) if length is not None else b)
@@ -51,6 +53,7 @@ def check(source: Path, results: Path, count: int, binary: Path) -> dict:
         seconds.append(item["seconds"])
     if words != rows:
         raise ValueError("verified solution file does not match the cases")
+    rows.extend(references)
     if rows:
         with tempfile.NamedTemporaryFile(mode="w") as f:
             f.writelines(row + "\n" for row in rows)

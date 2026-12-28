@@ -43,3 +43,7 @@ class ReportTest(unittest.TestCase):
                 write(["U R", None])
             with self.assertRaises(ValueError):
                 write(["R' U'"])
+            # A reference of the expected length can still be wrong.
+            inputs.write_text("U R\tU R\nF2 B2\tB2 F2\n")
+            with self.assertRaises(ValueError):
+                write([None, None])

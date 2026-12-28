@@ -1,13 +1,15 @@
 """Small CPU checks. No fitting and no external downloads."""
 
+import argparse
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 import torch
 from cube import ALLOWED, SOLVED, Cube, Finish
-from learn import Net, Walks, replay
+from learn import Net, Walks, replay, train
 from search import Search
 from test_cube import GEOMETRY, rust_verify
 
@@ -16,6 +18,13 @@ class NetworkTest(unittest.TestCase):
     def setUp(self) -> None:
         torch.set_num_threads(1)
         self.cube = Cube(GEOMETRY)
+
+    def test_cuda_required(self) -> None:
+        with (
+            patch("torch.cuda.is_available", return_value=False),
+            self.assertRaisesRegex(SystemExit, "Training requires CUDA"),
+        ):
+            train(argparse.Namespace())
 
     def test_inverses_on_walks(self) -> None:
         data = Walks(self.cube, "cpu")
