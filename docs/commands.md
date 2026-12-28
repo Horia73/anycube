@@ -9,6 +9,7 @@
 | `verify --size N <file>` | check solutions; each line is `scramble<TAB>solution` |
 | `row <file> --size N` | solve a scramble file of any size: mean moves and seconds on one line |
 | `bench`, `bench5`, `bench6`, `bench7 <file>` | the same for 4x4x4 to 7x7x7 with the lengths of every step |
+| `bench <file> --states` | solve 4x4x4 positions in one process, one 96-letter URFDLB string per line, optionally preceded by its zero-based row number and whitespace |
 | `benchn <file> --size N` | and for sizes from 8 up |
 | `known5 --walk K --moves all\|h\|g` | 5x5x5 cubes a known number of moves from a reduced cube (or the solved one, `--base solved`; or a cube as phase C leaves it, `--base split`): what the solver finds against what exists |
 | `levels5 --goal centres\|split`, `labellings5` | an experiment (`src/levels5.rs`): how many 5x5x5 cubes are d moves from staged centres or from the end of phase C, whole levels first and a few more from random descents, and what that makes of the distance of a random cube; and whether the 2,048 labellings of a cube's wings are separate chances of a short phase C. Not part of any mode; numbers in `bench/RESULTS.md` |

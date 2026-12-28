@@ -26,6 +26,32 @@ fn facelets(size: usize, moves: &str) -> String {
     String::from_utf8(out.stdout).unwrap().trim().to_string()
 }
 
+#[test]
+fn bench_reads_indexed_and_plain_four_states_in_order() {
+    let path = std::env::temp_dir().join(format!("anycube-states-{}", std::process::id()));
+    let path_str = path.to_str().unwrap();
+    let dest = path.with_extension("tsv");
+    let a = facelets(4, "Rw U Fw2");
+    let b = facelets(4, "F2 U");
+    std::fs::write(&path, format!("0000 {a}\n{b}\n")).unwrap();
+    let result = anycube(&["bench", path_str, "--states", "--mode", "fast", "--out", dest.to_str().unwrap()]);
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    let rows = std::fs::read_to_string(&dest).unwrap();
+    std::fs::remove_file(dest).unwrap();
+    assert_eq!(rows.lines().count(), 2);
+    for (row, (state, scramble)) in rows.lines().zip([(&a, "Rw U Fw2"), (&b, "F2 U")]) {
+        let fields: Vec<_> = row.split('\t').collect();
+        assert_eq!(fields[7], state);
+        let end = facelets(4, &format!("{scramble} {}", fields[8]));
+        assert!(end.as_bytes().chunks(16).all(|face| face.iter().all(|&c| c == face[0])));
+    }
+    std::fs::write(&path, format!("0001 {a}\n")).unwrap();
+    let bad = anycube(&["bench", path_str, "--states"]);
+    std::fs::remove_file(path).unwrap();
+    assert!(!bad.status.success());
+    assert!(String::from_utf8_lossy(&bad.stderr).contains("index 0"));
+}
+
 fn solved(n: usize) -> String {
     "URFDLB".chars().flat_map(|c| std::iter::repeat(c).take(n * n)).collect()
 }

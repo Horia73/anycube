@@ -6,7 +6,7 @@ use std::time::Instant;
 
 fn usage() -> ! {
     eprintln!(
-        "usage:\n  anycube app   open the interface: a cube to scramble, paint, show to a camera, turn and solve (anycube app --help)\n  anycube solve --size N <moves...> [search flags]   solve a scramble given as moves, for a cube of any size from 2 up\n  anycube solve --state <facelets> [search flags]   solve a cube given as 6*N*N facelets in URFDLB order; the size is read from their number\n  anycube facelets --size N <moves...>   print the facelets of a scrambled cube\n  anycube scrambles --size N [--count C] [--length L] [--seed S]   random-move scrambles, one per line\n  anycube verify --size N <file>   check solutions; each line is scramble<TAB>solution\n  anycube bench <scrambles.txt> [--out results.tsv] [--tpr tpr-results.tsv] [--limit N] [--parallel] [search flags]   4x4x4 scrambles\n  anycube widths --size 4|5 --state <facelets> --word <face-turns>   recover widths for a supplied projected word\n  anycube bench-widths <scrambles.txt> --size 4|5 --length L   measure width recovery with the projected word supplied\n  anycube bench-late <scrambles.txt> --size 4|5 [--span 1..10] [--seeds 1..8] [--slack N] [--out results.tsv]\n  anycube bench-lift <scrambles.txt> --size 4|5 [--holds 1..6] [--last-face|--shell4] [--out results.tsv]   try projected 3x3x3 words with narrow and wide turns\n  anycube known --walk K [--count N] [--seed S] [--base reduced|solved] [--out results.tsv] [search flags]   4x4x4 cubes K moves away from a reduced (or the solved) cube: what the solver finds against what is known to exist\n  anycube bench5 <scrambles.txt> [--out results.tsv] [--limit N] [--audit-c N] [search flags]   5x5x5 scrambles\n  anycube known5 --walk K [--moves all|h|g] [--count N] [--seed S] [--base reduced|solved|split] [search flags]   5x5x5 cubes K moves away from a reduced (or the solved) cube, the walk made of all moves, of those that keep the centres staged (h) or of those that keep the wing halves apart (g)\n  anycube bench6 <scrambles.txt> [--out results.tsv] [--limit N] [--mode fast|normal|full]   6x6x6 scrambles\n  anycube bench7 <scrambles.txt> [--out results.tsv] [--limit N] [--mode fast|normal]   7x7x7 scrambles\n  anycube benchn <scrambles.txt> --size N [--out results.tsv] [--limit N]   scrambles of size 8 and up\n  anycube row <scrambles.txt> --size N [--limit N] [--mode M]   any size from 2 up in one mode: a line of size, cubes, mean moves, mean and longest seconds per cube\n\n4x4x4 and 5x5x5 also accept --mode shorter to search alternative turn widths, or --late-turns to search across the final wide turn.\nsearch flags start with --mode fast|normal|full; see README.md for the rest"
+        "usage:\n  anycube app   open the interface: a cube to scramble, paint, show to a camera, turn and solve (anycube app --help)\n  anycube solve --size N <moves...> [search flags]   solve a scramble given as moves, for a cube of any size from 2 up\n  anycube solve --state <facelets> [search flags]   solve a cube given as 6*N*N facelets in URFDLB order; the size is read from their number\n  anycube facelets --size N <moves...>   print the facelets of a scrambled cube\n  anycube scrambles --size N [--count C] [--length L] [--seed S]   random-move scrambles, one per line\n  anycube verify --size N <file>   check solutions; each line is scramble<TAB>solution\n  anycube bench <file> [--states] [--out results.tsv] [--tpr tpr-results.tsv] [--limit N] [--parallel] [search flags]   4x4x4 scrambles or sticker states\n  anycube widths --size 4|5 --state <facelets> --word <face-turns>   recover widths for a supplied projected word\n  anycube bench-widths <scrambles.txt> --size 4|5 --length L   measure width recovery with the projected word supplied\n  anycube bench-late <scrambles.txt> --size 4|5 [--span 1..10] [--seeds 1..8] [--slack N] [--out results.tsv]\n  anycube bench-lift <scrambles.txt> --size 4|5 [--holds 1..6] [--last-face|--shell4] [--out results.tsv]   try projected 3x3x3 words with narrow and wide turns\n  anycube known --walk K [--count N] [--seed S] [--base reduced|solved] [--out results.tsv] [search flags]   4x4x4 cubes K moves away from a reduced (or the solved) cube: what the solver finds against what is known to exist\n  anycube bench5 <scrambles.txt> [--out results.tsv] [--limit N] [--audit-c N] [search flags]   5x5x5 scrambles\n  anycube known5 --walk K [--moves all|h|g] [--count N] [--seed S] [--base reduced|solved|split] [search flags]   5x5x5 cubes K moves away from a reduced (or the solved) cube, the walk made of all moves, of those that keep the centres staged (h) or of those that keep the wing halves apart (g)\n  anycube bench6 <scrambles.txt> [--out results.tsv] [--limit N] [--mode fast|normal|full]   6x6x6 scrambles\n  anycube bench7 <scrambles.txt> [--out results.tsv] [--limit N] [--mode fast|normal]   7x7x7 scrambles\n  anycube benchn <scrambles.txt> --size N [--out results.tsv] [--limit N]   scrambles of size 8 and up\n  anycube row <scrambles.txt> --size N [--limit N] [--mode M]   any size from 2 up in one mode: a line of size, cubes, mean moves, mean and longest seconds per cube\n\n4x4x4 and 5x5x5 also accept --mode shorter to search alternative turn widths, or --late-turns to search across the final wide turn.\nsearch flags start with --mode fast|normal|full; see README.md for the rest"
     );
     std::process::exit(2)
 }
@@ -1113,12 +1113,37 @@ fn opt<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
     args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).map(String::as_str)
 }
 
+/// A state file may number its rows, as in the Zuko benchmark. Check the
+/// number so a missing or duplicated row cannot shift a paired comparison.
+fn bench_cube(line: &str, index: usize, states: bool) -> Result<Cube, String> {
+    if !states {
+        return parse_moves(line).map(|moves| Cube::from_moves(&moves));
+    }
+    let mut parts = line.split_whitespace();
+    let first = parts.next().ok_or("missing state")?;
+    let state = match parts.next() {
+        None => first,
+        Some(state) if first.parse::<usize>() == Ok(index) && parts.next().is_none() => state,
+        _ => return Err(format!("expected a state, optionally preceded by index {index}")),
+    };
+    let g = anycube::cuben::Geometry::new(4);
+    let f = g.from_string(state)?;
+    anycube::api::check::validate(4, &f).map_err(|e| e.message)?;
+    Cube::from_facelets(state)
+}
+
 fn bench(args: &[String]) {
     let Some(path) = args.first() else { usage() };
     let text = std::fs::read_to_string(path).unwrap_or_else(|e| fail(&format!("{}: {}", path, e)));
     let limit = opt(args, "--limit").map(|s| s.parse::<usize>().unwrap_or_else(|_| usage()));
-    let scrambles: Vec<&str> =
-        text.lines().map(str::trim).filter(|l| !l.is_empty()).take(limit.unwrap_or(usize::MAX)).collect();
+    let states = args.iter().any(|a| a == "--states");
+    let cubes: Vec<_> = text.lines().map(str::trim).filter(|l| !l.is_empty())
+        .take(limit.unwrap_or(usize::MAX)).enumerate()
+        .map(|(i, line)| bench_cube(line, i, states).unwrap_or_else(|e| fail(&format!("cube {i}: {e}"))))
+        .collect();
+    if cubes.is_empty() {
+        fail("no cubes to benchmark");
+    }
     let tpr: Option<Vec<Vec<String>>> = opt(args, "--tpr").map(|p| {
         std::fs::read_to_string(p)
             .unwrap_or_else(|e| fail(&format!("{}: {}", p, e)))
@@ -1139,9 +1164,7 @@ fn bench(args: &[String]) {
     let mut hist = std::collections::BTreeMap::new();
     let mut times = Vec::new();
     let mut tpr_total = 0usize;
-    let run = |(i, scr): (usize, &&str)| {
-        let moves = parse_moves(scr).unwrap_or_else(|e| fail(&e));
-        let cube = Cube::from_moves(&moves);
+    let run = |(i, &cube): (usize, &Cube)| {
         if let Some(t) = &tpr {
             let row = &t[i];
             if row[7] != cube.to_facelets() {
@@ -1160,9 +1183,9 @@ fn bench(args: &[String]) {
     // --parallel solves several cubes at once: right for length statistics, wrong for timings.
     let parallel = args.iter().any(|a| a == "--parallel");
     let results: Vec<_> = if parallel {
-        scrambles.par_iter().enumerate().map(run).collect()
+        cubes.par_iter().enumerate().map(run).collect()
     } else {
-        scrambles.iter().enumerate().map(run).collect()
+        cubes.iter().enumerate().map(run).collect()
     };
     for (i, (cube, sol, us)) in results.iter().enumerate() {
         if let Some(t) = &tpr {
@@ -1191,9 +1214,9 @@ fn bench(args: &[String]) {
             .unwrap();
         }
     }
-    let n = scrambles.len() as f64;
+    let n = cubes.len() as f64;
     times.sort_by(|a, b| a.partial_cmp(b).unwrap());
-    println!("solved {} cubes, every solution verified", scrambles.len());
+    println!("solved {} cubes, every solution verified", cubes.len());
     println!(
         "mean length {:.3}  (phase 1 {:.3}, phase 2 {:.3}, phase 3 {:.3}, 3x3x3 {:.3})",
         sums[4] as f64 / n,
