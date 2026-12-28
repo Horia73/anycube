@@ -7,6 +7,11 @@ number of layers under it is one move. [How the metrics differ](https://www.spee
 
 ## Against other solvers
 
+The tables below cover the v0.2.0 release. For the newer native search
+see [the M1 Pro development measurements](RESULTS.md#native-search-experiments-on-apple-m1-pro-2026-12-28).
+They include a comparison with egg-solver on 64 scrambles and with Zuko
+on its first 50 numbered positions. The inputs differ from the release set.
+
 Moves, lower is better:
 
 | Solver | 4 | 5 | 6 | 7 | 8 | 9 | 10 |

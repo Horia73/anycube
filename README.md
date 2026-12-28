@@ -32,19 +32,22 @@
 anycube solves a Rubik's cube of **any size**, in **seconds**, in **few
 moves**.
 
-- **Shorter than the other solvers** on every size from 4x4x4 to 10x10x10, on
-  the same scrambles: see the [benchmarks](bench/README.md).
+- The [release benchmarks](bench/README.md) compare solution lengths and
+  times on sizes 4 to 10. Separate [development results](bench/RESULTS.md#native-search-experiments-on-apple-m1-pro-2026-12-28)
+  compare 3x3x3 lengths with egg-solver and 4x4x4 lengths with Zuko.
 - **Moves are counted in [OBTM](https://www.worldcubeassociation.org/regulations/#12a)**, the outer block turn metric of the
   WCA regulations (a face turned together with any number of layers under it
   is one move). [How the metrics differ](https://www.speedsolving.com/wiki/index.php/Metric).
 - **Measured up to 21x21x21**, the largest cube that is mass-produced.
-- **2x2x2 and 3x3x3**: optimal solutions (always for 2x2x2, with `--mode full`
-  for 3x3x3), or a two-phase solution in a fraction of a second.
+- **2x2x2** always gives an optimal solution. **3x3x3** uses a two-phase
+  search by default. With `--mode full` it tries to prove optimality and
+  reports a lower bound if the proof runs out of time.
 - **4x4x4 to 7x7x7**: a solver written for each size, tuned for length.
 - **8x8x8 and up**: one general solver that does not know the size. It treats
   groups of layers as smaller cubes and reuses the solvers above.
-- The same cube gives the same solution on every run: nothing in a solve
-  goes by the clock.
+- Default searches use fixed work budgets for repeatable results.
+  Time limits and parallel searches for a first optimal solution can
+  change which word is returned.
 - Every solution is applied to a full model of the cube and checked before it
   is printed.
 
