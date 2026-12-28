@@ -231,6 +231,11 @@ impl Problem for Match<'_> {
     }
 
     #[inline(always)]
+    fn children(&self, n: &Self::Node, indices: &[usize], out: &mut Vec<(usize, Self::Node)>) {
+        crate::tables::MaskMoves::children(self.s7.mask_rows(MATCHED), n, self.moves(), indices, out, |_| {});
+    }
+
+    #[inline(always)]
     fn bound(&self, n: &[u32; 5]) -> usize {
         (self.axis(n, 0) as usize + self.axis(n, 1) as usize + self.axis(n, 2) as usize).div_ceil(2)
     }

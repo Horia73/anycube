@@ -90,6 +90,26 @@ impl<const N: usize> MaskMoves<N> {
         let c = &self.rows[512 + (mask >> 16) as usize];
         std::array::from_fn(|m| a[m] | b[m] | c[m])
     }
+
+    /// Expand a beam parent orbit by orbit, then gather just its legal
+    /// successors. Keep move-list indices even for a restricted move set.
+    #[inline(always)]
+    pub(crate) fn children<const K: usize>(
+        orbits: [&Self; K],
+        masks: &[u32; K],
+        moves: &[u8],
+        indices: &[usize],
+        out: &mut Vec<(usize, [u32; K])>,
+        prefetch: impl Fn(&[u32; K]),
+    ) {
+        let rows: [_; K] = std::array::from_fn(|i| orbits[i].apply(masks[i]));
+        for &k in indices {
+            let m = moves[k] as usize;
+            let child = std::array::from_fn(|i| rows[i][m]);
+            prefetch(&child);
+            out.push((k, child));
+        }
+    }
 }
 
 /// Rank tables for 4-of-8 and 8-of-16 bit masks.
@@ -649,6 +669,18 @@ impl Tabs {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn beam_children_keep_move_indices_under_restricted_moves() {
+        let p = BitPerm::new();
+        let rows = MaskMoves::<36>::new(&p);
+        let moves = [23, 2, 15, 33, 5, 28, 17, 0];
+        let allowed = [0, 3, 5, 7];
+        let parent = [0x00ff00, 0xa581ce, 0x501700];
+        let mut out = vec![];
+        MaskMoves::children([&rows; 3], &parent, &moves, &allowed, &mut out, |_| {});
+        assert_eq!(out, allowed.map(|k| (k, parent.map(|mask| p.apply(moves[k], mask)))));
+    }
 
     #[test]
     fn sigma_rank_roundtrip() {

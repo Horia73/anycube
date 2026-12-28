@@ -51,7 +51,7 @@ use crate::cuben::Geometry;
 use crate::orbits::{centre_orbits, CentreOrbit};
 use crate::stage5::Stage5;
 use crate::search::{beam_again_longer, beam_roots, fetch, Problem};
-use crate::tables::{load_or_gen, table_dir, BitPerm, Bytes, Ranks};
+use crate::tables::{load_or_gen, table_dir, BitPerm, Bytes, MaskMoves, Ranks};
 use rayon::prelude::*;
 use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
 
@@ -134,6 +134,8 @@ pub struct Stage7 {
     pub g: Geometry,
     pub orbits: Vec<CentreOrbit>,
     pub perms: Vec<BitPerm>,
+    /// The five orbits used in the R/L and matching beams (all except X_OUT).
+    mask_moves: [MaskMoves; 5],
     pub ranks: Ranks,
     /// Step 2: its moves, and for each two of the three orbits of a triple
     /// (the obliques, first oblique and t, t and second oblique) a lower
@@ -371,7 +373,13 @@ impl Stage7 {
                 (turns, map)
             })
             .collect();
-        Stage7 { g, orbits, perms, ranks, m2, diff2, m1, diff1, m4, mv4, pair4, frames }
+        let mask_moves = std::array::from_fn(|i| MaskMoves::new(&perms[i + 1]));
+        Stage7 { g, orbits, perms, mask_moves, ranks, m2, diff2, m1, diff1, m4, mv4, pair4, frames }
+    }
+
+    #[inline(always)]
+    pub(crate) fn mask_rows<const K: usize>(&self, orbits: [usize; K]) -> [&MaskMoves; K] {
+        orbits.map(|i| &self.mask_moves[i - 1])
     }
 
     /// Positions of the centres of one axis colour pair (0 U/D, 1 R/L, 2 F/B) in an orbit.
@@ -714,6 +722,11 @@ impl Problem for Step2<'_> {
     }
 
     #[inline(always)]
+    fn children(&self, n: &Self::Node, indices: &[usize], out: &mut Vec<(usize, Self::Node)>) {
+        MaskMoves::children(self.s.mask_rows([OBL_A, T_OUT, OBL_B]), n, self.moves(), indices, out, |c| self.prefetch(c));
+    }
+
+    #[inline(always)]
     fn bound(&self, n: &[u32; 3]) -> usize {
         let d = &self.s.diff2;
         d[0][(n[0] ^ n[2]) as usize].max(d[1][(n[0] ^ n[1]) as usize]).max(d[2][(n[1] ^ n[2]) as usize]) as usize
@@ -731,7 +744,7 @@ impl Problem for Step2<'_> {
     #[inline(always)]
     fn prefetch(&self, n: &[u32; 3]) {
         let d = &self.s.diff2;
-        fetch(&d[0], (n[0] ^ n[2]) as usize);
+        // score2 reads only the two bounds involving the outer t centres.
         fetch(&d[1], (n[0] ^ n[1]) as usize);
         fetch(&d[2], (n[1] ^ n[2]) as usize);
     }
@@ -819,6 +832,12 @@ impl Problem for Step12<'_> {
     }
 
     #[inline(always)]
+    fn children(&self, n: &Self::Node, indices: &[usize], out: &mut Vec<(usize, Self::Node)>) {
+        let rows = self.s.mask_rows([X_IN, T_IN, OBL_A, T_OUT, OBL_B]);
+        MaskMoves::children(rows, n, self.moves(), indices, out, |c| self.prefetch(c));
+    }
+
+    #[inline(always)]
     fn bound(&self, n: &[u32; 5]) -> usize {
         let d = &self.s.diff1;
         let triples = d[0][(n[2] ^ n[4]) as usize].max(d[1][(n[2] ^ n[3]) as usize]).max(d[2][(n[3] ^ n[4]) as usize]);
@@ -838,7 +857,7 @@ impl Problem for Step12<'_> {
     fn prefetch(&self, n: &[u32; 5]) {
         let d = &self.s.diff1;
         self.s5.a_fetch(n[0], n[1]);
-        fetch(&d[0], (n[2] ^ n[4]) as usize);
+        // As in score2, score12 never reads the oblique-only bound.
         fetch(&d[1], (n[2] ^ n[3]) as usize);
         fetch(&d[2], (n[3] ^ n[4]) as usize);
     }

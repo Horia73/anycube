@@ -302,7 +302,7 @@ pub fn fetch_at<T>(entry: &T) {
 }
 
 /// States made and asked for (`Problem::prefetch`) before the first of them is scored.
-const AHEAD: usize = 48;
+const AHEAD: usize = 54;
 
 /// Smallest score that admits the requested number of candidates. The
 /// sentinel is always excluded. Count scores below 256 directly and

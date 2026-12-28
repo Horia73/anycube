@@ -707,6 +707,11 @@ impl crate::search::Problem for PairRl<'_> {
         [p[X_IN].apply(k as u8, n[0]), p[OBL_A].apply(k as u8, n[1]), p[OBL_B].apply(k as u8, n[2])]
     }
 
+    #[inline(always)]
+    fn children(&self, n: &Self::Node, indices: &[usize], out: &mut Vec<(usize, Self::Node)>) {
+        MaskMoves::children(self.s.mask_moves.each_ref(), n, self.moves(), indices, out, |c| self.prefetch(c));
+    }
+
     fn bound(&self, n: &Self::Node) -> usize {
         self.s.h1(n)
     }
