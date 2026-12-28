@@ -1,20 +1,97 @@
 """Small checks for spot recovery. Only inference and Rust solution replay run here."""
 
+import argparse
+import io
 import json
 import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
 from cube import Cube, Finish
 from learn import Net
-from rounds import stage, sweep
-from search import Search
-from test_cube import GEOMETRY
+from rounds import SCHEDULE, main, single, stage, sweep
+from search import Search, input_state
+from test_cube import GEOMETRY, rust_verify
 from verify import check
 
 
 class RoundTest(unittest.TestCase):
+    def test_single(self) -> None:
+        cube = Cube(GEOMETRY)
+        search = Search(Finish(cube, 1), Net(16, 1), "cpu")
+        state = input_state(argparse.Namespace(scramble="Fw", state=None), cube)
+        stickers = "".join("URFDLB"[s] for s in state)
+        self.assertTrue(
+            (input_state(argparse.Namespace(state=stickers), cube) == state).all()
+        )
+        with self.assertRaises(ValueError):
+            input_state(argparse.Namespace(state=stickers[:-1]), cube)
+        out = io.StringIO()
+        with (
+            patch.object(
+                search, "solve", side_effect=[("Fw Fw Fw", 4), ("Fw'", 5), (None, 6)]
+            ) as solve,
+            redirect_stdout(out),
+            redirect_stderr(io.StringIO()),
+        ):
+            single(search, state, SCHEDULE[:3], 8)
+        self.assertEqual(
+            [x.args[1:] for x in solve.call_args_list],
+            [
+                (65536, 8, 12, 0, 0.25, True),
+                (262144, 2, 12, 0, 0.25, True),
+                (262144, 0, 12, 1, 0.25, True),
+            ],
+        )
+        self.assertEqual(out.getvalue(), "Fw'\n")
+        rust_verify([("Fw", out.getvalue().strip())])
+        with self.assertRaisesRegex(SystemExit, "No direct solution"):
+            single(search, state, SCHEDULE[:1], 0)
+        with (
+            patch.object(search, "solve", return_value=("Fw'", 0)),
+            self.assertRaisesRegex(ValueError, "exceeded"),
+        ):
+            single(search, state, SCHEDULE[:1], 0)
+
+    def test_plan_cli(self) -> None:
+        with tempfile.TemporaryDirectory() as root:
+            model = Path(root) / "model.npz"
+            Net(16, 1).eval().export(model)
+            cli = [
+                "rounds.py",
+                "--geometry",
+                str(GEOMETRY),
+                "--model",
+                str(model),
+                "--device",
+                "cpu",
+                "--radius",
+                "1",
+            ]
+            out = io.StringIO()
+            with (
+                patch("sys.argv", cli + ["--scramble", "R", "--rounds", "7"]),
+                redirect_stdout(out),
+                redirect_stderr(io.StringIO()),
+            ):
+                main()
+            self.assertEqual(out.getvalue(), "R'\n")
+            for args in [
+                ["--rounds", "8", "--scramble", "R"],
+                ["--rounds", "1", "--inputs", "batch.txt"],
+                ["--rounds", "1", "--stage", "0,32,12,.25", "--state", "R"],
+                ["--rounds", "1", "--scramble", "R", "--out", root],
+            ]:
+                with (
+                    patch("sys.argv", cli + args),
+                    redirect_stderr(io.StringIO()),
+                    self.assertRaises(SystemExit) as exc,
+                ):
+                    main()
+                self.assertEqual(exc.exception.code, 2)
+
     def test_stage(self) -> None:
         self.assertEqual(stage("23,2048,12,.25"), (23, 2048, 12, 0.25))
         for bad in ["24,4,12,1", "0,0,1,1", "0,3,28,1", "0,1,1,nan", "0,1"]:
@@ -28,11 +105,14 @@ class RoundTest(unittest.TestCase):
             search = Search(Finish(Cube(GEOMETRY), 1), Net(16, 1), "cpu")
             out = Path(root) / "run"
             plan = [stage("0,32,12,.25"), stage("3,32,12,.25")]
-            with patch.object(
-                search,
-                "solve",
-                side_effect=[("U U U", 4), (None, 5), RuntimeError("preempted")],
-            ), self.assertRaisesRegex(RuntimeError, "preempted"):
+            with (
+                patch.object(
+                    search,
+                    "solve",
+                    side_effect=[("U U U", 4), (None, 5), RuntimeError("preempted")],
+                ),
+                self.assertRaisesRegex(RuntimeError, "preempted"),
+            ):
                 sweep(search, data, out, plan, 4, "test")
             self.assertTrue((out / "01/short.jsonl").exists())
             self.assertFalse((out / "02/short.jsonl").exists())

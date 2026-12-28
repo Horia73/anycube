@@ -200,14 +200,17 @@ def across_holds(
     return best, evaluated
 
 
-def solve_one(args: argparse.Namespace, search: Search) -> None:
-    cube = search.cube
+def input_state(args: argparse.Namespace, cube: Cube) -> np.ndarray:
     if args.state is not None:
         if len(args.state) != 96 or any(args.state.count(c) != 16 for c in "URFDLB"):
             raise ValueError("expected 16 stickers per colour in URFDLB order")
-        state = np.array(["URFDLB".index(c) for c in args.state], dtype=np.uint8)
-    else:
-        state = cube.apply(args.scramble)
+        return np.array(["URFDLB".index(c) for c in args.state], dtype=np.uint8)
+    return cube.apply(args.scramble)
+
+
+def solve_one(args: argparse.Namespace, search: Search) -> None:
+    cube = search.cube
+    state = input_state(args, cube)
     word, evaluated = across_holds(args, search, state)
     method = "direct"
     if args.anycube is not None:

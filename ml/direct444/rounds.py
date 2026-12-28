@@ -4,17 +4,31 @@ import argparse
 import hashlib
 import json
 import math
+import sys
 import time
 from pathlib import Path
 from statistics import mean
 
+import numpy as np
 import torch
 from cube import Cube, Finish
 from learn import Net
-from search import Search
+from search import Search, input_state
+
+Stage = tuple[int, int, int, float]
+# Prefixes of this schedule have measured speed and length on the same inputs.
+SCHEDULE: list[Stage] = [
+    (0, 65536, 12, 0.25),
+    (0, 262144, 12, 0.25),
+    (1, 262144, 12, 0.25),
+    (2, 262144, 12, 0.25),
+    (3, 262144, 12, 0.25),
+    (4, 524288, 12, 0.25),
+    (5, 262144, 12, 0.45),
+]
 
 
-def stage(spec: str) -> tuple[int, int, int, float]:
+def stage(spec: str) -> Stage:
     """Parse hold,width,branch,policy for a single parent-scored beam."""
     hold, width, branch, weight = spec.split(",")
     h, w, k, p = int(hold), int(width), int(branch), float(weight)
@@ -23,11 +37,57 @@ def stage(spec: str) -> tuple[int, int, int, float]:
     return h, w, k, p
 
 
+def attempt(case: int) -> dict:
+    return {
+        "case": case,
+        "baseline": None,
+        "length": None,
+        "solution": None,
+        "evaluated": 0,
+        "seconds": 0.0,
+    }
+
+
+def improve(
+    search: Search, state: np.ndarray, rec: dict, spec: Stage, budget: int
+) -> bool:
+    limit = budget if rec["length"] is None else rec["length"] - 1
+    if limit < 0:
+        return False
+    hold, width, branch, weight = spec
+    start = time.monotonic()
+    word, scored = search.solve(state, width, limit, branch, hold, weight, True)
+    rec["seconds"] = round(rec["seconds"] + (time.monotonic() - start), 6)
+    rec["evaluated"] += scored
+    if word is None:
+        return False
+    search.cube.verify(state, word)
+    if len(word.split()) > limit:
+        raise ValueError("search exceeded budget")
+    rec.update(solution=word, length=len(word.split()))
+    return True
+
+
+def single(search: Search, state: np.ndarray, stages: list[Stage], budget: int) -> None:
+    rec = attempt(0)
+    for number, spec in enumerate(stages, 1):
+        if improve(search, state, rec, spec, budget):
+            print(
+                f"Round {number}, {rec['length']} OBTM, {rec['seconds']:.3f} s",
+                file=sys.stderr,
+            )
+        if rec["length"] == 0:
+            break
+    if rec["solution"] is None:
+        raise SystemExit("No direct solution found in budget.")
+    print(rec["solution"])
+
+
 def sweep(
     search: Search,
     source: Path,
     out: Path,
-    stages: list[tuple[int, int, int, float]],
+    stages: list[Stage],
     budget: int,
     model_id: str,
 ) -> None:
@@ -59,18 +119,8 @@ def sweep(
             raise ValueError("cannot resume a directory without settings")
         manifest.with_suffix(".tmp").write_text(settings)
         manifest.with_suffix(".tmp").replace(manifest)
-    rows: list[dict] = [
-        {
-            "case": i,
-            "baseline": None,
-            "length": None,
-            "solution": None,
-            "evaluated": 0,
-            "seconds": 0.0,
-        }
-        for i in range(len(states))
-    ]
-    for number, (hold, width, branch, weight) in enumerate(stages, 1):
+    rows = [attempt(i) for i in range(len(states))]
+    for number, spec in enumerate(stages, 1):
         path = out / f"{number:02d}"
         path.mkdir(exist_ok=True)
         results = path / (source.stem + ".jsonl")
@@ -103,20 +153,7 @@ def sweep(
             continue
         improved = 0
         for i, state in enumerate(states):
-            rec = rows[i]
-            limit = budget if rec["length"] is None else rec["length"] - 1
-            if limit < 0:
-                continue
-            start = time.monotonic()
-            word, scored = search.solve(state, width, limit, branch, hold, weight, True)
-            rec["seconds"] = round(rec["seconds"] + (time.monotonic() - start), 6)
-            rec["evaluated"] += scored
-            if word is not None:
-                cube.verify(state, word)
-                if len(word.split()) > limit:
-                    raise ValueError("search exceeded budget")
-                rec.update(solution=word, length=len(word.split()))
-                improved += 1
+            improved += improve(search, state, rows[i], spec, budget)
         # The JSONL file is the commit point. A preemption can cost at most one round.
         tmp = results.with_suffix(".tmp")
         tmp.write_text("".join(json.dumps(row) + "\n" for row in rows))
@@ -145,27 +182,46 @@ def sweep(
 
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__)
-    for name in ("model", "geometry", "inputs", "out"):
+    for name in ("model", "geometry"):
         p.add_argument("--" + name, type=Path, required=True)
-    p.add_argument(
+    source = p.add_mutually_exclusive_group(required=True)
+    source.add_argument("--inputs", type=Path)
+    source.add_argument("--scramble")
+    source.add_argument("--state", help="96 stickers in URFDLB order")
+    p.add_argument("--out", type=Path, help="directory for resumable batch runs")
+    plan = p.add_mutually_exclusive_group(required=True)
+    plan.add_argument(
         "--stage",
         action="append",
         type=stage,
-        required=True,
         metavar="HOLD,WIDTH,BRANCH,POLICY",
+    )
+    plan.add_argument(
+        "--rounds",
+        type=int,
+        choices=range(1, len(SCHEDULE) + 1),
+        help="run the first N rounds of the benchmark schedule",
     )
     p.add_argument("--budget", type=int, default=96)
     p.add_argument("--radius", type=int, default=5)
     p.add_argument("--device", choices=("cpu", "cuda"), default="cuda")
     args = p.parse_args()
+    if (args.inputs is None) != (args.out is None):
+        p.error("--inputs and --out must be used together")
+    if args.budget < 0:
+        p.error("expected a nonnegative budget")
+    stages = args.stage or SCHEDULE[: args.rounds]
     torch.set_num_threads(3)
     table = Finish(Cube(args.geometry), args.radius)
     search = Search(table, Net.load(args.model, args.device), args.device)
+    if args.inputs is None:
+        single(search, input_state(args, search.cube), stages, args.budget)
+        return
     sweep(
         search,
         args.inputs,
         args.out,
-        args.stage,
+        stages,
         args.budget,
         hashlib.sha256(args.model.read_bytes()).hexdigest(),
     )

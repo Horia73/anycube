@@ -163,6 +163,18 @@ the best answer. A miss retains any verified answer. Each numbered
 directory contains cumulative JSONL and TSV results usable by
 `verify.py`. Times and proposal counts are cumulative per position.
 
+Use `--rounds N` to run the first N stages of the seven-round benchmark
+schedule. For a single position, replace `--inputs` and `--out` with
+`--scramble` or `--state`. Each improvement is reported on stderr. The
+final answer goes to stdout. These settings target a CUDA GPU.
+
+```sh
+python rounds.py --model more/weights.npz --geometry geometry.json \
+  --scramble "$(head -n 1 test.txt)" --rounds 4
+python rounds.py --model more/weights.npz --geometry geometry.json \
+  --inputs test.txt --out sweep --rounds 7
+```
+
 After an interruption, repeat the same command with the same model,
 geometry, inputs and settings. The script replays saved answers before
 continuing. The final JSONL rename marks a completed round. If moving
