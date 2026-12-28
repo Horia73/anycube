@@ -5,8 +5,9 @@ program keeps them with the user's application data instead
 (`~/Library/Application Support/anycube/tables` on macOS,
 `~/.local/share/anycube/tables` on Linux), unless a `tables/` directory is
 where it is run.
-The 4x4x4 set is 4.6 GB; its large files take about three minutes on 8 cores,
-once.
+An ordinary 4x4x4 search uses about 2.9 GB on disk. The `--exact` pass,
+enabled by `--mode full`, also needs `slice-exact.bin` (1.72 GB).
+Generating these tables takes a few minutes on eight cores.
 
 | File | Size | Time on 8 cores | Contents |
 |---|---|---|---|

@@ -132,7 +132,8 @@ pub struct Solver {
     tail8: Option<tail::Tail>,
     pub tabs: Tabs,
     pub t3: T3,
-    pub big2: Big2,
+    /// Only the optional exact endgame needs the 1.72 GB slice table.
+    pub big2: std::sync::LazyLock<Big2>,
     pub two: Two3,
     pub ctab: Ctab,
     pub(crate) near: Near,
@@ -186,7 +187,9 @@ impl Solver {
             ct.rot_index(&c2),
         ];
         let t3 = T3::new();
-        let big2 = Big2::load(&t3);
+        // Most reductions only call Two3. Reopen the cached small 3x3
+        // tables on first access to avoid keeping a self-reference.
+        let big2 = std::sync::LazyLock::<Big2>::new(|| Big2::load(&T3::new()));
         let two = Two3::load(&t3);
         let tabs = Tabs::load();
         let ctab = Ctab::load(&tabs.bp, &tabs.ranks);

@@ -177,9 +177,10 @@ That opens the interface: a cube of any size up to 50x50x50 to scramble,
 paint, show to a camera or turn by hand, then solve and follow move by move.
 [`app/README.md`](app/README.md) shows the other modes.
 
-The first solve of a size builds its lookup tables, once: a moment for
-2x2x2, five seconds for 3x3x3, about three minutes and 4.6 GB for 4x4x4,
-about 8.1 GB for every size together.
+The first solve of a size builds its lookup tables once. Allow a moment
+for 2x2x2 and about five seconds for 3x3x3. An ordinary 4x4x4 search
+needs about 2.9 GB on disk. The optional exact 3x3x3 ending adds 1.72 GB.
+See the [table sizes and search options](docs/tables.md).
 
 On the command line, a cube is given as it looks: its stickers face by face
 in the order U R F D L B, each face row by row, each sticker named by the

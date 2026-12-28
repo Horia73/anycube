@@ -1034,6 +1034,7 @@ fn solve4(cube: &Cube, state: Option<&str>, args: &[String]) {
     let t0 = Instant::now();
     let mut solver = Solver::new();
     if args.iter().any(|a| a == "--tail8") { solver.enable_tail8(); }
+    if p.exact_nodes > 0 { std::sync::LazyLock::force(&solver.big2); }
     let t1 = Instant::now();
     match solver.solve(cube, &p) {
         Ok(sol) => {
@@ -1171,11 +1172,12 @@ fn bench(args: &[String]) {
         std::io::BufWriter::new(std::fs::File::create(p).unwrap_or_else(|e| fail(&format!("{}: {}", p, e))))
     });
 
+    let params = params(args);
     let t0 = Instant::now();
     let mut solver = Solver::new();
     if args.iter().any(|a| a == "--tail8") { solver.enable_tail8(); }
+    if params.exact_nodes > 0 { std::sync::LazyLock::force(&solver.big2); }
     eprintln!("tables ready in {:.2} s", t0.elapsed().as_secs_f64());
-    let params = params(args);
     eprintln!("{:?}", params);
     let mut sums = [0usize; 5];
     let mut hist = std::collections::BTreeMap::new();
