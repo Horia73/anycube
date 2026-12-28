@@ -4520,3 +4520,154 @@ the same moves as the baseline in all 16 cases.
 ```sh
 python3 bench/compare-sizes.py "$old" "$new" repeat.tsv --warm-up --seed 7313900 --same-words 6:8 7:8 10:6
 ```
+
+## Native search experiments on Apple M1 Pro, 2026-12-28
+
+The machine has 16 GB of RAM and was shared with other builds and searches.
+These are development comparisons. The release table still describes
+the last published version. All the changes here use the native solvers.
+
+### 2x2x2
+
+The new table stores one downhill turn per state. It takes 1,837,080
+bytes instead of 3,674,160. A separate breadth-first search checked the
+length distribution and the first optimal move in canonical order at
+every non-solved state. Both solvers returned exactly the same words on
+4,096 scrambles of 40 moves (seed 1299). Each word passed sticker replay.
+
+The [core benchmark](checked-pocket.rs) excludes loading, input parsing
+and replay. Four paired runs in the order ABBA ABBA averaged 0.821 to
+0.359 microseconds of process CPU per solve (−56.3%). Each run solved the
+4,096 cases 128 times. The faster lookup makes a much smaller difference
+to the public API, where parsing and checking also take time. Timings
+of that whole call were noisy and showed no consistent improvement.
+
+### 3x3x3
+
+The native normal search uses the same tables as before. On getting
+18 moves it tries depth 14 on three axes. For 19 moves or more it also
+tries the inverse. Quarter turns at the opposite end of the word give
+the search a different way to reach the domino subgroup. This is a
+heuristic. The separate exact search in full mode still has to rule
+out shorter words to establish optimality.
+
+[Paired results on the 100 release scrambles](native-333-paired.tsv)
+compare the previous fixed depth 14 with the new normal setting, in
+the same process. A separate position warmed up both searches and the
+first solver alternated on each pair. The sticker model verified all
+200 words outside the timer. The fixed control returned the same words
+in both the development build and the ordinary release build.
+
+| Search | HTM | Mean ms | Median ms | Mean subgroup arrivals |
+|---|---:|---:|---:|---:|
+| Fixed 14 | 18.13 | 821.6 | 698.9 | 9,182,017 |
+| Adaptive | 18.02 | 611.7 | 486.5 | 6,955,535 |
+
+The new search was shorter on 13 cases, equal on 85 and longer on two.
+It used 24.2% fewer subgroup arrivals and 25.6% less elapsed time in
+this run. The absolute times include competition for CPU, so compare
+the two rows within this run only. A preliminary version always tried
+both directions at depth 14 when the answer was 18. It gave 18.00 HTM on
+these cases, at a 1.1% time increase against its paired control.
+
+The [64 development scrambles](native-333-seed1299.tsv) use 50 moves
+and seed 1299. Fixed depth 14 averaged 17.9375 and the new normal mode
+17.84375, with eight wins and two losses. An independent comparison with
+[Arhan Chaudhary's egg-solver](https://github.com/ArhanChaudhary/egg-solver/tree/7591e60f82b51852d4611c9480695b590909b45b)
+established an optimal mean of 17.65625 HTM on these inputs. Our normal
+search matched 52 of those 64 lengths. The reference used h6, ten
+workers, 24 lanes per worker and one active cube. The project has no
+egg-solver dependency. Sticker replay checked the reference words and
+the results of anycube's fast, fixed-depth and adaptive searches. The
+reference timing came from a separate run, so there is no speed ranking.
+
+[Exact-search probe](native-333-proof.tsv) uses the same 20 inputs twice
+with the order reversed. The exact pass tests the largest of the three
+axis distances first and prefetches those independent reads before
+testing the remaining axes. All 40 outcomes and node counts (reported
+in blocks of 4,096) matched. Mean wall time through depth 15 went from
+294 to 267 ms. The two runs disagreed on which binary was faster. This
+measures one bounded pass. A complete proof can take much longer.
+
+### 4x4x4
+
+The [first 50 numbered positions](https://github.com/juanAntonio14406/zuko-4x4x4-solver/blob/0ded825111decc7f2f5f045a41b0d0525a66cdf3/benchmarks/scrambles_1000_seed42.txt)
+in the Zuko benchmark use seed 42. Our stock replay matched every
+published default word from `31a9fe0`. The [native wider search](native-444-seed42.tsv)
+gave 40.260 OBTM, ten wins and 40 ties against 40.460 for the default.
+It spent 3.78 seconds per cube on this busy machine, excluding startup.
+The [published tuned and Zuko runs](https://github.com/juanAntonio14406/zuko-4x4x4-solver/tree/0ded825111decc7f2f5f045a41b0d0525a66cdf3/benchmarks)
+gave 40.080 and 39.440 respectively. Only length is compared across
+machines. Both sets of 50 native solutions passed independent sticker
+replay. The larger search remains optional.
+
+The ordinary 4x4x4 search now generates 2,888,870,408 bytes of tables.
+Four cases produced the same words in a cache without the optional
+1.72 GB exact table. The four-turn joint search index takes about
+1.44 MiB in memory. It represents 9,300 centre positions and 27,324
+ways to stage them. With a joint budget of ten million and a reduced
+finishing budget, two runs on eight positions with two workers gave
+the same 16 words. Mean elapsed time fell from 433 to 402 ms.
+
+### 5x5x5
+
+The [eight-case pilot](native-555-pilot.tsv) measures processor time in
+the three edge phases, with two Rayon workers and `CUBE5_TRACE=1`.
+The comparison ran in batches of two, alternating the first solver.
+Both returned the same words, averaging 66.75 moves. The original
+binary verified the words independently on stickers.
+
+| Phase | Before CPU ms | After CPU ms |
+|---|---:|---:|
+| C | 420.6 | 371.1 |
+| P | 601.9 | 536.0 |
+| E | 505.3 | 391.1 |
+| Total | 1,527.8 | 1,298.3 |
+
+These phases took 15.0% less processor time. The solver precomputes
+which moves can satisfy the centre bound and indexes only 432 reachable
+R/L patterns in phase P. The files on disk are unchanged. The elapsed
+time of the whole solve fell 14.8% in this pilot. The unchanged 3x3x3
+phase varied too, so treat that figure with caution.
+
+### 6x6x6 and larger
+
+The 6x6x6 search can reuse the same inner rank for a face half turn
+and its two-layer counterpart. On 6x6x6 and 7x7x7, centre searches
+now generate moves of one parent together and fetch the bounds for
+legal moves. The 7x7x7 solver uses another 810 KiB in RAM. The file
+formats and beam widths are unchanged.
+
+In a two-worker pilot of `stage7 --beam 20000` on lines 2 and 3 of
+`bench/scrambles777-100.txt`, the user CPU times for the pair were
+3.33 and 3.20 seconds before, 2.70 and 2.64 after (ABBA order).
+The stagings took 51 and 52 moves throughout. The 18.2% saving
+applies to that stage alone.
+
+### Repeating the measurements
+
+Build each revision in its own worktree. The paired 3x3x3 normal
+comparison used seven Rayon workers. Use the same cached tables for
+each pair.
+
+```sh
+export CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
+cargo build --locked --release --no-default-features
+bin=target/release/anycube
+rustc --edition 2021 -C opt-level=3 -L dependency=target/release/deps \
+  --extern anycube=target/release/libanycube.rlib bench/compare333.rs -o target/compare333
+RAYON_NUM_THREADS=7 target/compare333 bench/scrambles333-100.txt > paired.tsv
+"$bin" scrambles --size 3 --seed 1299 --length 50 --count 64 > tune.txt
+RAYON_NUM_THREADS=7 target/compare333 tune.txt > tune.tsv
+"$bin" bench states.txt --states --limit 50 --out wider.tsv --tail8 \
+  --joint-nodes 100 --n2 20000 --k3 20000 --extra3 2 --n3 1200 --first 10 --deeper 12:64,13:28
+```
+
+Save the linked Zuko input as `states.txt`. Its SHA-256 is
+`4c2beb8b493d506bccabeed012a66a0895c7144aa49f7cf8e56b3751db4b17f5`.
+For the 2x2x2 comparison, compile the current `bench/checked-pocket.rs`
+against each library with the same rustc flags and run it with
+`core words.txt`, piping in the scrambles from
+`anycube scrambles --size 2 --seed 1299 --length 40 --count 4096`.
+For the exact probe, use the standard release profile with LTO and run
+`anycube probe333 5 15` once for warmup before `anycube probe333 20 15`.

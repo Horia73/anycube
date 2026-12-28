@@ -91,11 +91,14 @@ subgroup that `U D R2 L2 F2 B2` generate (no edge flipped, no corner
 twisted, the four slice edges in their slice); the second solves it with
 those moves alone.
 
-- **The first phase is taken by length.** Every way into the subgroup of up
-  to 14 moves is tried (12 in `--mode fast`), along each of the three axes,
-  for the cube and for its inverse: nine million ways for a cube in the
-  default mode. A solution of 18 moves is found when one of them leaves at
-  most four moves of the second phase.
+- **The first phase is taken by length.** Fast mode searches through
+  depth 12 on all three axes for the cube and its inverse. Normal mode
+  starts at depth 13. When the best answer still needs 18 moves or
+  more, it tries a quarter turn at the opposite end of the word and
+  varies the effort at depth 14 with the length still needed. The
+  [search flags](search-flags.md#3x3x3) describe each pass. With an
+  explicit `--depth 14`, the solver follows the fixed search on all
+  six variants.
 - **A way costs a few table entries.** The search follows the exact
   distance to the subgroup, so it never enters a dead end. That table has
   one row per class of positions under the sixteen symmetries that keep the
@@ -114,12 +117,14 @@ those moves alone.
   for corners and U/D edges together.
 - The search runs on all cores and its answer does not depend on how the
   work falls on them.
-- **`--mode full` is optimal.** It starts from the two-phase solution and
+- **`--mode full` seeks a proof of optimality.** It starts from the two-phase solution and
   searches every shorter length completely (`src/opt3.rs`), with the exact
   distance, along each axis, to the smaller subgroup in which the slice
   edges are also in place (1.7 GB). Showing that nothing shorter exists
   takes a fraction of the time of finding a solution of that length, so a
-  good two-phase solution is most of the work.
+  good two-phase solution can save a large part of the search. If the
+  time limit interrupts the proof, the solver reports the lower bound
+  and returns the best solution it has.
 
 Every larger cube ends as a 3x3x3, many times over: its solver keeps
 hundreds of reduced cubes and wants the shortest total. All of them get a
@@ -142,6 +147,10 @@ Tsai's 8-step method) and now has three stages:
    1 and 2. An exact table over all 9.47 billion centre states makes the centre
    part of the search perfect. The last move is tested against the wings
    first, which rejects almost all of them without looking at the centres.
+   When the four moves left must all bring the centres closer, the
+   solver looks up the possible endings and checks their wing positions
+   before replaying them. The lookup counts skipped prefixes so a fixed
+   node budget still visits the same endpoints in the same order.
    The phase ends when it has visited 30 million positions (and has an
    endpoint) or collected 10,000 endpoints.
 2. **Phase 3** (`U D F B R2 L2 Uw2 Rw2 Fw2`): pair the 12 dedges and solve the
