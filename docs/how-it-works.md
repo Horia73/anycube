@@ -243,6 +243,16 @@ On 7x7x7, staging and matching each retain candidates up to two moves
 past the shortest. The solver can try setup turns before pairing both
 the inner and outer wings, using the same search as the 5x5x5.
 
+On larger cubes, the search in `src/rings.rs` can match up to five
+columns of a row together. It scores all turns from a position in
+one pass. For the last few moves, each pair of centre patterns has
+two masks of turns. When every remaining move must bring the pair
+closer to its goal, only turns in the first mask are possible. With
+one move to spare, the second mask also admits turns at the same
+distance. The search intersects the masks for all pairs and visits
+the remaining turns in their original order. These masks live only
+for the row being searched.
+
 The experiments and per-step lengths are in
 `bench/RESULTS.md` (sources: `src/stage6.rs`, `src/solver6.rs`,
 `src/stage7.rs`, `src/solver7.rs`, `src/search.rs`).

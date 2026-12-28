@@ -1362,6 +1362,9 @@ struct Short<'a> {
     /// `Step` has them. The scores of all the moves from a state are then
     /// the sum of one such row per slot.
     after: Vec<u8>,
+    /// One row per preceding turn. OR into the scores to reject moves
+    /// outside canonical order. The initial row (FAR) stays all zero.
+    skip: Vec<u8>,
 }
 
 /// The patterns of a short row: `2 * slot` for the row, `2 * slot + 1` for the row under it.
@@ -1392,7 +1395,13 @@ impl<'a> Short<'a> {
         // The scores are added up in bytes.
         let most = |slot: usize| (0..2).map(|sign| *dist[slots[slot].0][slots[slot].1][sign].iter().max().unwrap() as usize).max().unwrap();
         assert!((0..slots.len()).map(most).sum::<usize>() < FAR as usize);
-        Short { ring, slots: slots.len(), to, after }
+        let mut skip = vec![0; 256 * count];
+        for &last in &ring.moves {
+            for (i, &m) in ring.moves.iter().enumerate() {
+                if skip54(last, m) { skip[last as usize * count + i] = FAR; }
+            }
+        }
+        Short { ring, slots: slots.len(), to, after, skip }
     }
 
     fn ranks(&self, n: &Node) -> Ranks {
@@ -1460,6 +1469,41 @@ impl<'a> Lane<'a> {
         }
     }
 
+    /// Sum all sibling scores in fixed-width rows. Short::new checks
+    /// that the total fits below FAR, so byte sums can vectorize.
+    #[inline(always)]
+    fn sums<const N: usize>(after: &[&[u8]], n: &Ranks, skip: &[u8], out: &mut [u8]) {
+        let mut sums = [0u8; N];
+        for (s, table) in after.iter().enumerate() {
+            let pair = n[2 * s] as usize * 70 + n[2 * s + 1] as usize;
+            let row = &table[pair * N..][..N];
+            for j in 0..N { sums[j] += row[j]; }
+        }
+        for j in 0..N { out[j] = sums[j] | skip[j]; }
+    }
+
+    fn scores(&self) -> Vec<u8> {
+        let count = self.short.ring.moves.len();
+        let mut scores = vec![0u8; self.level.len() * count];
+        scores.par_chunks_exact_mut(count).zip(self.level.par_iter()).for_each(|(row, (n, last))| {
+            let skip = &self.short.skip[*last as usize * count..][..count];
+            match count {
+                30 => Self::sums::<30>(&self.after, n, skip, row),
+                36 => Self::sums::<36>(&self.after, n, skip, row),
+                _ => {
+                    for (s, after) in self.after.iter().enumerate() {
+                        let pair = n[2 * s] as usize * 70 + n[2 * s + 1] as usize;
+                        for (sum, x) in row.iter_mut().zip(&after[pair * count..][..count]) {
+                            *sum += x;
+                        }
+                    }
+                    for (sum, mask) in row.iter_mut().zip(skip) { *sum |= mask; }
+                }
+            }
+        });
+        scores
+    }
+
     /// One move further: the `WIDTH` states with the lowest scores, each
     /// once; of those with the last score that fits, a sample. The score
     /// is `Step::halves`: half moves still needed, added over the slots.
@@ -1468,31 +1512,10 @@ impl<'a> Lane<'a> {
             self.level.clear();
             return;
         }
-        let (short, after) = (self.short, &self.after);
+        let short = self.short;
         let (moves, count) = (&short.ring.moves, short.ring.moves.len());
         let level = &self.level;
-        let scores: Vec<u8> = level
-            .par_chunks(256)
-            .flat_map_iter(|chunk| {
-                let mut out = vec![0u8; chunk.len() * count];
-                for ((n, last), sums) in chunk.iter().zip(out.chunks_mut(count)) {
-                    for (s, after) in after.iter().enumerate() {
-                        let pair = n[2 * s] as usize * 70 + n[2 * s + 1] as usize;
-                        for (sum, x) in sums.iter_mut().zip(&after[pair * count..][..count]) {
-                            *sum += x;
-                        }
-                    }
-                    if *last != FAR {
-                        for (sum, &m) in sums.iter_mut().zip(moves) {
-                            if skip54(*last, m) {
-                                *sum = FAR;
-                            }
-                        }
-                    }
-                }
-                out
-            })
-            .collect();
+        let scores = self.scores();
         // The score at which the level is full, with room for states reached twice.
         let most = WIDTH + WIDTH / 2;
         let mut tally = [0usize; 256];
@@ -1507,14 +1530,14 @@ impl<'a> Lane<'a> {
         // (score, hash, state, parent, move): a state reached twice has the
         // same score and hash both times, so its copies end up side by side.
         let mut next: Vec<(u8, u32, Ranks, u32, u8)> = scores
-            .par_chunks(256 * count)
+            .par_chunks_exact(count)
+            .zip(level.par_iter())
             .enumerate()
-            .flat_map_iter(|(chunk, scores)| {
-                let fits = (0..scores.len()).filter(|&j| scores[j] as usize <= cut);
-                fits.map(move |j| {
-                    let (i, k) = (256 * chunk + j / count, j % count);
-                    let to = short.next(&level[i].0, k);
-                    (scores[j], mixed(&to, 0), to, i as u32, moves[k])
+            .flat_map_iter(|(i, (scores, (n, _)))| {
+                scores.iter().enumerate().filter_map(move |(k, &score)| {
+                    if score as usize > cut { return None; }
+                    let to = short.next(n, k);
+                    Some((score, mixed(&to, 0), to, i as u32, moves[k]))
                 })
             })
             .collect();
@@ -1600,7 +1623,16 @@ struct Ending<'a> {
     /// Per separating turn, slot and sign: moves of `whole` until that
     /// turn leaves the two patterns agreeing (or opposite); `FAR` where it
     /// never does.
-    left: Vec<Vec<u8>>,
+    left: Vec<Vec<EndStep>>,
+}
+
+#[derive(Clone, Copy)]
+struct EndStep {
+    distance: u8,
+    /// Masks in the order of `whole`. A turn changes distance by at
+    /// most one, so two masks cover all constrained cases.
+    closer: u32,
+    nonincreasing: u32,
 }
 
 impl<'a> Ending<'a> {
@@ -1608,6 +1640,9 @@ impl<'a> Ending<'a> {
         let ring = short.ring;
         let deep = |k: &usize| ring.moves[*k] as usize / 18;
         let whole: Vec<usize> = (0..ring.moves.len()).filter(|k| deep(k) != ring.row).collect();
+        // At most five columns, hence at most two deeper layers of
+        // half turns alongside the 18 face turns.
+        assert!(whole.len() <= 32);
         let turns: Vec<usize> = (0..ring.moves.len()).filter(|k| deep(k) == ring.row).collect();
         let wanted: Vec<(usize, usize, usize)> =
             (0..turns.len()).flat_map(|t| (0..short.slots).flat_map(move |i| (0..2).map(move |sign| (t, i, sign)))).collect();
@@ -1615,13 +1650,13 @@ impl<'a> Ending<'a> {
             .par_iter()
             .map(|&(t, i, sign)| {
                 let to = &short.to[i];
-                let mut dist = vec![FAR; 4900];
+                let mut dist = vec![EndStep { distance: FAR, closer: 0, nonincreasing: 0 }; 4900];
                 let mut level: Vec<u16> = Vec::new();
                 for x in 0..70 {
                     for y in 0..70 {
                         let after = [to[0][turns[t]][x], to[1][turns[t]][y]].map(|r| ring.unrank8[r as usize]);
                         if after[0] == after[1] ^ if sign == 1 { 255 } else { 0 } {
-                            dist[x * 70 + y] = 0;
+                            dist[x * 70 + y].distance = 0;
                             level.push((x * 70 + y) as u16);
                         }
                     }
@@ -1634,13 +1669,20 @@ impl<'a> Ending<'a> {
                     let mut next = Vec::new();
                     for &s in &level {
                         let (x, y) = (s as usize / 70, s as usize % 70);
-                        for &k in &whole {
+                        let mut step = dist[s as usize];
+                        for (j, &k) in whole.iter().enumerate() {
                             let t = to[0][k][x] as usize * 70 + to[1][k][y] as usize;
-                            if dist[t] == FAR {
-                                dist[t] = depth;
+                            let d = dist[t].distance;
+                            if d == FAR {
+                                dist[t].distance = depth;
                                 next.push(t as u16);
                             }
+                            // All states in this layer already have a
+                            // distance, even those still in the queue.
+                            step.closer |= ((d < step.distance) as u32) << j;
+                            step.nonincreasing |= ((d <= step.distance) as u32) << j;
                         }
+                        dist[s as usize] = step;
                     }
                     level = next;
                 }
@@ -1658,8 +1700,8 @@ impl<'a> Ending<'a> {
         let slots = self.short.slots;
         let tries: Vec<(&Start, usize)> = starts.iter().flat_map(|s| (0..self.turns.len()).map(move |t| (s, t))).collect();
         tries.par_iter().find_map_first(|&(s, t)| {
-            let tables: Vec<&[u8]> = (0..slots).map(|i| &self.left[(t * slots + i) * 2 + s.signs[i % 3]][..]).collect();
-            let needs = |i: usize| tables[i][s.at[2 * i] as usize * 70 + s.at[2 * i + 1] as usize];
+            let tables: Vec<&[EndStep]> = (0..slots).map(|i| &self.left[(t * slots + i) * 2 + s.signs[i % 3]][..]).collect();
+            let needs = |i: usize| tables[i][s.at[2 * i] as usize * 70 + s.at[2 * i + 1] as usize].distance;
             if (0..slots).any(|i| needs(i) as usize > depth) {
                 return None;
             }
@@ -1680,7 +1722,7 @@ impl<'a> Ending<'a> {
 struct Run<'a> {
     end: &'a Ending<'a>,
     /// Per slot: the table of that turn for the start's sign.
-    tables: &'a [&'a [u8]],
+    tables: &'a [&'a [EndStep]],
     /// The slots, those that need most moves first.
     order: &'a [usize],
     path: Vec<u8>,
@@ -1701,21 +1743,24 @@ impl Run<'_> {
             return false;
         }
         let short = self.end.short;
-        'moves: for &k in &self.end.whole {
+        let mut allowed = u32::MAX >> (32 - self.end.whole.len());
+        for &i in self.order {
+            let entry = self.tables[i][at[2 * i] as usize * 70 + at[2 * i + 1] as usize];
+            match left - entry.distance as usize {
+                0 => allowed &= entry.closer,
+                1 => allowed &= entry.nonincreasing,
+                _ => {}
+            }
+            if allowed == 0 { return false; }
+        }
+        while allowed != 0 {
+            let k = self.end.whole[allowed.trailing_zeros() as usize];
+            allowed &= allowed - 1;
             let m = short.ring.moves[k];
             if last != FAR && skip54(last, m) {
                 continue;
             }
-            // The tables first say no for the slots out of place, which
-            // `order` puts first: most moves are turned away by one of them.
-            let mut next = *at;
-            for &i in self.order {
-                let to = &short.to[i];
-                (next[2 * i], next[2 * i + 1]) = (to[0][k][at[2 * i] as usize], to[1][k][at[2 * i + 1] as usize]);
-                if self.tables[i][next[2 * i] as usize * 70 + next[2 * i + 1] as usize] as usize >= left {
-                    continue 'moves;
-                }
-            }
+            let next = short.next(at, k);
             self.path.push(m);
             if self.dfs(&next, left - 1, m) {
                 return true;
@@ -1834,6 +1879,51 @@ mod tests {
             g.apply(&mut f, moves[(seed >> 33) as usize % moves.len()]);
         }
         f
+    }
+
+    #[test]
+    fn short_row_scores_and_ending_masks_match_each_individual_turn() {
+        for n in [7, 8, 9] {
+            let g = Geometry::new(n);
+            let ring = Ring::new(&g, 1);
+            let root = ring.node(&staged(&g, n as u64 + 1337)).unwrap();
+            let dist = ring.pair_tables();
+            let short = Short::new(&ring, &dist);
+            let end = Ending::new(&short);
+            let ranks = short.ranks(&root);
+            for (_, signs) in ring.choices(&dist, &root) {
+                let mut lane = Lane::new(&short, signs);
+                lane.add_root(0, ranks);
+                for (k, &m) in ring.moves.iter().enumerate() {
+                    lane.level.push((short.next(&ranks, k), m));
+                }
+                for ((r, last), scores) in lane.level.iter().zip(lane.scores().chunks(ring.moves.len())) {
+                    for (k, (&m, &score)) in ring.moves.iter().zip(scores).enumerate() {
+                        let child = short.next(r, k);
+                        let expected = if *last != FAR && skip54(*last, m) {
+                            FAR
+                        } else {
+                            (0..short.slots).map(|i| {
+                                dist[i / 3][i % 3][signs[i % 3]][child[2 * i] as usize * 70 + child[2 * i + 1] as usize]
+                            }).sum()
+                        };
+                        assert_eq!(score, expected);
+                    }
+                }
+            }
+            for (j, table) in end.left.iter().enumerate() {
+                let to = &short.to[(j / 2) % short.slots];
+                for (s, step) in table.iter().enumerate().filter(|(_, s)| s.distance != FAR) {
+                    for (i, &k) in end.whole.iter().enumerate() {
+                        let child = to[0][k][s / 70] as usize * 70 + to[1][k][s % 70] as usize;
+                        let d = table[child].distance;
+                        assert!(step.distance.abs_diff(d) <= 1);
+                        assert_eq!(step.closer >> i & 1 != 0, d < step.distance);
+                        assert_eq!(step.nonincreasing >> i & 1 != 0, d <= step.distance);
+                    }
+                }
+            }
+        }
     }
 
     #[test]
