@@ -193,9 +193,9 @@ def run(args: argparse.Namespace) -> None:
     cube = Cube(args.geometry)
     search = Search(
         Finish(cube, args.radius),
-        Net.load(args.model, args.device),
+        Net.load(args.model, args.device, cube),
         args.device,
-        tuple(Net.load(file, args.device) for file in args.ensemble),
+        tuple(Net.load(file, args.device, cube) for file in args.ensemble),
         history=args.history,
     )
     if args.inputs is None:

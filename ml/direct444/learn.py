@@ -14,6 +14,59 @@ from torch import Tensor, nn
 from torch.nn import functional as F
 
 
+class Relations(nn.Module):
+    """Same-colour pairs on each face and pairs of pieces sharing a rotation."""
+
+    size = 6 * 120 + 496
+    stickers: Tensor
+    offset: Tensor
+    lookup: Tensor
+    pairs: Tensor
+
+    def __init__(self, cube: Cube):
+        super().__init__()
+        # Two stickers belong to the same piece iff the same physical turns
+        # move them. On the 4x4 this includes both outer and wide turns.
+        membership = cube.raw[::3].T != np.arange(96)[:, None]
+        _, labels = np.unique(membership, axis=0, return_inverse=True)
+        pieces = [np.flatnonzero(labels == i) for i in np.unique(labels)]
+        if sorted(map(len, pieces)) != [1] * 24 + [2] * 24 + [3] * 8:
+            raise ValueError("unexpected 4x4 piece geometry")
+        # Two ordered stickers uniquely identify a corner's or wing's
+        # rotation relative to home. A single centre has no such rotation.
+        sites = np.stack([piece[:2] for piece in pieces if len(piece) > 1])
+        colors = SOLVED[cube.frames[:, sites]]
+        codes = 6 * colors[:, :, 0] + colors[:, :, 1]
+        table = np.full((32, 36), 24, dtype=np.uint8)
+        table[np.arange(32), codes] = np.arange(24)[:, None]
+        if not ((table != 24).sum(1) == 24).all():
+            raise ValueError("ambiguous piece orientation")
+        self.register_buffer("stickers", torch.tensor(sites.T.copy()), persistent=False)
+        self.register_buffer("offset", torch.arange(32) * 36, persistent=False)
+        self.register_buffer(
+            "lookup", torch.from_numpy(table.ravel()), persistent=False
+        )
+        face = np.asarray(np.triu_indices(16, 1))
+        pairs = np.concatenate(
+            [face + 16 * i for i in range(6)]
+            + [96 + np.asarray(np.triu_indices(32, 1))],
+            axis=1,
+        )
+        self.register_buffer("pairs", torch.tensor(pairs), persistent=False)
+
+    def rotations(self, states: Tensor) -> Tensor:
+        code = 6 * states.index_select(1, self.stickers[0]) + states.index_select(
+            1, self.stickers[1]
+        )
+        return self.lookup[self.offset + code]
+
+    def forward(self, states: Tensor) -> Tensor:
+        labels = torch.cat((states, self.rotations(states)), dim=1)
+        return labels.index_select(1, self.pairs[0]) == labels.index_select(
+            1, self.pairs[1]
+        )
+
+
 class Block(nn.Module):
     def __init__(self, width: int):
         super().__init__()
@@ -32,12 +85,14 @@ class Block(nn.Module):
 class Net(nn.Module):
     eye: Tensor
 
-    def __init__(self, width: int, blocks: int):
+    def __init__(self, width: int, blocks: int, relations: Cube | None = None):
         super().__init__()
         self.width, self.blocks = width, blocks
+        self.relations = Relations(relations) if relations is not None else None
+        features = 576 + (Relations.size if self.relations is not None else 0)
         self.register_buffer("eye", torch.eye(6), persistent=False)
         self.body = nn.Sequential(
-            nn.Linear(576, width, bias=False),
+            nn.Linear(features, width, bias=False),
             nn.BatchNorm1d(width),
             nn.ReLU(),
             *(Block(width) for _ in range(blocks)),
@@ -46,8 +101,17 @@ class Net(nn.Module):
 
     def forward(self, states: Tensor) -> tuple[Tensor, Tensor]:
         x = self.eye[states.long()].flatten(1)
+        if self.relations is not None:
+            x = torch.cat((x, self.relations(states).to(x.dtype)), dim=1)
         out = self.head(self.body(x)).float()
         return out[:, 0] * 8 + 16, out[:, 1:]
+
+    def initialize(self, source: "Net") -> None:
+        """Warm-start new feature weights at zero to preserve all predictions."""
+        state = source.state_dict()
+        if self.relations is not None and source.relations is None:
+            state["body.0.weight"] = F.pad(state["body.0.weight"], (0, Relations.size))
+        self.load_state_dict(state)
 
     def export(self, file: Path) -> None:
         tmp = file.with_suffix(".tmp")
@@ -56,18 +120,22 @@ class Net(nn.Module):
                 f,
                 width=self.width,
                 blocks=self.blocks,
+                relations=self.relations is not None,
                 **{k: v.cpu().numpy() for k, v in self.state_dict().items()},
             )
         tmp.replace(file)
 
     @staticmethod
-    def load(file: Path, device: str) -> "Net":
+    def load(file: Path, device: str, cube: Cube | None = None) -> "Net":
         # No pickle or Python code is needed to read weights from a rented GPU.
         with np.load(file, allow_pickle=False) as arrays:
             width, blocks = int(arrays["width"]), int(arrays["blocks"])
             if not (1 <= width <= 4096 and 0 <= blocks <= 32):
                 raise ValueError("bad model size")
-            net = Net(width, blocks)
+            use_relations = bool(arrays.get("relations", False))
+            if use_relations and cube is None:
+                raise ValueError("this model requires the cube geometry")
+            net = Net(width, blocks, cube if use_relations else None)
             net.load_state_dict(
                 {k: torch.from_numpy(arrays[k]) for k in net.state_dict()}
             )
@@ -192,7 +260,7 @@ def train(args: argparse.Namespace) -> None:
     extra = (
         replay(cube, args.replay, device, args.replay_holds) if args.replay else None
     )
-    net = Net(args.width, args.blocks).to(device)
+    net = Net(args.width, args.blocks, cube if args.relations else None).to(device)
     optim = torch.optim.AdamW(
         net.parameters(),
         lr=args.lr,
@@ -205,6 +273,8 @@ def train(args: argparse.Namespace) -> None:
         k: getattr(args, k)
         for k in ("width", "blocks", "batch", "chunk", "depth", "seed", "lr", "policy")
     }
+    if args.relations:
+        config["relations"] = True
     if args.replay:
         config.update(
             replay_sha256=hashlib.sha256(args.replay.read_bytes()).hexdigest(),
@@ -220,7 +290,7 @@ def train(args: argparse.Namespace) -> None:
         optim.load_state_dict(ck["optim"])
         start = ck["step"]
     elif args.init:
-        net.load_state_dict(Net.load(args.init, device).state_dict())
+        net.initialize(Net.load(args.init, device, cube))
     if start >= args.steps:
         raise ValueError("steps must exceed resume step")
     validation = tuple(
@@ -366,6 +436,11 @@ def main() -> None:
     )
     p.add_argument("--lr", type=float, default=0.002)
     p.add_argument("--policy", type=float, default=0.15)
+    p.add_argument(
+        "--relations",
+        action="store_true",
+        help="compare face colours and piece rotations",
+    )
     p.add_argument("--replay", type=Path)
     p.add_argument("--replay-holds", type=int, default=1, choices=range(1, 25))
     p.add_argument(

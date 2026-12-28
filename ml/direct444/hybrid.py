@@ -280,7 +280,7 @@ def main() -> None:
         p.error("--control is for paired batch experiments")
     torch.set_num_threads(2)
     frames = Frames(Cube(args.geometry))
-    model = Net.load(args.model, "cpu") if args.model else None
+    model = Net.load(args.model, "cpu", frames.cube) if args.model else None
     if args.inputs:
         batch(args, frames, model)
     elif model is not None:

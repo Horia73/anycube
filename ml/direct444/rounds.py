@@ -239,7 +239,10 @@ def main() -> None:
     torch.set_num_threads(3)
     table = Finish(Cube(args.geometry), args.radius)
     search = Search(
-        table, Net.load(args.model, args.device), args.device, history=args.history
+        table,
+        Net.load(args.model, args.device, table.cube),
+        args.device,
+        history=args.history,
     )
     if args.inputs is None:
         single(

@@ -9,7 +9,7 @@ from unittest.mock import patch
 import numpy as np
 import torch
 from cube import ALLOWED, SOLVED, Cube, Finish
-from learn import Net, Walks, distance_loss, replay, train
+from learn import Net, Relations, Walks, distance_loss, replay, train
 from search import Search
 from test_cube import GEOMETRY, rust_verify
 
@@ -55,6 +55,53 @@ class NetworkTest(unittest.TestCase):
             st = torch.tensor(SOLVED[None])
             expected = model(st)
             for x, y in zip(expected, loaded(st)):
+                torch.testing.assert_close(x, y)
+
+    def test_piece_relations(self) -> None:
+        cube = self.cube
+        features = Relations(cube)
+        solved = torch.from_numpy(SOLVED[cube.frames])
+        self.assertTrue(features(solved).all())
+        self.assertEqual(features(solved).shape, (24, 1216))
+        torch.testing.assert_close(
+            features.rotations(solved),
+            torch.arange(24, dtype=torch.uint8)[:, None].expand(-1, 32),
+        )
+        # A face turn moves four corners and eight wings together. A wide
+        # turn also rotates four more wings. All other poses stay at home.
+        rotations = features.rotations(torch.from_numpy(SOLVED[cube.raw]))
+        for i, row in enumerate(rotations):
+            moving = row[row != 0]
+            self.assertEqual(len(moving), 12 if i < 18 else 16)
+            self.assertEqual(len(moving.unique()), 1)
+            self.assertLess(moving[0].item(), 24)
+        state = cube.apply("Bw' R Fw2 D F2 Uw Rw' B L2")
+        for held in (
+            state[cube.frames],
+            np.stack([cube.start(state, i)[0] for i in range(24)]),
+        ):
+            views = torch.from_numpy(held)
+            self.assertTrue((features.rotations(views) < 24).all())
+            for block in features(views).split([720, 496], dim=1):
+                self.assertEqual(len(block.sum(1).unique()), 1)
+
+    def test_relations_initialize_and_load(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp, torch.no_grad():
+            path = Path(tmp) / "relations.npz"
+            original = Net(32, 1).eval()
+            net = Net(32, 1, self.cube).eval()
+            net.initialize(original)
+            states = torch.from_numpy(SOLVED[self.cube.raw])
+            for x, y in zip(net(states), original(states)):
+                torch.testing.assert_close(x, y)
+            layer = net.body[0]
+            assert isinstance(layer, torch.nn.Linear)
+            layer.weight[:, 576:].normal_(std=0.01)
+            net.export(path)
+            with self.assertRaisesRegex(ValueError, "requires the cube geometry"):
+                Net.load(path, "cpu")
+            loaded = Net.load(path, "cpu", self.cube)
+            for x, y in zip(net(states), loaded(states)):
                 torch.testing.assert_close(x, y)
 
     def test_average(self) -> None:
