@@ -62,6 +62,9 @@ tests neural selection against random alternatives at equal call counts.
 The [model size and GPU comparison](direct444-pieces.md) measures direct
 search on 100 further 100-turn scrambles, including a 209 M model, and
 compares training cost on four types of GPU.
+The [direct scoring and neural continuations study](direct444-bridge.md)
+compares direct 4×4×4 search, neural beams from incomplete paths and
+three native CPU searches on 100 new positions.
 
 ## Reproducing
 

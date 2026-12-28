@@ -13,6 +13,9 @@ network can pick better extra attempts for normal mode.
 The [model size and GPU comparison](../../bench/direct444-pieces.md)
 tests larger networks with piece information on 100-turn scrambles
 and compares throughput on four GPUs using the same training job.
+The [direct scoring and neural continuations study](../../bench/direct444-bridge.md)
+tests a penalty for immediately reversing a move and compares five
+hybrid searches with normal and full mode.
 
 ## Reproduce the input bundle
 
