@@ -218,20 +218,29 @@ impl Solver {
     pub(crate) fn solve_with_alternatives(
         &self, cube: &Cube, p: &Params, alternatives: Option<&mut Vec<Vec<u8>>>,
     ) -> Result<Solution, String> {
-        self.run(cube, p, alternatives, None)?.ok_or_else(|| "missing final search".into())
+        self.run(cube, p, alternatives, None, None)?.ok_or_else(|| "missing final search".into())
     }
 
     /// One prefix per distinct reduced position, expressed in the input frame.
     /// Stops before solving any of the 3x3x3 positions. Prefixes need a finish.
     pub fn reduction_prefixes(&self, cube: &Cube, p: &Params) -> Result<Vec<Vec<u8>>, String> {
         let mut prefixes = Vec::new();
-        self.run(cube, p, None, Some(&mut prefixes))?;
+        self.run(cube, p, None, Some(&mut prefixes), None)?;
+        Ok(prefixes)
+    }
+
+    /// Search a fixed range of reduction lengths, even after an unusually
+    /// short hit. Only for prefix export. The configured search budgets
+    /// and the cap of 13 moves in phase 3 still apply.
+    pub fn prefixes_through(&self, cube: &Cube, p: &Params, through: u8) -> Result<Vec<Vec<u8>>, String> {
+        let mut prefixes = Vec::new();
+        self.run(cube, p, None, Some(&mut prefixes), Some(through))?;
         Ok(prefixes)
     }
 
     fn run(
         &self, cube: &Cube, p: &Params, alternatives: Option<&mut Vec<Vec<u8>>>,
-        prefixes: Option<&mut Vec<Vec<u8>>>,
+        prefixes: Option<&mut Vec<Vec<u8>>>, through: Option<u8>,
     ) -> Result<Option<Solution>, String> {
         cube.validate()?;
         let ct = cube_tables();
@@ -359,7 +368,7 @@ impl Solver {
         let mut first_len: Option<u8> = None;
         'p3: loop {
             for len123 in found[0].value..=max_len12 + cap {
-                if first_len.is_some_and(|f| len123 > f + p.extra3)
+                if through.map_or_else(|| first_len.is_some_and(|f| len123 > f + p.extra3), |end| len123 > end)
                     || (!reds.is_empty() && p.time_limit_ms > 0 && t_start.elapsed() > limit.mul_f64(0.6))
                 {
                     break 'p3;
@@ -392,18 +401,21 @@ impl Solver {
                     first_len = Some(len123);
                 }
             }
-            if first_len.is_some() || cap >= 24 {
+            if through.is_some() || first_len.is_some() || cap >= 24 {
                 break;
             }
             cap += 1;
         }
         if reds.is_empty() {
+            if through.is_some() {
+                return Ok(None);
+            }
             return Err("phase 3 found nothing".into());
         }
         // One level further out, reductions are ten times as many and one move longer.
         // Keep only those from which the 3x3x3 is close to a domino subgroup: its
         // two-phase search then starts with a short first phase.
-        if let (Some(first), true) = (first_len, p.far_g > 0 && (p.time_limit_ms == 0 || t_start.elapsed() < limit.mul_f64(0.5))) {
+        if let (Some(first), true) = (first_len, through.is_none() && p.far_g > 0 && (p.time_limit_ms == 0 || t_start.elapsed() < limit.mul_f64(0.5))) {
             let level = first + p.extra3 + 1;
             let jobs: Vec<(usize, &P2Cand, u8)> = found[..k.min(p.far_k)]
                 .iter()
