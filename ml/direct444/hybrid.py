@@ -28,6 +28,36 @@ class Frames:
         power = np.where(np.arange(48)[:, None] < 24, m % 3, 2 - m % 3)
         self.back = m // 18 * 18 + faces[:, m // 3 % 6] * 3 + power
         self.forward = np.argsort(self.back, axis=1)
+        # A wide move on the opposite side equals a canonical wide move
+        # followed by a rotation. Derive that rotation on all 96 stickers.
+        self.residual = {}
+        for move in range(27, 36):
+            equiv = cube.raw[move - 9][cube.frames]
+            (rotation,) = np.flatnonzero((equiv == cube.raw[move]).all(1))
+            self.residual[move] = int(rotation)
+
+    def compact(self, word: str) -> str:
+        """Merge commuting turns, including where an opening joins its continuation."""
+        groups: list[dict[int, int]] = []
+        frame = 0
+        for name in word.split():
+            move = int(self.back[frame, self.cube.names.index(name)])
+            if move >= 27:
+                frame = int(self.cube.compose[self.residual[move], frame])
+                move -= 9
+            face, power = divmod(move, 3)
+            if not groups or next(iter(groups[-1])) % 3 != face % 3:
+                groups.append({})
+            current = groups[-1]
+            current[face] = (current.get(face, 0) + power + 1) % 4
+            if not current[face]:
+                del current[face]
+            if not current:
+                groups.pop()
+        moves = [
+            self.cube.names[3 * f + p - 1] for group in groups for f, p in group.items()
+        ]
+        return " ".join(moves) if len(moves) < len(word.split()) else word
 
     def transform(self, state: np.ndarray, frame: int) -> np.ndarray:
         return self.rename[frame, state[self.sources[frame]]]
@@ -139,6 +169,9 @@ def single(args: argparse.Namespace, frames: Frames, model: Net) -> None:
                 text=True,
             ).strip()
         word = trial.answer(frames, state, answer)
+        if args.compact:
+            word = frames.compact(word)
+            frames.cube.verify(state, word)
         print(f"{trial}, {len(word.split())} OBTM", file=sys.stderr)
         return word
 
@@ -215,6 +248,11 @@ def main() -> None:
     source.add_argument("--state")
     p.add_argument("--out", type=Path)
     p.add_argument(
+        "--compact",
+        action="store_true",
+        help="merge commuting turns before comparing single-cube solutions",
+    )
+    p.add_argument(
         "--retry-above",
         type=int,
         default=0,
@@ -232,7 +270,7 @@ def main() -> None:
     args = p.parse_args()
     if args.retry_above < 0:
         p.error("--retry-above must be nonnegative")
-    if args.inputs and (args.both or args.retry_above):
+    if args.inputs and (args.both or args.retry_above or args.compact):
         p.error(
             "use separate frame and opening runs on selected inputs for batch measurements"
         )

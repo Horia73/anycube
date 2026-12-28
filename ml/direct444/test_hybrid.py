@@ -54,6 +54,21 @@ class HybridTest(unittest.TestCase):
             self.assertIn(a, range(1, 24))
             self.assertIn(b, range(24, 48))
 
+    def test_commuting_turns(self) -> None:
+        f = self.frames
+        self.assertEqual(f.compact("R' R2 L R'"), "L")
+        self.assertEqual(f.compact("Uw Dw'"), "")
+        self.assertEqual(f.compact("L R F B B' F' R'"), "L")
+        rng = np.random.default_rng(42)
+        words = [" ".join(rng.choice(self.cube.names, 100)) for _ in range(40)]
+        for word in words:
+            simplified = f.compact(word)
+            self.assertLessEqual(len(simplified.split()), len(word.split()))
+            np.testing.assert_array_equal(
+                self.cube.start(self.cube.apply(word))[0],
+                self.cube.start(self.cube.apply(simplified))[0],
+            )
+
     def test_policy_actions_in_all_frames(self) -> None:
         state = self.cube.apply(self.scramble)
         f = self.frames
@@ -86,6 +101,7 @@ class HybridTest(unittest.TestCase):
             openings=False,
             both=False,
             retry_above=0,
+            compact=False,
         )
         out = io.StringIO()
         with (
