@@ -32,6 +32,23 @@ def collect(state: np.ndarray, rows: list[str], trim: int) -> list[str]:
     return list(words)
 
 
+def generate(
+    generator: Path, states: list[np.ndarray], wide: bool, extra: bool
+) -> list[list[str]]:
+    source = "".join(facelets(s) + "\n" for s in states)
+    options: list[list[str]] = [[]]
+    if wide or extra:
+        options.append(["--wide"])
+    if extra:
+        options.append(["--wide", "--extra"])
+    return [
+        subprocess.check_output(
+            [generator, *flags], input=source, text=True
+        ).splitlines()
+        for flags in options
+    ]
+
+
 def compare(
     cube: Cube,
     state: np.ndarray,
@@ -130,12 +147,7 @@ def run(args: argparse.Namespace) -> None:
             return
     pools = [p.read_text().splitlines() for p in args.prefixes]
     if args.generator:
-        source = "".join(facelets(s) + "\n" for s in states)
-        for opts in [[], ["--wide"]] if args.wide else [[]]:
-            text = subprocess.check_output(
-                [args.generator, *opts], input=source, text=True
-            )
-            pools.append(text.splitlines())
+        pools.extend(generate(args.generator, states, args.wide, args.extra))
     if not pools or any(len(pool) != len(states) for pool in pools):
         raise ValueError("one prefix record per input required")
     search = Search(
@@ -204,6 +216,11 @@ def main() -> None:
     )
     p.add_argument("--wide", action="store_true", help="also generate the larger pool")
     p.add_argument(
+        "--extra",
+        action="store_true",
+        help="include the wider pool and its additional level of reduction paths",
+    )
+    p.add_argument(
         "--full", action="store_true", help="also try native full mode with --anycube"
     )
     p.add_argument(
@@ -254,8 +271,10 @@ def main() -> None:
         p.error("--extra-holds requires --portfolio")
     if not args.prefixes and not args.generator:
         p.error("specify --prefixes or --generator")
+    if args.extra:
+        args.wide = True
     if args.wide and not args.generator:
-        p.error("--wide requires --generator")
+        p.error("--wide and --extra require --generator")
     if args.inverse and args.trim:
         p.error("--inverse requires --trim 0")
     if (

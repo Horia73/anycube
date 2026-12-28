@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 import numpy as np
 import torch
-from bridge import collect, compare, continue_paths
+from bridge import collect, compare, continue_paths, generate
 from cube import CentreInverse, Cube, Finish
 from hybrid import Frames, facelets
 from learn import Net
@@ -20,6 +20,22 @@ class BridgeTest(unittest.TestCase):
         torch.set_num_threads(2)
         self.cube = Cube(GEOMETRY)
         self.net = Net(16, 1).eval()
+
+    @patch("bridge.subprocess.check_output")
+    def test_extra_pool(self, native) -> None:
+        state = self.cube.apply("R")
+        key = facelets(state)
+        path = Path("prefix444")
+        native.side_effect = [key + "\tR'\n", key + "\tR'\n", key + "\tL R'\n"]
+        rows = generate(path, [state], False, True)
+        self.assertEqual(collect(state, [pool[0] for pool in rows], 0), ["R'", "L R'"])
+        self.assertEqual(
+            [call.args[0] for call in native.call_args_list],
+            [[path], [path, "--wide"], [path, "--wide", "--extra"]],
+        )
+        self.assertTrue(
+            all(c.kwargs["input"] == key + "\n" for c in native.call_args_list)
+        )
 
     def test_alignment(self) -> None:
         s = self.cube.apply("R")
