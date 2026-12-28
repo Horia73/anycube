@@ -4655,6 +4655,49 @@ In a two-worker pilot of `stage7 --beam 20000` on lines 2 and 3 of
 The stagings took 51 and 52 moves throughout. The 18.2% saving
 applies to that stage alone.
 
+### Paired default searches across sizes
+
+The [58 pairs](native-sizes.tsv) compare `31a9fe0` with the native
+changes as they landed. Each size used two builds with the standard
+release profile and default features disabled. Both ran with seven
+Rayon workers, cached tables and one extra warmup case per size.
+The [driver](compare-sizes.py) switches the order of the binaries
+between batches. It checks every solution with the baseline sticker
+model and rejects a pair if even one move differs. All 116 solutions
+passed. The new binary finished sooner on 55 of 58 pairs.
+
+| Size | Pairs | Mean moves, both | Old mean ms | New mean ms | Time saved | Old median ms | New median ms |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 4 | 16 | 40.500 | 989.7 | 887.9 | 10.3% | 857.2 | 764.7 |
+| 5 | 16 | 66.500 | 567.1 | 524.8 | 7.5% | 595.5 | 535.0 |
+| 6 | 8 | 107.875 | 10215.2 | 3605.5 | 64.7% | 3137.5 | 2804.5 |
+| 7 | 8 | 150.875 | 2671.4 | 2179.8 | 18.4% | 2656.0 | 2181.5 |
+| 8 | 4 | 222.250 | 1791.5 | 1502.2 | 16.1% | 1751.5 | 1496.0 |
+| 9 | 4 | 289.750 | 3504.0 | 2099.2 | 40.1% | 3280.0 | 2015.5 |
+| 10 | 2 | 384.000 | 3128.5 | 2781.0 | 11.1% | 3128.5 | 2781.0 |
+
+These are small development samples on a shared machine. On size 6,
+case 5 went from 53.594 to 2.454 seconds after the inner wing search
+started checking the R/L centres in its last four moves. The other seven
+averaged 4.018 to 3.770 seconds (6.2% less). On sizes 8 to 10 the
+short-row search now scores turns together and intersects masks for
+the ending. Its masks use up to 9.7 MB of additional temporary memory
+on a five-column row. No additional table files are needed.
+
+The new binaries used `cfff578` on sizes 4, 5 and 7, `ea1af27` on 6,
+and `0676cc7` on 8 to 10. The results here all use normal mode.
+Fast on sizes 8 and up now uses a staging beam of 25,000. It can
+choose different moves and sometimes take longer on a given cube.
+
+To repeat with one candidate for all sizes, use the normal release
+profile in each worktree and a fresh output file.
+
+```sh
+cargo build --locked --release --no-default-features
+RAYON_NUM_THREADS=7 python3 bench/compare-sizes.py "$old" "$new" sizes.tsv \
+  --seed 2871200 --same-words --warm-up 4:16 5:16 6:8 7:8 8:4 9:4 10:2
+```
+
 ### Repeating the measurements
 
 Build each revision in its own worktree. The paired 3x3x3 normal
