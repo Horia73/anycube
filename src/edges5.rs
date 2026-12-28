@@ -18,8 +18,9 @@ mod suffix;
 use crate::c3::{perm_rank, perm_unrank, T3};
 use crate::c5::{tables5, Cube5};
 use crate::cube::{skip_move, tables as cube_tables};
+use crate::search::{fetch, fetch_at};
 use crate::sym::{axis_move_maps, closure, conjugators, destinations, renamed, MaskMap};
-use crate::tables::{load_or_gen, table_dir, BitPerm, Bytes};
+use crate::tables::{load_or_gen, table_dir, BitPerm, Bytes, MaskMoves};
 use rayon::prelude::*;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, AtomicUsize, Ordering::Relaxed};
 use std::time::Instant;
@@ -239,7 +240,56 @@ struct SlotMove {
     high: [u8; 12],
 }
 
+/// Move indices in canonical search order, one set bit per candidate.
+fn successors(moves: &[u8]) -> [u32; 256] {
+    std::array::from_fn(|last| {
+        moves.iter().enumerate().fold(0, |mask, (k, &m)| {
+            mask | (((last == 255 || !skip_move(last as u8, m)) as u32) << k)
+        })
+    })
+}
+
+#[inline(always)]
+fn indices(mut mask: u32) -> impl Iterator<Item = usize> {
+    std::iter::from_fn(move || {
+        if mask == 0 {
+            return None;
+        }
+        let k = mask.trailing_zeros();
+        mask &= mask - 1;
+        Some(k as usize)
+    })
+}
+
+/// One move changes a centre distance by at most one. Store masks of
+/// moves that decrease it and moves that do not increase it, respectively.
+fn centre_steps(dist: &[u8], moves: usize, next: impl Fn(usize, usize) -> usize) -> Vec<[u32; 2]> {
+    dist.iter().enumerate().map(|(x, &d)| {
+        let mut steps = [0u32; 2];
+        for k in 0..moves {
+            let child = dist[next(x, k)];
+            steps[0] |= ((child < d) as u32) << k;
+            steps[1] |= ((child <= d) as u32) << k;
+        }
+        steps
+    }).collect()
+}
+
+#[inline(always)]
+fn allowed(legal: u32, steps: &[[u32; 2]], index: usize, rem: usize, d: u8) -> u32 {
+    match rem.checked_sub(d as usize) {
+        None => 0,
+        Some(slack @ 0..=1) => legal & steps[index][slack],
+        _ => legal,
+    }
+}
+
 pub struct Edges5 {
+    c_next: [u32; 256],
+    c_wings: MaskMoves<36>,
+    c_steps: Vec<[u32; 2]>,
+    p_next: [u32; 256],
+    e_next: [u32; 256],
     suffixes: std::sync::OnceLock<suffix::Suffixes>,
     pub t3: T3,
     /// Mask permutations of the wing positions and of the x and t centres.
@@ -277,7 +327,8 @@ pub struct Edges5 {
     pq: Bytes,
     fb_mv: Vec<[u16; 16]>,
     rl_mv: Vec<[u16; 16]>,
-    p_centres: Bytes,
+    p_centres: Vec<u8>,
+    p_steps: Vec<[u32; 2]>,
     /// Phase P, edges against centres: middle edges with low (0) or high (1)
     /// wings, with the F/B pattern and with the R/L pattern (numbered by `rl_id`).
     p_fb: [Bytes; 2],
@@ -293,6 +344,8 @@ pub struct Edges5 {
     last_mv: Vec<[u8; 14]>,
     /// Phase E centres: exact moves to solve (U/D pattern, side pattern).
     e_centres: Vec<u8>,
+    /// Moves that decrease the distance and moves that do not increase it.
+    e_steps: Vec<[u32; 2]>,
 }
 
 
@@ -577,6 +630,14 @@ impl Edges5 {
             depth += 1;
         }
 
+        let e_steps = centre_steps(&e_centres, 14, |x, k| {
+            ud_mv[x / n_last][k] as usize * n_last + last_mv[x % n_last][k] as usize
+        });
+        let c_steps = centre_steps(&c_centres, H_MOVES.len(), |x, k| {
+            let m = H_MOVES[k];
+            cc_index(rl(&bx, m, unrank8[x / 70] as usize), rl(&bt, m, unrank8[x % 70] as usize))
+        });
+
         // Phase P.
         let mut outer_index = [255u8; 12];
         for (i, &s) in OUTER_P.iter().enumerate() {
@@ -717,18 +778,37 @@ impl Edges5 {
         let mh_mv = wing_table(2);
         let home = [4u8, 5, 6, 7];
         let mw_home = q_parts(&rank8, &rank1680, &home, &home, &home).0;
-        // R/L patterns that occur, numbered.
+        // Scan by rows. Only 432 of the 4900 R/L patterns are reachable.
+        // Number them once for every table used while searching P.
+        let mut nearest = [FAR; 4900];
+        let mut fb_goals = Vec::new();
+        let rows = p_centres.as_chunks::<4900>().0;
+        for (fb, row) in rows.iter().enumerate() {
+            if row.contains(&0) {
+                fb_goals.push(fb);
+            }
+            for (d, &v) in nearest.iter_mut().zip(row) {
+                *d = (*d).min(v);
+            }
+        }
         let mut rl_id = vec![u16::MAX; 4900];
         let mut rl_list = Vec::new();
-        for rl in 0..4900 {
-            if (0..4900).any(|fb| p_centres[fb * 4900 + rl] != FAR) {
+        let mut rl_goals = Vec::new();
+        for (rl, &d) in nearest.iter().enumerate() {
+            if d != FAR {
+                if d == 0 {
+                    rl_goals.push(rl_list.len());
+                }
                 rl_id[rl] = rl_list.len() as u16;
                 rl_list.push(rl);
             }
         }
         let n_rl = rl_list.len();
-        let fb_goals: Vec<usize> = (0..4900).filter(|&fb| (0..4900).any(|rl| p_centres[fb * 4900 + rl] == 0)).collect();
-        let rl_goals: Vec<usize> = (0..4900).filter(|&rl| (0..4900).any(|fb| p_centres[fb * 4900 + rl] == 0)).collect();
+        let rl_mv: Vec<_> = rl_list.iter().map(|&rl| rl_mv[rl].map(|r| rl_id[r as usize])).collect();
+        let p_centres: Vec<_> = rows.iter().flat_map(|row| rl_list.iter().map(move |&rl| row[rl])).collect();
+        let p_steps = centre_steps(&p_centres, 16, |x, k| {
+            fb_mv[x / n_rl][k] as usize * n_rl + rl_mv[x % n_rl][k] as usize
+        });
         let p_table = |name: &str, mv: &Vec<[u32; 16]>, fb: bool| {
             let file = dir.join(format!("phase4-555-{}.bin", name));
             if fb {
@@ -737,13 +817,13 @@ impl Edges5 {
                     gen_pair(name, (N_MW, 4900, 16), |a, k| mv[a][k] as usize, |b, k| fb_mv[b][k] as usize, &goals)
                 })
             } else {
-                let goals: Vec<(usize, usize)> = rl_goals.iter().map(|&c| (mw_home, rl_id[c] as usize)).collect();
+                let goals: Vec<(usize, usize)> = rl_goals.iter().map(|&c| (mw_home, c)).collect();
                 load_or_gen(&file, (N_MW * n_rl).div_ceil(2), || {
                     gen_pair(
                         name,
                         (N_MW, n_rl, 16),
                         |a, k| mv[a][k] as usize,
-                        |b, k| rl_id[rl_mv[rl_list[b]][k] as usize] as usize,
+                        |b, k| rl_mv[b][k] as usize,
                         &goals,
                     )
                 })
@@ -784,9 +864,11 @@ impl Edges5 {
 
         Edges5 {
             suffixes: std::sync::OnceLock::new(),
+            c_next: successors(&H_MOVES), c_wings: MaskMoves::new(&bw), c_steps,
+            p_next: successors(&P_MOVES), e_next: successors(&E_MOVES[..14]), e_steps,
             t3, bw, bx, bt, rk, rank8, c, c_cls, c_phi, c_centres, out_low_mv, out_high_mv, e, ud_mv, side_id,
             side_last, last_mv, e_centres, outer_index, rank1680, mw_home, ml_mv, mh_mv, pq, fb_mv, rl_mv, p_centres,
-            p_fb, p_rl, rl_id, n_rl, e_ud, e_side,
+            p_fb, p_rl, rl_id, n_rl, p_steps, e_ud, e_side,
         }
     }
 
@@ -1075,6 +1157,34 @@ mod entry_tests {
     use super::*;
 
     #[test]
+    fn move_masks_preserve_canonical_order_even_after_a_wider_turn() {
+        for moves in [&H_MOVES[..], &P_MOVES, &E_MOVES[..14]] {
+            let masks = successors(moves);
+            for last in 0..=255u8 {
+                let expected = moves.iter().copied().filter(|&m| last == 255 || !skip_move(last, m));
+                assert!(indices(masks[last as usize]).map(|k| moves[k]).eq(expected));
+            }
+        }
+    }
+
+    #[test]
+    fn centre_masks_match_the_child_bounds_for_every_slack() {
+        // A three-move graph with closer, equal and farther neighbours.
+        let dist = [0, 1, 2, 1, FAR];
+        let next = [[1, 0, 3], [0, 1, 2], [1, 2, 3], [2, 3, 0], [4, 4, 4]];
+        let steps = centre_steps(&dist, 3, |i, k| next[i][k]);
+        for (i, &d) in dist.iter().enumerate() {
+            for legal in 0..8 {
+                for rem in 1..=4 {
+                    let actual = allowed(legal, &steps, i, rem, d);
+                    let expected = indices(legal).filter(|&k| (dist[next[i][k]] as usize) < rem);
+                    assert!(indices(actual).eq(expected));
+                }
+            }
+        }
+    }
+
+    #[test]
     #[ignore = "uses the cached 5x5 edge tables"]
     fn phase_p_retries_when_the_only_usable_start_is_past_the_cutoff() {
         let edges = Edges5::load();
@@ -1165,6 +1275,15 @@ struct ENode {
     d: u8,
     ud: usize,
     side: usize,
+}
+
+impl ENode {
+    #[inline(always)]
+    fn position(&self) -> u64 {
+        // The exact pairing distance is determined by lo and hi.
+        let pairs = (self.lo * N_P8 + self.hi) as u64;
+        pairs * (4900 * 36) + (self.ud * 36 + self.side) as u64
+    }
 }
 
 impl Edges5 {
@@ -1335,7 +1454,7 @@ impl Edges5 {
     /// Lower bound for phase P, or `over` as soon as one table exceeds `max`.
     #[inline(always)]
     fn p_bound(&self, n: &PNode, max: usize) -> usize {
-        let mut b = self.pq[n.ml * 1680 + n.mh % 1680].max(self.p_centres[n.fb * 4900 + n.rl]) as usize;
+        let mut b = self.pq[n.ml * 1680 + n.mh % 1680].max(self.p_centres[n.fb * self.n_rl + n.rl]) as usize;
         if b > max {
             return b;
         }
@@ -1347,11 +1466,8 @@ impl Edges5 {
         if b > max {
             return b;
         }
-        let rl = self.rl_id[n.rl] as usize;
-        if rl >= self.n_rl {
-            return FAR as usize;
-        }
-        b.max(nibble(&self.p_rl[0], n.ml * self.n_rl + rl) as usize).max(nibble(&self.p_rl[1], n.mh * self.n_rl + rl) as usize)
+        b.max(nibble(&self.p_rl[0], n.ml * self.n_rl + n.rl) as usize)
+            .max(nibble(&self.p_rl[1], n.mh * self.n_rl + n.rl) as usize)
     }
 
     /// Phase P from many starts: every choice of four classes with no piece
@@ -1411,6 +1527,10 @@ impl Edges5 {
                 } else {
                     ordinary
                 };
+                let rl = self.rl_id[rl] as usize;
+                if rl >= self.n_rl {
+                    continue;
+                }
                 let cost = s.cost + path.len();
                 let last = path.last().copied().unwrap_or(s.last);
                 for a in 0..count - 3 {
@@ -1561,63 +1681,53 @@ impl Search<'_> {
             return self.finish_c(n, last, depth);
         }
         let e = self.e5;
+        let centre = e.rank8[(n.x >> 16) as usize] as usize * 70 + e.rank8[(n.t >> 16) as usize] as usize;
+        let legal = allowed(e.c_next[last as usize], &e.c_steps, centre, rem, e.c_centres[centre]);
+        let masks = e.c_wings.apply(n.mask);
+        let flip = &e.t3.flip_mv[n.flip];
         if rem == 1 {
-            for &m in &H_MOVES {
-                if last != 255 && skip_move(last, m) {
-                    continue;
-                }
-                if e.bw.apply(m, n.mask) != LOW_HALF || e.t3.flip_mv[n.flip][m as usize % 18] != 0 {
-                    continue;
-                }
-                let (x, t) = (e.bx.apply(m, n.x), e.bt.apply(m, n.t));
-                if e.c_centres[e.rank8[(x >> 16) as usize] as usize * 70 + e.rank8[(t >> 16) as usize] as usize] != 0 {
-                    continue;
-                }
-                self.path[depth] = m;
-                if self.found(depth + 1) {
-                    return true;
+            for k in indices(legal) {
+                let m = H_MOVES[k] as usize;
+                if masks[m] == LOW_HALF && flip[m % 18] == 0 {
+                    self.path[depth] = m as u8;
+                    if self.found(depth + 1) {
+                        return true;
+                    }
                 }
             }
             return false;
         }
         let max = (rem - 1) as u8;
-        let mut kids = [CNode { mask: 0, flip: 0, x: 0, t: 0 }; 24];
-        let mut mv = [0u8; 24];
         let mut at = [0usize; 24];
-        let mut cnt = 0;
-        for &m in &H_MOVES {
-            if last != 255 && skip_move(last, m) {
-                continue;
-            }
+        for k in indices(legal) {
+            let idx = e.rk.rank(masks[H_MOVES[k] as usize]);
+            fetch_at(&e.c_cls[idx]);
+            at[k] = idx;
+        }
+        for k in indices(legal) {
+            let cs = e.c_cls[at[k]];
+            let f = flip[H_MOVES[k] as usize % 18] as usize;
+            at[k] = (cs >> 6) as usize * N_FLIP + e.c_phi[(cs & 63) as usize][f] as usize;
+            fetch(&e.c, at[k] >> 1);
+        }
+        let mut live = 0u32;
+        for k in indices(legal) {
+            live |= ((nibble(&e.c, at[k]) <= max) as u32) << k;
+        }
+        for k in indices(live) {
+            let m = H_MOVES[k];
             let kid = CNode {
-                mask: e.bw.apply(m, n.mask),
-                flip: e.t3.flip_mv[n.flip][m as usize % 18] as usize,
+                mask: masks[m as usize],
+                flip: flip[m as usize % 18] as usize,
                 x: e.bx.apply(m, n.x),
                 t: e.bt.apply(m, n.t),
             };
-            // The centres are a small table; the wings are two large ones.
-            if e.c_centres[e.rank8[(kid.x >> 16) as usize] as usize * 70 + e.rank8[(kid.t >> 16) as usize] as usize] > max {
-                continue;
-            }
-            kids[cnt] = kid;
-            mv[cnt] = m;
-            cnt += 1;
-        }
-        for i in 0..cnt {
-            let cs = e.c_cls[e.rk.rank(kids[i].mask)];
-            at[i] = (cs >> 6) as usize * N_FLIP + e.c_phi[(cs & 63) as usize][kids[i].flip] as usize;
-        }
-        let mut d = [0u8; 24];
-        for i in 0..cnt {
-            d[i] = nibble(&e.c, at[i]);
-        }
-        for i in 0..cnt {
             // A cube that is ready early was a shorter solution already.
-            if d[i] > max || (d[i] == 0 && e.c_bound(&kids[i]) == 0) {
+            if nibble(&e.c, at[k]) == 0 && e.c_bound(&kid) == 0 {
                 continue;
             }
-            self.path[depth] = mv[i];
-            if self.dfs_c(&kids[i], rem - 1, mv[i], depth + 1) {
+            self.path[depth] = m;
+            if self.dfs_c(&kid, rem - 1, m, depth + 1) {
                 return true;
             }
         }
@@ -1656,75 +1766,57 @@ impl Search<'_> {
             return true;
         }
         let (ml_row, mh_row, fb_row, rl_row) = (&e.ml_mv[n.ml], &e.mh_mv[n.mh], &e.fb_mv[n.fb], &e.rl_mv[n.rl]);
+        let centre = n.fb * e.n_rl + n.rl;
+        let legal = allowed(e.p_next[last as usize], &e.p_steps, centre, rem, e.p_centres[centre]);
+        let child = |k: usize| PNode {
+            ml: ml_row[k] as usize, mh: mh_row[k] as usize, fb: fb_row[k] as usize, rl: rl_row[k] as usize,
+        };
         if rem == 1 {
-            for (k, &m) in P_MOVES.iter().enumerate() {
-                if last != 255 && skip_move(last, m) {
-                    continue;
-                }
+            for k in indices(legal) {
                 if ml_row[k] as usize != e.mw_home || mh_row[k] as usize != e.mw_home {
                     continue;
                 }
-                let kid = PNode { ml: e.mw_home, mh: e.mw_home, fb: fb_row[k] as usize, rl: rl_row[k] as usize };
-                if e.p_bound(&kid, 0) != 0 {
-                    continue;
-                }
-                self.path[depth] = m;
-                if self.dfs_p(root, &kid, 0, m, depth + 1) {
+                let kid = child(k);
+                self.path[depth] = P_MOVES[k];
+                if self.dfs_p(root, &kid, 0, P_MOVES[k], depth + 1) {
                     return true;
                 }
             }
             return false;
         }
         let max = (rem - 1) as u8;
-        let mut kids = [PNode { ml: 0, mh: 0, fb: 0, rl: 0 }; 16];
-        let mut mv = [0u8; 16];
-        let mut cnt = 0;
-        for (k, &m) in P_MOVES.iter().enumerate() {
-            if last != 255 && skip_move(last, m) {
-                continue;
-            }
-            kids[cnt] =
-                PNode { ml: ml_row[k] as usize, mh: mh_row[k] as usize, fb: fb_row[k] as usize, rl: rl_row[k] as usize };
-            mv[cnt] = m;
-            cnt += 1;
+        // Issue all independent probes together, keeping only move indices.
+        for k in indices(legal) {
+            let c = child(k);
+            fetch(&e.pq, c.ml * 1680 + c.mh % 1680);
         }
-        // The edges alone and the centres alone.
-        let mut b = [0u8; 16];
-        for i in 0..cnt {
-            let c = &kids[i];
-            b[i] = e.pq[c.ml * 1680 + c.mh % 1680].max(e.p_centres[c.fb * 4900 + c.rl]);
-        }
-        let mut live = 0;
-        for i in 0..cnt {
-            if b[i] <= max {
-                kids[live] = kids[i];
-                mv[live] = mv[i];
-                b[live] = b[i];
-                live += 1;
+        let mut live = 0u32;
+        for k in indices(legal) {
+            let c = child(k);
+            let d = e.pq[c.ml * 1680 + c.mh % 1680];
+            // A cube that is ready early was a shorter solution already.
+            if d <= max && !(d == 0 && e.p_centres[c.fb * e.n_rl + c.rl] == 0) {
+                fetch(&e.p_fb[0], (c.ml * 4900 + c.fb) >> 1);
+                fetch(&e.p_fb[1], (c.mh * 4900 + c.fb) >> 1);
+                fetch(&e.p_rl[0], (c.ml * e.n_rl + c.rl) >> 1);
+                fetch(&e.p_rl[1], (c.mh * e.n_rl + c.rl) >> 1);
+                live |= 1 << k;
             }
         }
         // Half of the edges against half of the centres, four ways.
-        let mut j = [0u8; 16];
-        for i in 0..live {
-            let c = &kids[i];
-            let rl = e.rl_id[c.rl] as usize;
-            j[i] = if rl >= e.n_rl {
-                FAR
-            } else {
-                nibble(&e.p_fb[0], c.ml * 4900 + c.fb)
-                    .max(nibble(&e.p_fb[1], c.mh * 4900 + c.fb))
-                    .max(nibble(&e.p_rl[0], c.ml * e.n_rl + rl))
-                    .max(nibble(&e.p_rl[1], c.mh * e.n_rl + rl))
-            };
-        }
-        for i in 0..live {
-            let bound = b[i].max(j[i]);
-            // A cube that is ready early was a shorter solution already.
-            if bound > max || bound == 0 {
-                continue;
+        for k in indices(live) {
+            let c = child(k);
+            let bound = nibble(&e.p_fb[0], c.ml * 4900 + c.fb)
+                .max(nibble(&e.p_fb[1], c.mh * 4900 + c.fb))
+                .max(nibble(&e.p_rl[0], c.ml * e.n_rl + c.rl))
+                .max(nibble(&e.p_rl[1], c.mh * e.n_rl + c.rl));
+            if bound > max {
+                live &= !(1 << k);
             }
-            self.path[depth] = mv[i];
-            if self.dfs_p(root, &kids[i], rem - 1, mv[i], depth + 1) {
+        }
+        for k in indices(live) {
+            self.path[depth] = P_MOVES[k];
+            if self.dfs_p(root, &child(k), rem - 1, P_MOVES[k], depth + 1) {
                 return true;
             }
         }
@@ -1735,10 +1827,7 @@ impl Search<'_> {
         if rem < 5 {
             return self.e_children(n, rem, last, depth);
         }
-        // The exact pairing distance is determined by lo and hi.
-        let pairs = (n.lo * N_P8 + n.hi) as u64;
-        let position = pairs * (4900 * 36) + (n.ud * 36 + n.side) as u64;
-        let (slot, key) = self.run.failed.entry(position, rem, last);
+        let (slot, key) = self.run.failed.entry(n.position(), rem, last);
         if slot.load(Relaxed) == key {
             return false;
         }
@@ -1760,74 +1849,59 @@ impl Search<'_> {
         let e = self.e5;
         let (lo_row, hi_row, ud_row, side_row) =
             (&e.out_low_mv[n.lo], &e.out_high_mv[n.hi], &e.ud_mv[n.ud], &e.last_mv[n.side]);
+        let centre = n.ud * 36 + n.side;
+        let legal = allowed(e.e_next[last as usize], &e.e_steps, centre, rem, e.e_centres[centre]);
         if rem == 1 {
-            for (k, &m) in E_MOVES[..14].iter().enumerate() {
-                if last != 255 && skip_move(last, m) {
-                    continue;
-                }
-                if lo_row[k] != 0 || hi_row[k] != 0 {
-                    continue;
-                }
-                if e.e_centres[ud_row[k] as usize * 36 + side_row[k] as usize] != 0 {
-                    continue;
-                }
-                self.path[depth] = m;
-                if self.found(depth + 1) {
-                    return true;
+            for k in indices(legal) {
+                if lo_row[k] == 0 && hi_row[k] == 0 {
+                    self.path[depth] = E_MOVES[k];
+                    if self.found(depth + 1) {
+                        return true;
+                    }
                 }
             }
             return false;
         }
         let max = (rem - 1) as u8;
-        let mut kids = [ENode { lo: 0, hi: 0, d: 0, ud: 0, side: 0 }; 14];
-        let mut mv = [0u8; 14];
-        let mut cnt = 0;
-        for (k, &m) in E_MOVES[..14].iter().enumerate() {
-            if last != 255 && skip_move(last, m) {
-                continue;
-            }
-            let kid = ENode {
-                lo: lo_row[k] as usize,
-                hi: hi_row[k] as usize,
-                d: 0,
-                ud: ud_row[k] as usize,
-                side: side_row[k] as usize,
-            };
-            // The centres are a small table.
-            if e.e_centre(&kid) > max {
-                continue;
-            }
-            kids[cnt] = kid;
-            mv[cnt] = m;
-            cnt += 1;
+        let child = |k: usize| ENode {
+            lo: lo_row[k] as usize,
+            hi: hi_row[k] as usize,
+            d: 0,
+            ud: ud_row[k] as usize,
+            side: side_row[k] as usize,
+        };
+        // Issue the independent pairing probes before reading any of them.
+        for k in indices(legal) {
+            fetch(&e.e, (lo_row[k] as usize * N_P8 + hi_row[k] as usize) >> 2);
         }
-        // The pairing: the neighbour is at distance d-1, d or d+1; the table says which, modulo 3.
-        let mut v = [0u8; 14];
-        for i in 0..cnt {
-            v[i] = e.e_mod3(kids[i].lo, kids[i].hi);
-        }
-        let mut live = 0;
-        for i in 0..cnt {
-            let d = n.d + (v[i] + 3 - (n.d + 2) % 3) % 3 - 1;
+        let mut live = 0u32;
+        let mut dist = [0u8; 14];
+        for k in indices(legal) {
+            let kid = child(k);
+            // The neighbour is at distance d-1, d or d+1; the table says which, modulo 3.
+            let v = e.e_mod3(kid.lo, kid.hi);
+            let d = n.d + (v + 3 - (n.d + 2) % 3) % 3 - 1;
             // A cube that is reduced early was a shorter solution already.
-            if d > max || (d == 0 && e.e_centre(&kids[i]) == 0) {
+            if d > max || (d == 0 && e.e_centre(&kid) == 0) {
                 continue;
             }
-            kids[live] = ENode { d, ..kids[i] };
-            mv[live] = mv[i];
-            live += 1;
+            fetch(&e.e_ud[0], (kid.lo * 4900 + kid.ud) >> 1);
+            fetch(&e.e_ud[1], (kid.hi * 4900 + kid.ud) >> 1);
+            dist[k] = d;
+            live |= 1 << k;
         }
-        // The pairings against the centres.
-        let mut j = [0u8; 14];
-        for i in 0..live {
-            j[i] = e.e_joint(&kids[i]);
-        }
-        for i in 0..live {
-            if j[i] > max {
-                continue;
+        for k in indices(live) {
+            let kid = child(k);
+            if e.e_joint(&kid) > max {
+                live &= !(1 << k);
+            } else if rem > 5 {
+                fetch_at(self.run.failed.entry(kid.position(), rem - 1, E_MOVES[k]).0);
             }
-            self.path[depth] = mv[i];
-            if self.dfs_e(&kids[i], rem - 1, mv[i], depth + 1) {
+        }
+        for k in indices(live) {
+            let kid = ENode { d: dist[k], ..child(k) };
+            self.path[depth] = E_MOVES[k];
+            if self.dfs_e(&kid, rem - 1, E_MOVES[k], depth + 1) {
                 return true;
             }
         }
