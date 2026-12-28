@@ -4581,13 +4581,24 @@ egg-solver dependency. Sticker replay checked the reference words and
 the results of anycube's fast, fixed-depth and adaptive searches. The
 reference timing came from a separate run, so there is no speed ranking.
 
-[Exact-search probe](native-333-proof.tsv) uses the same 20 inputs twice
+[The first exact-search probe](native-333-proof.tsv) used the same 20 inputs twice
 with the order reversed. The exact pass tests the largest of the three
 axis distances first and prefetches those independent reads before
 testing the remaining axes. All 40 outcomes and node counts (reported
 in blocks of 4,096) matched. Mean wall time through depth 15 went from
 294 to 267 ms. The two runs disagreed on which binary was faster. This
 measures one bounded pass. A complete proof can take much longer.
+
+The [inverse-bound comparison](native-333-inverse.tsv) used the first
+20 release scrambles. Both searches ruled out lengths through 15 on
+every case. Mean elapsed time fell from 91.9 to 73.6 ms per cube
+(−20.0%) and process CPU from 89.2 to 72.4 ms (−18.8%). Counts of
+visited nodes, rounded down to blocks of 4,096, fell 19.7%. Both
+searches used the same binary and the order alternated by scramble.
+The [driver](compare-proof.rs) measures serial bounded search after
+warmup, excluding load, root preparation and construction of the
+shared 35 MB index. The test in `src/opt3.rs` checked each step of
+512 twelve-turn scrambles and compared exact answers on the first 64.
 
 ### 4x4x4
 
@@ -4669,5 +4680,14 @@ For the 2x2x2 comparison, compile the current `bench/checked-pocket.rs`
 against each library with the same rustc flags and run it with
 `core words.txt`, piping in the scrambles from
 `anycube scrambles --size 2 --seed 1299 --length 40 --count 4096`.
-For the exact probe, use the standard release profile with LTO and run
+For the first exact probe, compare the prefetch search at `1c8a8fa`
+against `31a9fe0` using the standard release profile with LTO. Run
 `anycube probe333 5 15` once for warmup before `anycube probe333 20 15`.
+The inverse-bound comparison used the development profile above.
+
+```sh
+rustc --edition 2021 -C opt-level=3 -L dependency=target/release/deps \
+  --extern anycube=target/release/libanycube.rlib bench/compare-proof.rs -o target/compare-proof
+head -20 bench/scrambles333-100.txt > target/first20
+RAYON_NUM_THREADS=5 target/compare-proof target/first20 15 > inverse.tsv
+```

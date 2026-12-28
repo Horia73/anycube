@@ -125,6 +125,14 @@ those moves alone.
   good two-phase solution can save a large part of the search. If the
   time limit interrupts the proof, the solver reports the lower bound
   and returns the best solution it has.
+- The exact search can also check the inverse position on all three
+  axes. A position absent from both short lists needs at least eight
+  moves to reach the domino subgroup. Its distance modulo three raises
+  that bound to eight, nine or ten. Putting the slice edges in place
+  is at least as hard, so the slice table can raise the bound again.
+  When that bound equals the remaining length, the solution cannot
+  start with a turn of that axis. In reverse it would be the last
+  turn, which could be dropped while keeping all slice edges in place.
 
 Every larger cube ends as a 3x3x3, many times over: its solver keeps
 hundreds of reduced cubes and wants the shortest total. All of them get a

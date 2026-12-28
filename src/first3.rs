@@ -376,6 +376,25 @@ impl First3 {
         (self.data[EXACT + (key >> 2)] >> ((key & 3) * 2)) & 3
     }
 
+    /// Bounds for an arbitrary position without knowing its parent's
+    /// distance. The near lists contain *every* key through depth seven.
+    /// Mark them with the unused fourth code. For every other key the
+    /// distance is at least eight and we know its residue modulo three.
+    pub(crate) fn inverse_bounds(&self) -> &'static [u8] {
+        static BOUNDS: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+        BOUNDS.get_or_init(|| {
+            let mut out = self.data[EXACT..SLOTS[0]].to_vec();
+            for entry in self.data[SLOTS[0]..WAYS].as_chunks::<16>().0 {
+                let slot = u64::from_le_bytes(entry[..8].try_into().unwrap());
+                if slot != EMPTY {
+                    let key = (slot >> 36) as usize;
+                    out[key >> 2] |= 3 << (2 * (key & 3));
+                }
+            }
+            out
+        })
+    }
+
     /// The moves of a position `dist` moves from the subgroup, `NEAR` at most, that lead one
     /// nearer and those that keep the distance, as bit masks of the cube's own moves.
     #[inline(always)]

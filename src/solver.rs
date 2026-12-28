@@ -495,7 +495,7 @@ impl Solver {
         // Pass 2: exact search. Scan every reduction for very short 3x3x3 solutions first
         // (cheap), then raise the limit one move at a time while the node budget lasts.
         if p.exact_nodes > 0 {
-            let opt = Opt3::new(&self.t3, &self.big2);
+            let opt = Opt3::new(&self.t3, &self.big2).with_inverse(&self.two);
             let roots: Vec<Root> = items.par_iter().map(|it| opt.prepare(&it.c3)).collect();
             let mut order: Vec<usize> = (0..items.len()).collect();
             order.sort_by_key(|&k| (items[k].len123, two[k].len()));

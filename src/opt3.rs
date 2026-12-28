@@ -5,7 +5,8 @@
 
 use crate::big2::Big2;
 use crate::c3::{C3, T3};
-use crate::cube::{skip_move, tables as cube_tables};
+use crate::cube::{inv_move, skip_move, tables as cube_tables};
+use crate::first3::First3;
 use rayon::prelude::*;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering::Relaxed};
 use std::time::Instant;
@@ -15,6 +16,9 @@ pub struct Opt3<'a> {
     big: &'a Big2,
     /// Per axis: the move seen from that axis' frame.
     axis_move: [[u8; 18]; 3],
+    /// Outer turns that leave the slice subgroup unchanged in each frame.
+    in_slice: [u32; 3],
+    inverse: Option<(&'a First3, &'static [u8])>,
 }
 
 pub enum Outcome {
@@ -49,20 +53,71 @@ impl<'a> Opt3<'a> {
                 assert!(axis_move[a][m] < 18);
             }
         }
-        Opt3 { t, big, axis_move }
+        let in_slice = axis_move.map(|moves| {
+            moves.iter().enumerate().fold(0, |mask, (m, &turn)| {
+                if matches!(turn, 0..=2 | 9..=11) { mask | (1 << m) } else { mask }
+            })
+        });
+        Opt3 { t, big, axis_move, in_slice, inverse: None }
+    }
+
+    /// Use the existing two-phase table to test the inverse of each
+    /// position too. The derived 35 MB index is shared across searches.
+    pub fn with_inverse(mut self, two: &'a crate::two3::Two3) -> Self {
+        self.inverse = Some((&two.first, two.first.inverse_bounds()));
+        self
+    }
+
+    fn advance_inverse(&self, rev: &[C3; 3], m: u8) -> [C3; 3] {
+        std::array::from_fn(|a| {
+            let k = inv_move(self.axis_move[a][m as usize]);
+            self.t.moves[k as usize].mul(&rev[a])
+        })
+    }
+
+    /// The slice subgroup is contained in the domino subgroup. Round
+    /// its lower bound up to the residue from the exact slice table.
+    /// At a tight bound, a move along that axis cannot start a solution.
+    /// Its inverse would be the last turn of the reversed solution and
+    /// removing that turn would already leave the slice subgroup solved.
+    #[inline]
+    fn inverse_moves(&self, rev: &[C3; 3], rem: usize) -> u32 {
+        let Some((first, bounds)) = self.inverse else { return u32::MAX };
+        let mut probes = [(0, 0); 3];
+        for (a, c) in rev.iter().enumerate() {
+            let (tw, fl, ss) = (c.twist(), c.flip(), self.big.ss(self.t, c));
+            let index = self.big.index(tw, fl, ss);
+            self.big.prefetch(index);
+            let key = first.key(tw, fl, ss / 24).0;
+            crate::search::fetch(bounds, key >> 2);
+            probes[a] = (key, index);
+        }
+        let mut allowed = (1 << 18) - 1;
+        for (a, (key, index)) in probes.into_iter().enumerate() {
+            let code = (bounds[key >> 2] >> (2 * (key & 3))) & 3;
+            let lo = [9u8, 10, 8, 0][code as usize];
+            let d = (lo + (self.big.get(index) + 3 - lo % 3) % 3) as usize;
+            if d > rem { return 0; }
+            if d == rem {
+                allowed &= !self.in_slice[a];
+            }
+        }
+        allowed
     }
 
     /// Coordinates and exact distances of `cube` along the three axes.
     pub fn prepare(&self, cube: &C3) -> Root {
         let mut st = [[0u16; 3]; 3];
         let mut d = [0u8; 3];
+        let mut rev = [C3::identity(); 3];
         for (a, (_, rinv, rot)) in self.t.frames.iter().enumerate() {
             let c = rinv.mul(cube).mul(rot);
+            rev[a] = c.inverse();
             let (tw, fl, ss) = (c.twist(), c.flip(), self.big.ss(self.t, &c));
             st[a] = [tw as u16, fl as u16, ss as u16];
             d[a] = self.big.exact(self.t, tw, fl, ss);
         }
-        Root { cube: *cube, st, d }
+        Root { cube: *cube, st, d, rev }
     }
 
     /// One move from a node, without pruning.
@@ -142,7 +197,8 @@ impl<'a> Opt3<'a> {
                 let hit = if rem == 0 {
                     ctx.solved(len)
                 } else {
-                    ctx.dfs(st, d, rem, prefix[prefix.len() - 1], prefix.len())
+                    let rev = prefix.iter().fold(root.rev, |r, &m| self.advance_inverse(&r, m));
+                    ctx.dfs(st, d, &rev, rem, prefix[prefix.len() - 1], prefix.len())
                 };
                 if hit {
                     stop.store(true, Relaxed);
@@ -179,7 +235,7 @@ impl<'a> Opt3<'a> {
             deadline: None,
         };
         for len in root.lower_bound().max(min_len).max(1)..=max_len.min(31) {
-            if ctx.dfs(&root.st, &root.d, len, 255, 0) {
+            if ctx.dfs(&root.st, &root.d, &root.rev, len, 255, 0) {
                 return Outcome::Solved(ctx.path[..len].to_vec());
             }
             if ctx.aborted {
@@ -202,6 +258,7 @@ pub struct Root {
     cube: C3,
     st: [[u16; 3]; 3],
     d: [u8; 3],
+    rev: [C3; 3],
 }
 
 impl Root {
@@ -230,9 +287,11 @@ fn neighbour(d: u8, value: u8) -> u8 {
 }
 
 impl Ctx<'_> {
-    fn dfs(&mut self, st: &[[u16; 3]; 3], d: &[u8; 3], rem: usize, last: u8, depth: usize) -> bool {
+    fn dfs(&mut self, st: &[[u16; 3]; 3], d: &[u8; 3], rev: &[C3; 3], rem: usize, last: u8, depth: usize) -> bool {
         let big = self.o.big;
         let limit = (rem - 1) as u8;
+        let allowed = if (6..=11).contains(&rem) { self.o.inverse_moves(rev, rem) } else { u32::MAX };
+        if allowed == 0 { return false; }
         // The largest distance rejects the most moves. Overlap its
         // independent reads, then pay for the other axes only on hits.
         let mut axes = [0, 1, 2];
@@ -243,7 +302,7 @@ impl Ctx<'_> {
         let mut children = [(0u8, [0u16; 3], 0usize); 18];
         let mut count = 0;
         for m in 0..18u8 {
-            if last != 255 && skip_move(last, m) {
+            if allowed >> m & 1 == 0 || last != 255 && skip_move(last, m) {
                 continue;
             }
             let (c, index) = self.o.step(&st[first], first, m);
@@ -287,7 +346,14 @@ impl Ctx<'_> {
                 }
                 continue;
             }
-            if self.dfs(&nst, &nd, rem - 1, m, depth + 1) {
+            let next;
+            let child = if self.o.inverse.is_some() && rem > 6 {
+                next = self.o.advance_inverse(rev, m);
+                &next
+            } else {
+                rev
+            };
+            if self.dfs(&nst, &nd, child, rem - 1, m, depth + 1) {
                 return true;
             }
             if self.aborted {
@@ -310,6 +376,52 @@ impl Ctx<'_> {
 mod tests {
     use super::*;
     use crate::cube::{parse_moves, Cube};
+
+    #[test]
+    #[ignore = "uses the cached native 3x3 and 1.7 GB slice tables"]
+    fn inverse_bounds_allow_every_known_solution_and_match_short_proofs() {
+        let t = T3::new();
+        let big = Big2::load(&t);
+        let two = crate::two3::Two3::load(&t);
+        let plain = Opt3::new(&t, &big);
+        let fast = Opt3::new(&t, &big).with_inverse(&two);
+        let budget = AtomicI64::new(i64::MAX);
+        let mut seed = 8941u64;
+        for i in 0..512 {
+            let mut c = C3::identity();
+            let mut last = 255;
+            let mut path = vec![];
+            while path.len() < 12 {
+                seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+                let m = ((seed >> 32) % 18) as u8;
+                if last != 255 && skip_move(last, m) { continue; }
+                path.push(m);
+                c = c.mul(&t.moves[m as usize]);
+                last = m;
+            }
+            let root = fast.prepare(&c);
+            let mut rev = root.rev;
+            for rem in (1..=path.len()).rev() {
+                let m = inv_move(path[rem - 1]);
+                assert_ne!(fast.inverse_moves(&rev, rem) & (1 << m), 0);
+                rev = fast.advance_inverse(&rev, m);
+                c = c.mul(&t.moves[m as usize]);
+                for (a, (_, rinv, rot)) in t.frames.iter().enumerate() {
+                    assert_eq!(rev[a], rinv.mul(&c).mul(rot).inverse());
+                }
+            }
+            if i < 64 {
+                let Outcome::Solved(w) = plain.solve(&root, 0, 12, &budget) else { panic!() };
+                let Outcome::Solved(v) = fast.solve(&root, 0, 12, &budget) else { panic!() };
+                assert_eq!(v, w);
+                assert!(matches!(fast.solve(&root, 0, w.len() - 1, &budget), Outcome::None));
+                let until = Instant::now() + std::time::Duration::from_secs(30);
+                let proof = fast.solve_optimal(&root, until, w.len());
+                assert!(proof.solution.is_none());
+                assert_eq!(proof.proven_lower_bound, w.len());
+            }
+        }
+    }
 
     #[test]
     fn distance_modulo_three_recovers_each_neighbour() {

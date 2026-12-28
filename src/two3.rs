@@ -119,7 +119,7 @@ impl Halt {
 }
 
 pub struct Two3 {
-    first: First3,
+    pub(crate) first: First3,
     /// Corner permutation under each of the 18 moves.
     cp_mv: Vec<[u16; 18]>,
     /// Moves of the second phase that the corners alone need.

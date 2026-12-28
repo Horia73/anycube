@@ -1012,7 +1012,7 @@ fn solve3(cube: &Cube, state: Option<&str>, args: &[String]) {
             }
         }
         let big = anycube::big2::Big2::load(&t);
-        let o = anycube::opt3::Opt3::new(&t, &big);
+        let o = anycube::opt3::Opt3::new(&t, &big).with_inverse(&two);
         let res = o.solve_optimal(&o.prepare(&c3), deadline, sol.len());
         note = match res.solution {
             Some(s) => {
@@ -1911,7 +1911,8 @@ fn probe333(args: &[String]) {
     let max_len: usize = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(15);
     let t = T3::new();
     let big = Big2::load(&t);
-    let o = Opt3::new(&t, &big);
+    let fast = anycube::two3::Two3::load(&t);
+    let o = Opt3::new(&t, &big).with_inverse(&fast);
     let mut seed = 12345u64;
     let mut rnd = || {
         seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);

@@ -27,7 +27,9 @@ The 3x3x3 solver needs
 `phase1-333.bin` (122 MB: the distances of its first phase for classes of
 positions under 16 symmetries, the shortest ways of the positions within
 7 moves of the subgroup and the moves that lead nearer from those at 8).
-`--mode full` adds `slice-exact.bin`.
+`--mode full` adds `slice-exact.bin`. The native exact search also
+builds a 35 MB index in RAM from the first-phase table. It shares this
+index across all cubes in the process.
 
 The library also builds for `wasm32-unknown-unknown`, with the 2x2x2 and
 3x3x3 solvers only. There is no file system there, so they build their
