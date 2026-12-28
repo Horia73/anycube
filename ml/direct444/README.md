@@ -1,0 +1,125 @@
+# Direct 4×4×4 search
+
+This opt-in experiment searches the full sticker state in OBTM. The shipping
+Anycube solver and its tables are unchanged. The two searches can run
+independently or compete on a single input.
+
+## Reproduce the input bundle
+
+From the repository root, use a Python environment with NumPy and PyTorch.
+The pilot used Python 3.11, NumPy 2.2.6 and PyTorch 2.7.1 with CUDA 12.6
+on an NVIDIA H200. For local checks a CPU build of PyTorch suffices.
+
+```sh
+uv venv --python 3.12 target/learn
+. target/learn/bin/activate
+uv pip install 'torch>=2.7,<3' 'numpy>=2,<3'
+bash ml/direct444/prepare.sh
+```
+
+This builds the Rust verifier and exports the 36 sticker permutations and
+24 rotations. It runs the small tests without fitting a model. The resulting
+`target/direct444/bundle.tar.gz` contains just three Python scripts, the
+geometry and fixed test inputs. Upload only this bundle to an empty directory
+on the GPU machine. No credentials, account files or Rust build are needed
+there.
+
+## Train on a CUDA host
+
+```sh
+tar -xzf bundle.tar.gz
+python learn.py --geometry geometry.json --out run1 --steps 65536 \
+  --batch 16384 --width 768 --blocks 4 --depth 40 --chunk 16 --every 2048 --graph
+```
+
+Use a separate output directory and `--width 1024` for the larger model.
+Both consume 1,073,741,824 examples from the same random walk stream.
+The first pilot enabled CUDA Graphs on resume after 16,384 steps. The
+larger model used graphs throughout. Batch normalization remains in FP32.
+The random walks and minibatches are generated directly on the GPU. CUDA
+is mandatory for fitting. A run with `--seconds N` stops after the current
+step and saves a checkpoint. This option does **not** release a rental.
+
+* `train.jsonl` records settings, throughput and validation results. The
+  validation labels are lengths of known walks, which are upper bounds.
+  Predicting the inverse of the last turn is an auxiliary task. Neither
+  metric measures optimality.
+* `weights.npz` holds just numeric arrays for inference. `resume.pt` is a
+  PyTorch checkpoint including optimizer state. Use `--resume run1/resume.pt`
+  only with your own trusted checkpoint and the same settings. Steps are
+  a total, including the resumed prefix. Keep the original step target to
+  preserve the learning rate schedule.
+* For an optional new training round, use `--init run1/weights.npz` and
+  `--replay training.tsv` in a new directory. Each row is a training walk,
+  a tab and a shorter solution. Every solution is checked before use.
+  Keep all evaluation sets out of replay. The pilot used fresh walks only.
+
+## Solve one position
+
+Run in the extracted directory, or use paths to the same files locally.
+CPU inference is available with `--device cpu`. A wide beam can be slow on CPU.
+
+```sh
+python search.py --geometry geometry.json --model run1/weights.npz \
+  --scramble "R Fw D R2 Bw' U R Fw2 D F U2" --width 4096 --branch 12 --budget 64
+```
+
+Use `--state` with 96 stickers in URFDLB order for a physical position.
+Add `--anycube /path/to/anycube` to also run the installed normal solver
+and print the shorter verified word. It may build its regular tables on
+first use. Without that option a miss exits with an error. On success
+stdout holds the solution and stderr holds diagnostics.
+
+## Measure and verify
+
+```sh
+python search.py --geometry geometry.json --model run1/weights.npz \
+  --inputs walk12.txt walk16.txt walk20.txt walk24.txt long.txt \
+  --out main1 --budget 64 --width 4096 --branch 12 --limit 100
+```
+
+Repeat with the larger model. To average predicted distances and policy
+logits at each node, add `--ensemble run2/weights.npz`. For a single input
+file, use a file stem such as `--out main1/long`. Multiple inputs use an
+output directory. A JSONL record is written for every attempt, including
+misses. TSV files hold successful scramble/solution pairs only.
+
+Copy the output files and weights back before releasing the instance.
+From the repository root, with the result files in `target/direct444/cloud/main1`:
+
+```sh
+d=target/direct444
+python ml/direct444/verify.py --dir "$d/cloud/main1" --limit 100 \
+  --inputs "$d/walk12.txt" "$d/walk16.txt" "$d/walk20.txt" "$d/walk24.txt" "$d/long.txt"
+```
+
+The check requires all rows, compares the solution text in both formats,
+and asks Rust to replay each word on its input. The first 100 positions in
+`bench/scrambles-1000.txt` have paired, pre-existing baselines from
+`bench/default-results.tsv`. They enter reporting only. A shorter solution
+is selected per position for the fallback mean. For walks compare the
+number solved within the known bound as well as total solves. A mean over
+solved cases alone can improve when a solver misses difficult cases.
+
+## How the search works
+
+A fixed DBL corner removes the free whole-cube rotations. The search has
+27 moves, including wide turns at every depth. Returning to the original
+hold maps them back to ordinary OBTM notation. Moves of one axis commute,
+so one order suffices. Training walks use the reverse order so that
+inverse actions agree with the search mask.
+
+The model reads 96 one-hot colours. A residual MLP predicts distance and
+27 move logits jointly. At a search level we score a child by its predicted
+distance minus the policy weight times the log probability of its move.
+The beam keeps lower scores. The default `--branch 27` considers all
+canonical moves. Smaller limits shortlist the likeliest moves per parent
+once a level becomes too large. `--holds` tries different orientations with
+colour relabelling and tightens the budget after a hit.
+
+The search prunes repeated fingerprints. A collision could discard a path.
+The final table indexes all 5,303,422 canonical words through five moves,
+including equivalent words. Every table hit is checked against the actual
+stickers and the full answer is replayed in the original hold. This gives
+an exact ending and a verified solution. Beam pruning prevents a global
+optimality guarantee.
