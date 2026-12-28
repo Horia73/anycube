@@ -113,7 +113,7 @@ impl T2 {
                 depth += 1;
             }
             assert_eq!(counts, EXPECTED, "2x2x2 distance distribution differs from the known one");
-            entries.chunks_exact(2).map(|p| (p[0] & 15) | (p[1] << 4)).collect()
+            entries.as_chunks::<2>().0.iter().map(|p| (p[0] & 15) | (p[1] << 4)).collect()
         });
         T2 { moves, home, perm_mv, twist_mv }
     }
