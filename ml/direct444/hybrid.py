@@ -121,12 +121,8 @@ def single(args: argparse.Namespace, frames: Frames, model: Net) -> None:
     if np.array_equal(frames.cube.start(state)[0], SOLVED):
         print()
         return
-    rng = np.random.default_rng(0)
-    extra = trials_for(frames, state, model, rng, args.openings)
-    if args.both:
-        extra.extend(trials_for(frames, state, model, rng, True))
-    best = None
-    for trial in (Trial(), *extra):
+
+    def solve(trial: Trial) -> str:
         current = trial.position(frames, state)
         if np.array_equal(frames.cube.start(current)[0], SOLVED):
             answer = ""
@@ -144,8 +140,18 @@ def single(args: argparse.Namespace, frames: Frames, model: Net) -> None:
             ).strip()
         word = trial.answer(frames, state, answer)
         print(f"{trial}, {len(word.split())} OBTM", file=sys.stderr)
-        if best is None or len(word.split()) < len(best.split()):
-            best = word
+        return word
+
+    best = solve(Trial())
+    if len(best.split()) > args.retry_above:
+        rng = np.random.default_rng(0)
+        extra = trials_for(frames, state, model, rng, args.openings)
+        if args.both:
+            extra.extend(trials_for(frames, state, model, rng, True))
+        for trial in extra:
+            word = solve(trial)
+            if len(word.split()) < len(best.split()):
+                best = word
     print(best)
 
 
@@ -208,6 +214,12 @@ def main() -> None:
     source.add_argument("--scramble")
     source.add_argument("--state")
     p.add_argument("--out", type=Path)
+    p.add_argument(
+        "--retry-above",
+        type=int,
+        default=0,
+        help="single position only, run the extra searches if the normal answer is longer than N",
+    )
     variants = p.add_mutually_exclusive_group()
     variants.add_argument(
         "--openings",
@@ -218,8 +230,12 @@ def main() -> None:
         "--both", action="store_true", help="for a single cube, try frames and openings"
     )
     args = p.parse_args()
-    if args.inputs and args.both:
-        p.error("use separate frame and opening runs for batch measurements")
+    if args.retry_above < 0:
+        p.error("--retry-above must be nonnegative")
+    if args.inputs and (args.both or args.retry_above):
+        p.error(
+            "use separate frame and opening runs on selected inputs for batch measurements"
+        )
     if (args.inputs is None) != (args.out is None):
         p.error("--inputs requires --out and vice versa")
     if args.inputs is None and args.control is not None:

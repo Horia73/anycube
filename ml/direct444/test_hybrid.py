@@ -81,7 +81,11 @@ class HybridTest(unittest.TestCase):
         f = self.frames
         state = facelets(self.cube.apply("Fw"))
         args = argparse.Namespace(
-            state=state, anycube=Path("unused"), openings=False, both=False
+            state=state,
+            anycube=Path("unused"),
+            openings=False,
+            both=False,
+            retry_above=0,
         )
         out = io.StringIO()
         with (
@@ -94,6 +98,13 @@ class HybridTest(unittest.TestCase):
         ):
             single(args, f, Net(16, 1))
         self.assertEqual(out.getvalue(), "Fw'\n")
+        args.retry_above = 1
+        with (
+            patch("subprocess.check_output", return_value="Fw'") as call,
+            redirect_stdout(io.StringIO()),
+        ):
+            single(args, f, Net(16, 1).eval())
+            call.assert_called_once()
         with (
             patch("subprocess.check_output", return_value="U"),
             self.assertRaisesRegex(ValueError, "replay"),
