@@ -112,6 +112,22 @@ class NetworkTest(unittest.TestCase):
             for a, b, y in zip(models[0](x), models[1](x), search.predict(x)):
                 torch.testing.assert_close(y, (a + b) * 0.5)
 
+    def test_expand_width_and_depth(self) -> None:
+        states = torch.from_numpy(SOLVED[self.cube.raw])
+        with torch.no_grad():
+            for geometry in (None, self.cube):
+                net = Net(32, 1, geometry).eval()
+                wider = Net(64, 3, self.cube).eval()
+                wider.initialize(net)
+                for x, y in zip(net(states), wider(states)):
+                    torch.testing.assert_close(x, y)
+                a, b = wider.head.weight.chunk(2, dim=1)
+                torch.testing.assert_close(a + b, net.head.weight)
+                self.assertFalse(torch.equal(a, b))
+            for dest in (Net(32, 1), Net(48, 1, self.cube), Net(64, 0, self.cube)):
+                with self.assertRaises(ValueError):
+                    dest.initialize(net)
+
     def test_known_paths(self) -> None:
         search = Search(Finish(self.cube, 2), Net(32, 1), "cpu")
         checks = []

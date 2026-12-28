@@ -106,12 +106,43 @@ class Net(nn.Module):
         out = self.head(self.body(x)).float()
         return out[:, 0] * 8 + 16, out[:, 1:]
 
+    @torch.no_grad()
     def initialize(self, source: "Net") -> None:
-        """Warm-start new feature weights at zero to preserve all predictions."""
-        state = source.state_dict()
-        if self.relations is not None and source.relations is None:
-            state["body.0.weight"] = F.pad(state["body.0.weight"], (0, Relations.size))
-        self.load_state_dict(state)
+        """Expand a trained network without discarding its current predictions."""
+        if (
+            self.width not in (source.width, 2 * source.width)
+            or self.blocks < source.blocks
+        ):
+            raise ValueError("use the same or double width and at least as many blocks")
+        if self.relations is None and source.relations is not None:
+            raise ValueError("cannot remove piece relations from a trained model")
+        target = self.state_dict()
+        for key, weight in source.state_dict().items():
+            if (
+                key == "body.0.weight"
+                and self.relations is not None
+                and source.relations is None
+            ):
+                weight = F.pad(weight, (0, Relations.size))
+            if self.width != source.width:
+                if weight.ndim and key.startswith("body."):
+                    weight = torch.cat((weight, weight), dim=0)
+                if weight.ndim == 2 and key != "body.0.weight":
+                    # The repeated channels start identical. Opposite perturbations
+                    # cancel in the forward pass but give different gradients.
+                    half = weight * 0.5
+                    delta = torch.randn_like(half) * (0.1 * half.std(unbiased=False))
+                    weight = torch.cat((half + delta, half - delta), dim=1)
+            target[key].copy_(weight)
+        # All residual inputs are nonnegative. Setting the final BN scale
+        # and bias to zero makes a new residual block the identity.
+        for i in range(source.blocks, self.blocks):
+            block = self.body[3 + i]
+            assert isinstance(block, Block)
+            norm = block.layers[-1]
+            assert isinstance(norm, nn.BatchNorm1d)
+            norm.weight.zero_()
+            norm.bias.zero_()
 
     def export(self, file: Path) -> None:
         tmp = file.with_suffix(".tmp")
