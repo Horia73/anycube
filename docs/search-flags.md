@@ -15,7 +15,9 @@ At 18 moves or more it tries one extra quarter turn outside the domino
 subgroup on each axis, searching through depth 12 from these positions.
 This can change the last turn of a solution, or the first when searching
 the inverse. The extra turn counts towards the limit. If the answer
-still takes at least 18 moves, the ordinary search continues at depth 14.
+still takes at least 18 moves, the ordinary search continues at depth 14
+on all three axes. It also tries the inverse at that depth if the
+solution still takes 19 moves or more.
 At 19 moves or more the extra-turn search also tries depth 13.
 Every pass keeps the previous answer on ties. The tables are the same
 as before. Use `--depth 14` to repeat the previous fixed search.

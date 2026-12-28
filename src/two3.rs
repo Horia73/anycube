@@ -206,6 +206,18 @@ fn finish_order(cubes: &[(usize, C3)], found: &[Vec<u8>], count: usize, room: us
     (order, best)
 }
 
+fn orientations(t: &T3, cube: &C3, both: bool) -> Vec<(C3, usize, bool, u8)> {
+    let mut variants = Vec::with_capacity(6);
+    for (r, rinv, rot) in &t.frames {
+        let conj = rinv.mul(cube).mul(rot);
+        variants.push((conj, *r, false, NO_MOVE));
+        if both {
+            variants.push((conj.inverse(), *r, true, NO_MOVE));
+        }
+    }
+    variants
+}
+
 impl Two3 {
     /// Loads the table of the first phase, building it if it is missing, and the two small
     /// tables of the corners.
@@ -264,6 +276,8 @@ impl Two3 {
 
     /// Native 3x3 normal mode. Give a short answer a smaller budget and
     /// try different last moves before paying for another full level.
+    /// This heuristic may miss a shorter word that a fixed-depth solve
+    /// found, particularly a 17-move inverse solution at depth 14.
     /// Returns the solution and the number of subgroup arrivals examined.
     pub fn balanced(&self, t: &T3, cube: &C3) -> (Vec<u8>, u64) {
         let (mut best, mut ways) = self.solve_counted(t, cube, Effort { depth: 13, variants: 6 });
@@ -273,7 +287,11 @@ impl Two3 {
             if let Some(word) = word { best = word; }
         }
         if best.len() >= 18 {
-            let (word, count) = self.search(t, cube, Effort::NORMAL, Some(best.len() - 1), 14, None, None);
+            // Once we have 18 moves, distribute the remaining work over
+            // all three axes in one direction. Keep both directions on
+            // harder positions.
+            let variants = orientations(t, cube, best.len() > 18);
+            let (word, count) = self.search_variants(t, &variants, Effort::NORMAL, Some(best.len() - 1), 14, None, None);
             ways += count;
             if let Some(word) = word { best = word; }
         }
@@ -502,12 +520,7 @@ impl Two3 {
         if *cube == C3::identity() {
             return (Some(Vec::new()), 0);
         }
-        let mut variants = Vec::with_capacity(6);
-        for (r, rinv, rot) in &t.frames {
-            let conj = rinv.mul(cube).mul(rot);
-            variants.push((conj, *r, false, NO_MOVE));
-            variants.push((conj.inverse(), *r, true, NO_MOVE));
-        }
+        let variants = orientations(t, cube, true);
         self.search_variants(t, &variants, effort, max_len, first_depth, collect, halt)
     }
 
