@@ -6,15 +6,17 @@ use std::time::Instant;
 
 fn usage() -> ! {
     eprintln!(
-        "usage:\n  anycube app   open the interface: a cube to scramble, paint, show to a camera, turn and solve (anycube app --help)\n  anycube solve --size N <moves...> [search flags]   solve a scramble given as moves, for a cube of any size from 2 up\n  anycube solve --state <facelets> [search flags]   solve a cube given as 6*N*N facelets in URFDLB order; the size is read from their number\n  anycube facelets --size N <moves...>   print the facelets of a scrambled cube\n  anycube scrambles --size N [--count C] [--length L] [--seed S]   random-move scrambles, one per line\n  anycube verify --size N <file>   check solutions; each line is scramble<TAB>solution\n  anycube bench <file> [--states] [--tail8] [--out results.tsv] [--tpr tpr-results.tsv] [--limit N] [--parallel] [search flags]   4x4x4 scrambles or sticker states\n  anycube widths --size 4|5 --state <facelets> --word <face-turns>   recover widths for a supplied projected word\n  anycube bench-widths <scrambles.txt> --size 4|5 --length L   measure width recovery with the projected word supplied\n  anycube bench-late <scrambles.txt> --size 4|5 [--span 1..10] [--seeds 1..8] [--slack N] [--out results.tsv]\n  anycube bench-lift <scrambles.txt> --size 4|5 [--holds 1..6] [--last-face|--shell4] [--out results.tsv]   try projected 3x3x3 words with narrow and wide turns\n  anycube known --walk K [--count N] [--seed S] [--base reduced|solved] [--out results.tsv] [search flags]   4x4x4 cubes K moves away from a reduced (or the solved) cube: what the solver finds against what is known to exist\n  anycube bench5 <scrambles.txt> [--out results.tsv] [--limit N] [--audit-c N] [search flags]   5x5x5 scrambles\n  anycube known5 --walk K [--moves all|h|g] [--count N] [--seed S] [--base reduced|solved|split] [search flags]   5x5x5 cubes K moves away from a reduced (or the solved) cube, the walk made of all moves, of those that keep the centres staged (h) or of those that keep the wing halves apart (g)\n  anycube bench6 <scrambles.txt> [--out results.tsv] [--limit N] [--mode fast|normal|full]   6x6x6 scrambles\n  anycube bench7 <scrambles.txt> [--out results.tsv] [--limit N] [--mode fast|normal]   7x7x7 scrambles\n  anycube benchn <scrambles.txt> --size N [--out results.tsv] [--limit N]   scrambles of size 8 and up\n  anycube row <scrambles.txt> --size N [--limit N] [--mode M]   any size from 2 up in one mode: a line of size, cubes, mean moves, mean and longest seconds per cube\n\n4x4x4 and 5x5x5 also accept --mode shorter to search alternative turn widths, or --late-turns to search across the final wide turn.\nsearch flags start with --mode fast|normal|full; see README.md for the rest"
+        "usage:\n  anycube app   open the interface: a cube to scramble, paint, show to a camera, turn and solve (anycube app --help)\n  anycube solve --size N <moves...> [search flags]   solve a scramble given as moves, for a cube of any size from 2 up\n  anycube solve --state <facelets> [search flags]   solve a cube given as 6*N*N facelets in URFDLB order; the size is read from their number\n  anycube facelets --size N <moves...>   print the facelets of a scrambled cube\n  anycube scrambles --size N [--count C] [--length L] [--seed S]   random-move scrambles, one per line\n  anycube verify --size N <file>   check solutions; each line is scramble<TAB>solution\n  anycube bench <file> [--states] [--tail8] [--target4 N] [--out results.tsv] [--tpr tpr-results.tsv] [--limit N] [--parallel] [search flags]   4x4x4 scrambles or sticker states\n  anycube widths --size 4|5 --state <facelets> --word <face-turns>   recover widths for a supplied projected word\n  anycube bench-widths <scrambles.txt> --size 4|5 --length L   measure width recovery with the projected word supplied\n  anycube bench-late <scrambles.txt> --size 4|5 [--span 1..10] [--seeds 1..8] [--slack N] [--out results.tsv]\n  anycube bench-lift <scrambles.txt> --size 4|5 [--holds 1..6] [--last-face|--shell4] [--out results.tsv]   try projected 3x3x3 words with narrow and wide turns\n  anycube known --walk K [--count N] [--seed S] [--base reduced|solved] [--out results.tsv] [search flags]   4x4x4 cubes K moves away from a reduced (or the solved) cube: what the solver finds against what is known to exist\n  anycube bench5 <scrambles.txt> [--out results.tsv] [--limit N] [--audit-c N] [search flags]   5x5x5 scrambles\n  anycube known5 --walk K [--moves all|h|g] [--count N] [--seed S] [--base reduced|solved|split] [search flags]   5x5x5 cubes K moves away from a reduced (or the solved) cube, the walk made of all moves, of those that keep the centres staged (h) or of those that keep the wing halves apart (g)\n  anycube bench6 <scrambles.txt> [--out results.tsv] [--limit N] [--mode fast|normal|full]   6x6x6 scrambles\n  anycube bench7 <scrambles.txt> [--out results.tsv] [--limit N] [--mode fast|normal]   7x7x7 scrambles\n  anycube benchn <scrambles.txt> --size N [--out results.tsv] [--limit N]   scrambles of size 8 and up\n  anycube row <scrambles.txt> --size N [--limit N] [--mode M]   any size from 2 up in one mode: a line of size, cubes, mean moves, mean and longest seconds per cube\n\n4x4x4 and 5x5x5 also accept --mode shorter to search alternative turn widths, or --late-turns to search across the final wide turn.\nsearch flags start with --mode fast|normal|full; see README.md for the rest"
     );
     std::process::exit(2)
 }
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.iter().any(|a| a == "--tail8") && !matches!(args.first().map(String::as_str), Some("solve" | "bench")) {
-        fail("--tail8 requires solve or bench on a 4x4x4");
+    if let Some(flag) = args.iter().find(|a| matches!(a.as_str(), "--tail8" | "--target4")) {
+        if !matches!(args.first().map(String::as_str), Some("solve" | "bench")) {
+            fail(&format!("{flag} requires solve or bench on a 4x4x4"));
+        }
     }
     #[cfg(feature = "app")]
     anycube::app::settle_tables();
@@ -90,11 +92,11 @@ fn solve(args: &[String]) {
         (None, Some(len)) if len > 294 => (8..100).find(|n| 6 * n * n == len).unwrap_or(size),
         _ => size,
     };
-    if args.iter().any(|a| a == "--tail8")
+    if args.iter().any(|a| matches!(a.as_str(), "--tail8" | "--target4"))
         && (size != 4 || opt(args, "--mode") == Some("shorter")
             || args.iter().any(|a| matches!(a.as_str(), "--lift" | "--late-turns" | "--shell4" | "--last-face")))
     {
-        fail("--tail8 requires an ordinary 4x4x4 reduction search");
+        fail("--tail8 and --target4 require an ordinary 4x4x4 reduction search");
     }
     // Stickers can be anything; they are checked as the interface checks
     // them (a flipped edge, a twisted corner, two pieces exchanged) before a
@@ -1092,9 +1094,6 @@ fn params(args: &[String]) -> Params {
     if let Some(v) = num("--joint-nodes") {
         p.joint_nodes = v as i64 * 1_000_000;
     }
-    if let Some(v) = num("--target4") {
-        p.target4 = v;
-    }
     if let Some(v) = num("--far-g") {
         p.far_g = v as u8;
     }
@@ -1111,6 +1110,13 @@ fn params(args: &[String]) -> Params {
     }
     if let Some(v) = num("--first") {
         p.first333 = v;
+    }
+    if args.iter().any(|a| a == "--target4") {
+        p.target4 = opt(args, "--target4").and_then(|s| s.parse().ok()).filter(|&v| v > 0)
+            .unwrap_or_else(|| fail("--target4 requires a positive move count"));
+        if p.exact_nodes != 0 || p.time_limit_ms != 0 {
+            fail("--target4 requires an untimed search with the exact pass disabled");
+        }
     }
     p
 }

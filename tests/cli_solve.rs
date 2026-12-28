@@ -37,6 +37,26 @@ fn tail_filter_is_only_for_four() {
 }
 
 #[test]
+fn target4_checks_its_goal_and_search_mode_before_loading_tables() {
+    for (size, options) in [
+        ("5", vec!["--target4", "39"]),
+        ("4", vec!["--target4", "0"]),
+        ("4", vec!["--target4"]),
+        ("4", vec!["--target4", "39", "--mode", "full"]),
+        ("4", vec!["--time", "100", "--target4", "39"]),
+        ("4", vec!["--mode", "shorter", "--target4", "39"]),
+    ] {
+        let mut args = vec!["solve", "--size", size, "Rw Rw'"];
+        args.extend(options);
+        let result = anycube(&args);
+        assert!(!result.status.success(), "{args:?}");
+        assert!(String::from_utf8_lossy(&result.stderr).contains("--target4"));
+    }
+    let result = anycube(&["solve", "--size", "4", "--target4", "39", "Rw Rw'"]);
+    assert!(result.status.success());
+}
+
+#[test]
 fn bench_reads_indexed_and_plain_four_states_in_order() {
     let path = std::env::temp_dir().join(format!("anycube-states-{}", std::process::id()));
     let path_str = path.to_str().unwrap();

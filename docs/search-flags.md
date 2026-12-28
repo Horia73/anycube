@@ -98,6 +98,7 @@ sample more of each length, so the presets use smaller budgets.
 | `--k3` | endpoints tried in phase 3 | 10000 |
 | `--n3` | reductions compared by total length | 2000 |
 | `--extra3` | moves past the shortest reduction to keep collecting | 1 |
+| `--target4 N` | if the best solution exceeds N moves and there is room under `--n3`, try one extra reduction length and keep only a shorter solution. Requires an untimed search with the exact pass off. | off |
 | `--tail8` | check the centre and wing Bloom filter eight moves before the end of phase 3 as well as seven. Generated on first use and cached as `tail444-eight-256.bin` (256 MiB). | off |
 | `--first` | longest first phase of the 3x3x3 search tried for every reduction | 11 |
 | `--deeper` | longer first phases for fewer reductions, in `length:count` steps (`all` for every one, `--deeper 0` for none) | 12:64,13:28 |
