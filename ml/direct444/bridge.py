@@ -88,27 +88,32 @@ def continue_paths(
     rows: list[str],
     args: argparse.Namespace,
     inverse: CentreInverse | None,
+    extra: str | None = None,
 ) -> tuple[str | None, int, int]:
     """Run independent searches. An earlier answer never changes a later beam."""
-    plan = [(args.width, args.trim, inverse, args.hold)]
     if args.portfolio:
         if inverse is None:
             raise ValueError("the portfolio needs an inverse transform")
+        intact = collect(state, rows, 0)
+        trimmed = collect(state, rows, 1)
         widths = [(args.width, args.hold), (4 * args.width, args.hold)]
         widths.extend(
             (args.width, (args.hold + i) % 24) for i in range(1, args.extra_holds + 1)
         )
         plan = [
-            (width, trim, transform, hold)
+            (width, starts, transform, hold)
             for width, hold in widths
-            for trim, transform in ((0, inverse), (1, None))
+            for starts, transform in ((intact, inverse), (trimmed, None))
         ]
-    paths: dict[int, list[str]] = {}
+        if extra is not None:
+            more = collect(state, [*rows, extra], 0)
+            plan.append((4 * args.width, more, inverse, args.hold))
+    else:
+        starts = collect(state, rows, args.trim)
+        plan = [(args.width, starts, inverse, args.hold)]
     best = None
     scored = 0
-    for width, trim, transform, hold in plan:
-        if trim not in paths:
-            paths[trim] = collect(state, rows, trim)
+    for width, starts, transform, hold in plan:
         word, count = search.solve(
             state,
             width,
@@ -117,7 +122,7 @@ def continue_paths(
             hold,
             args.policy,
             True,
-            prefixes=paths[trim],
+            prefixes=starts,
             inverse=transform,
         )
         scored += count
@@ -126,7 +131,7 @@ def continue_paths(
             frames.cube.verify(state, word)
             if best is None or len(word.split()) < len(best.split()):
                 best = word
-    return best, scored, len(paths[plan[0][1]])
+    return best, scored, len(plan[0][1])
 
 
 def run(args: argparse.Namespace) -> None:
@@ -148,6 +153,13 @@ def run(args: argparse.Namespace) -> None:
     pools = [p.read_text().splitlines() for p in args.prefixes]
     if args.generator:
         pools.extend(generate(args.generator, states, args.wide, args.extra))
+    supplement = None
+    if args.extra_prefixes:
+        supplement = args.extra_prefixes.read_text().splitlines()
+    elif args.portfolio and args.extra:
+        supplement = pools.pop()
+    if supplement is not None and len(supplement) != len(states):
+        raise ValueError("one extra record per input required")
     if not pools or any(len(pool) != len(states) for pool in pools):
         raise ValueError("one prefix record per input required")
     search = Search(
@@ -163,7 +175,13 @@ def run(args: argparse.Namespace) -> None:
     for i, state in enumerate(states[: args.limit]):
         t = time.monotonic()
         word, scored, count = continue_paths(
-            search, frames, state, [pool[i] for pool in pools], args, inverse
+            search,
+            frames,
+            state,
+            [pool[i] for pool in pools],
+            args,
+            inverse,
+            supplement[i] if supplement is not None else None,
         )
         if word is not None:
             words.append(raw[i] + "\t" + word + "\n")
@@ -211,6 +229,11 @@ def main() -> None:
     source.add_argument("--state")
     p.add_argument("--out", type=Path)
     p.add_argument("--prefixes", type=Path, action="append", default=[])
+    p.add_argument(
+        "--extra-prefixes",
+        type=Path,
+        help="add this file only for a final inverse portfolio attempt at 4W",
+    )
     p.add_argument(
         "--generator", type=Path, help="path to the native prefix444 executable"
     )
@@ -269,6 +292,8 @@ def main() -> None:
         p.error("--portfolio sets its own directions and trims")
     if args.extra_holds and not args.portfolio:
         p.error("--extra-holds requires --portfolio")
+    if args.extra_prefixes and (not args.portfolio or args.extra):
+        p.error("--extra-prefixes needs --portfolio without --extra")
     if not args.prefixes and not args.generator:
         p.error("specify --prefixes or --generator")
     if args.extra:

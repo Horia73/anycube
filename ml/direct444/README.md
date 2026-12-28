@@ -276,6 +276,23 @@ to a new host, copy `settings.json` and the completed round directories
 with their TSV and JSONL files. A different experiment needs a new output
 directory.
 
+## Test whether the policy wants to undo a move
+
+The direct solver can use a second signal from the existing network
+evaluation. For the last move into a state, take the probability `p` of
+its inverse **before** masking illegal successors. With
+`--reversal R --parent-value`, add `R * max(0, log(27 * p))` to the move
+penalty. The policy weight scales that term and the usual negative log
+probability together. `--history` discounts earlier penalties. A fresh
+root has no incoming edge, and `R=0` preserves the old scoring rule.
+All candidates still come from the full sticker state.
+
+```sh
+python search.py --model wide.npz --geometry geometry.json --inputs test.txt \
+  --out direct --limit 100 --device cuda --cache --parent-value --width 65536 \
+  --budget 96 --branch 12 --history 0.65 --policy 0.25 --reversal 0.5
+```
+
 ## Continue incomplete paths in one 4×4×4 beam
 
 The hybrid experiment accepts many partial words of different lengths.
@@ -291,9 +308,10 @@ cargo build --locked --release --no-default-features --example prefix444
 target/release/anycube scrambles --size 4 --count 100 --length 100 --seed 4440812 > test.txt
 target/release/examples/prefix444 < test.txt > test.prefixes
 target/release/examples/prefix444 --wide < test.txt > test.wide
+target/release/examples/prefix444 --wide --extra < test.txt > test.extra
 ```
 
-For CUDA training and evaluation, copy just the three test files,
+For CUDA training and evaluation, copy the test files,
 `target/direct444/geometry.json` and the scripts `cube.py`, `learn.py`,
 `search.py`, `hybrid.py` and `bridge.py` into one directory on the GPU
 host. The mixed training stream starts three quarters of its walks with
@@ -314,6 +332,8 @@ Each prefix row begins with the original 96 facelets and then a tab per
 path. Repeating `--prefixes` takes the union. `--trim 1` removes the last
 move of every path before deduplication. Use `--trim 0` for intact endpoints
 or `--trim 0 --inverse` to search backwards from their uniform centres.
+Add `--prefixes test.extra` to include reductions from one level further
+out. With a live generator, `--extra` requests all three pools at once.
 Replay the answers with the independent verifier after copying
 `beam/test.jsonl` and `beam/test.tsv` back to the CPU host.
 
@@ -332,12 +352,17 @@ the inverse of each intact endpoint and a forward search with one
 move removed, at the requested width and then at four times that width.
 Add `--extra-holds 2` to try both directions at the initial width on two
 more rotations. No beam has access to a complete native answer.
+For the five attempts in the benchmark, use `--portfolio --extra` with
+a generator, or `--portfolio --extra-prefixes test.extra` with the two
+standard prefix files. The extra paths join only the fifth attempt, a
+second inverse search at four times the initial width. The `prefixes`
+field in the output counts starting words in the first attempt.
 
 ```sh
 python ml/direct444/bridge.py --model mixed/weights.npz \
   --geometry target/direct444/geometry.json --device cpu --width 4096 \
   --generator target/release/examples/prefix444 --wide \
-  --anycube target/release/anycube --portfolio --scramble "$(head -n 1 test.txt)"
+  --anycube target/release/anycube --portfolio --extra --scramble "$(head -n 1 test.txt)"
 ```
 
 ## Certify a short solution

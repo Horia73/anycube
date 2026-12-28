@@ -170,3 +170,15 @@ class BridgeTest(unittest.TestCase):
             [c.args[4] for c in solve.call_args_list], [23, 23, 23, 23, 0, 0, 1, 1]
         )
         self.assertTrue(all(c.args[1] == 128 for c in solve.call_args_list[4:]))
+        args.extra_holds = 0
+        with patch.object(search, "solve", wraps=search.solve) as solve:
+            extra = facelets(state) + "\tRw' D"
+            answer, _, _ = continue_paths(
+                search, frames, state, rows, args, inverse, extra
+            )
+        self.assertEqual(answer, "Rw' F'")
+        self.assertEqual(len(solve.call_args_list), 5)
+        self.assertEqual(solve.call_args_list[2].kwargs["prefixes"], ["Rw'", "Rw' L"])
+        self.assertEqual(solve.call_args.args[1], 512)
+        self.assertEqual(solve.call_args.kwargs["prefixes"], ["Rw'", "Rw' L", "Rw' D"])
+        self.assertIs(solve.call_args.kwargs["inverse"], inverse)
