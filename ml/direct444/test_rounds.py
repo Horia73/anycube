@@ -18,6 +18,40 @@ from verify import check
 
 
 class RoundTest(unittest.TestCase):
+    def test_first_hit(self) -> None:
+        search = Search(Finish(Cube(GEOMETRY), 1), Net(16, 1), "cpu")
+        state = search.cube.apply("Fw")
+        out = io.StringIO()
+        with (
+            patch.object(search, "solve", side_effect=[(None, 5), ("Fw'", 8)]) as solve,
+            redirect_stdout(out),
+            redirect_stderr(io.StringIO()),
+        ):
+            single(search, state, SCHEDULE[:3], 8, first_hit=True)
+        self.assertEqual(out.getvalue(), "Fw'\n")
+        self.assertEqual([x.args[2] for x in solve.call_args_list], [8, 8])
+        with tempfile.TemporaryDirectory() as root:
+            data = Path(root) / "short.txt"
+            data.write_text("U\nFw\n")
+            run = Path(root) / "run"
+            args = (search, data, run, SCHEDULE[:3], 4, "test")
+            with patch.object(
+                search, "solve", side_effect=[("U U U", 4), (None, 5), ("Fw'", 8)]
+            ) as solve:
+                sweep(*args, first_hit=True)
+                sweep(*args, first_hit=True)
+                self.assertEqual(solve.call_count, 3)
+            self.assertEqual((run / "03/short.tsv").read_text(), "U\tU U U\nFw\tFw'\n")
+            with self.assertRaisesRegex(ValueError, "different experiment"):
+                sweep(*args)
+            saved = run / "03/short.jsonl"
+            lines = saved.read_text().splitlines()
+            row = json.loads(lines[0])
+            row.update(solution="U'", length=1)
+            saved.write_text(json.dumps(row) + "\n" + lines[1] + "\n")
+            with self.assertRaisesRegex(ValueError, "inconsistent round"):
+                sweep(*args, first_hit=True)
+
     def test_single(self) -> None:
         cube = Cube(GEOMETRY)
         search = Search(Finish(cube, 1), Net(16, 1), "cpu")

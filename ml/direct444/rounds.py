@@ -68,7 +68,13 @@ def improve(
     return True
 
 
-def single(search: Search, state: np.ndarray, stages: list[Stage], budget: int) -> None:
+def single(
+    search: Search,
+    state: np.ndarray,
+    stages: list[Stage],
+    budget: int,
+    first_hit: bool = False,
+) -> None:
     rec = attempt(0)
     for number, spec in enumerate(stages, 1):
         if improve(search, state, rec, spec, budget):
@@ -76,7 +82,7 @@ def single(search: Search, state: np.ndarray, stages: list[Stage], budget: int) 
                 f"Round {number}, {rec['length']} OBTM, {rec['seconds']:.3f} s",
                 file=sys.stderr,
             )
-        if rec["length"] == 0:
+        if rec["length"] == 0 or (first_hit and rec["solution"] is not None):
             break
     if rec["solution"] is None:
         raise SystemExit("No direct solution found in budget.")
@@ -90,6 +96,7 @@ def sweep(
     stages: list[Stage],
     budget: int,
     model_id: str,
+    first_hit: bool = False,
 ) -> None:
     if budget < 0 or not stages:
         raise ValueError("expected a nonnegative budget and at least one stage")
@@ -111,6 +118,8 @@ def sweep(
     }
     if search.history:
         metadata["history"] = search.history
+    if first_hit:
+        metadata["first_hit"] = True
     manifest = out / "settings.json"
     settings = json.dumps(metadata, sort_keys=True, indent=2) + "\n"
     if manifest.exists():
@@ -140,6 +149,7 @@ def sweep(
                     or n != rec["length"]
                     or (n is not None and n > budget)
                     or (bound is not None and (n is None or n > bound))
+                    or (first_hit and bound is not None and rec != rows[i])
                 ):
                     raise ValueError(f"inconsistent round {number} at case {i}")
                 if word is not None:
@@ -155,6 +165,8 @@ def sweep(
             continue
         improved = 0
         for i, state in enumerate(states):
+            if first_hit and rows[i]["solution"] is not None:
+                continue
             improved += improve(search, state, rows[i], spec, budget)
         # The JSONL file is the commit point. A preemption can cost at most one round.
         tmp = results.with_suffix(".tmp")
@@ -205,6 +217,11 @@ def main() -> None:
         help="run the first N rounds of the benchmark schedule",
     )
     p.add_argument("--budget", type=int, default=96)
+    p.add_argument(
+        "--first-hit",
+        action="store_true",
+        help="only try later stages on positions still unsolved within the budget",
+    )
     p.add_argument("--radius", type=int, default=5)
     p.add_argument(
         "--history",
@@ -225,7 +242,9 @@ def main() -> None:
         table, Net.load(args.model, args.device), args.device, history=args.history
     )
     if args.inputs is None:
-        single(search, input_state(args, search.cube), stages, args.budget)
+        single(
+            search, input_state(args, search.cube), stages, args.budget, args.first_hit
+        )
         return
     sweep(
         search,
@@ -234,6 +253,7 @@ def main() -> None:
         stages,
         args.budget,
         hashlib.sha256(args.model.read_bytes()).hexdigest(),
+        args.first_hit,
     )
 
 
