@@ -344,12 +344,20 @@ pub(crate) fn beam_cut(scores: &[u16], most: usize) -> u16 {
         return bucket;
     }
     let hi = bucket - 256;
-    let mut low = [0usize; 256];
-    for &s in scores {
-        if s >> 8 == hi {
-            low[(s & 255) as usize] += 1;
+    let low = scores.par_chunks(1 << 16).map(|chunk| {
+        let mut bins = [0usize; 256];
+        for &s in chunk {
+            if s >> 8 == hi {
+                bins[(s & 255) as usize] += 1;
+            }
         }
-    }
+        bins
+    }).reduce(|| [0; 256], |mut a, b| {
+        for (x, y) in a.iter_mut().zip(b) {
+            *x += y;
+        }
+        a
+    });
     ((hi << 8) | select(&low)).min(LAST)
 }
 
@@ -564,13 +572,17 @@ where
             });
         let cut = beam_cut(&scores, most);
         // Only the states up to that score are built: (score, hash, state, parent, move).
-        let mut next: Vec<BeamChild<P::Node>> = (0..scores.len())
-            .into_par_iter()
-            .filter(|&j| scores[j] <= cut)
-            .map(|j| {
-                let (i, k) = (j / moves.len(), j % moves.len());
-                let c = p.next(&level[i].0, k);
-                (scores[j] as u32, mixed(&c, salt), c, i as u32, moves[k])
+        let mut next: Vec<BeamChild<P::Node>> = scores.par_chunks_exact(count)
+            .zip(level.par_iter())
+            .enumerate()
+            .flat_map_iter(|(i, (row, (n, _)))| {
+                row.iter().enumerate().filter_map(move |(k, &s)| {
+                    if s > cut {
+                        return None;
+                    }
+                    let c = p.next(n, k);
+                    Some((s as u32, mixed(&c, salt), c, i as u32, moves[k]))
+                })
             })
             .collect();
         // Where many share the last score, a sample of them stays. A state
@@ -682,6 +694,20 @@ mod tests {
         for most in 1..=ordered.len() + 1 {
             assert_eq!(beam_cut(&scores, most), ordered.get(most - 1).copied().unwrap_or(u16::MAX).min(u16::MAX - 1));
         }
+    }
+
+    #[test]
+    fn cutoff_combines_low_bytes_across_chunk_boundaries() {
+        let chunk = 1 << 16;
+        let mut scores = vec![65535; 2 * chunk + 1];
+        scores[0] = 1001;
+        scores[chunk - 1] = 999;
+        scores[chunk] = 1000;
+        scores[2 * chunk] = 999;
+        assert_eq!(beam_cut(&scores, 2), 999);
+        assert_eq!(beam_cut(&scores, 3), 1000);
+        assert_eq!(beam_cut(&scores, 4), 1001);
+        assert_eq!(beam_cut(&scores, 5), u16::MAX - 1);
     }
 
     /// A point on a grid: U steps right, R steps up, and the goal is (3, 3).
