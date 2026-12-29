@@ -6,7 +6,7 @@ from itertools import product
 from types import SimpleNamespace
 
 import numpy as np
-from cube import Cube
+from cube import ANCHOR, Cube
 from cuda444.bound import exclude
 from distance import (
     counts,
@@ -29,6 +29,21 @@ class DistanceTest(unittest.TestCase):
         ]:
             moves = generators(c, size)
             self.assertEqual(counts(local_rules(moves, 4), len(moves), 4), expected)
+
+    def test_normalization_preserves_cutoffs(self):
+        c = Cube(GEOMETRY)
+        moves = {p.tobytes(): i for i, p in enumerate(c.perm)}
+
+        def category(m):
+            return 0 if m < 18 else 1 if m % 3 == 1 else 2
+
+        for frame in c.frames:
+            for i, move in enumerate(c.raw):
+                q = frame[move]
+                fixed = (q[c.frames[:, ANCHOR]] == ANCHOR).all(1)
+                self.assertEqual(fixed.sum(), 1)
+                j = moves[q[c.frames[fixed.argmax()]].tobytes()]
+                self.assertEqual(category(i), category(j))
 
     def test_axes_only(self):
         m = generators(Cube(GEOMETRY), 4)

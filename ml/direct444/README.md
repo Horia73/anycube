@@ -23,6 +23,10 @@ The [learned ranking test](../../bench/direct444-ranked.md) adds a model
 before pairing, reports four- and eight-GPU results and gives Mac timings.
 The [full-cube search](NO_REDUCTION.md) allows wide turns all the way to
 the goal. Its two checkpoints ran on the same positions.
+The [longer search](../../bench/direct444-late.md) accepts an existing
+answer and tests new late wide turns. The [distance study](../../bench/direct444-distance.md)
+bounds the distribution on uniform positions and measures the effect of
+restricting the last wide turn.
 
 ## Reproduce the input bundle
 
@@ -190,6 +194,14 @@ reductions. With `--ranking ranking.npz --devices 8 --matching 6`,
 six matching workers share the input and two use the split search.
 With at least four ranked matching workers and sufficient time, the
 program also streams 29-turn reductions to a nine-turn lookup.
+
+For a longer request use only ranked matching workers and add
+`--late-seconds 16`. The time includes the initial solve. To reuse a
+previous solution, send the scramble and solution on a single line
+separated by a tab. The coordinator and workers check this word and
+use the time for the continuation. On these inputs the `seconds` field
+counts only the additional time. See the [benchmark commands](../../bench/direct444-late.md#reproduction)
+to reproduce the two separate passes.
 
 After staging opposite centre colours the matching search retains the
 two locations of each of the 12 types of wing. It allows all 18 outer turns
