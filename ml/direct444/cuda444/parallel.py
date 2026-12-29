@@ -13,22 +13,41 @@ import numpy as np
 from cube import Cube
 
 
-def worker(port, geometry, model, device, total, warm, check):
+def allocation(device, total, matching):
+    """Each search independently covers its own set of first-turn partitions."""
+    if not 0 <= matching <= total or not 0 <= device < total:
+        raise ValueError("invalid device count")
+    if device < matching:
+        return True, device, matching
+    return False, device - matching, total - matching
+
+
+def worker(port, geometry, model, device, total, warm, check, count):
     import cupy as cp
     import torch
 
     from cuda444.fast import Worker
 
+    matching, rank, size = allocation(device, total, count)
+
     torch.set_num_threads(2)
     torch.cuda.set_device(device)
     cp.cuda.Device(device).use()
-    engine = Worker(geometry, model)
-    if check and device == 0:
-        from cuda444.check_fast import test
+    if matching:
+        from cuda444.matching import MatchWorker
+
+        engine = MatchWorker(geometry, model)
+    else:
+        engine = Worker(geometry, model)
+    if check and rank == 0:
+        if matching:
+            from cuda444.check_matching import test
+        else:
+            from cuda444.check_fast import test
 
         test(engine)
     # Trigger kernel compilation before accepting timed requests.
-    engine.shard(warm, device, total)
+    engine.shard(warm, rank, size)
     port.send(("ready", device))
     while True:
         message = port.recv()
@@ -43,14 +62,16 @@ def worker(port, geometry, model, device, total, warm, check):
                 port.send((q, word, None))
                 sent = word
 
-        row = engine.shard(s, device, total, start, emit)
+        row = engine.shard(s, rank, size, start, emit)
+        row["search"] = "matching" if matching else "split"
         port.send((q, row.pop("solution"), row))
 
 
 class Solver:
-    def __init__(self, geometry, model, devices, check=False):
+    def __init__(self, geometry, model, devices, check=False, matching=0):
         if not 1 <= devices <= 27:
             raise ValueError("use between 1 and 27 devices")
+        allocation(0, devices, matching)
         self.cube = Cube(geometry)
         warm = " ".join(
             self.cube.names[i]
@@ -65,7 +86,7 @@ class Solver:
                 parent, child = ctx.Pipe()
                 p = ctx.Process(
                     target=worker,
-                    args=(child, geometry, model, i, devices, warm, check),
+                    args=(child, geometry, model, i, devices, warm, check, matching),
                 )
                 p.start()
                 child.close()
@@ -140,9 +161,16 @@ def main():
     )
     p.add_argument("--devices", type=int, default=1)
     p.add_argument("--check", action="store_true")
+    p.add_argument(
+        "--matching",
+        type=int,
+        default=0,
+        metavar="N",
+        help="use the full wing matching index on the first N GPUs (H200)",
+    )
     args = p.parse_args()
     t = time.perf_counter()
-    engine = Solver(args.geometry, args.model, args.devices, args.check)
+    engine = Solver(args.geometry, args.model, args.devices, args.check, args.matching)
     try:
         print("ready", time.perf_counter() - t, file=sys.stderr, flush=True)
         reader = (
