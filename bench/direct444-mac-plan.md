@@ -1,5 +1,8 @@
 # Matching 4×4×4 solution lengths on a 16 GiB Mac
 
+See the [portable CPU results](direct444-portable.md) for the implementation,
+two 100-cube measurements and the assisted comparison against 37.97.
+
 The target is one warm request at a time on the ten-core M1 Pro.
 An answer must solve all 96 stickers in **less than 4.000 seconds**,
 including generation, search, synchronization and verification. The
