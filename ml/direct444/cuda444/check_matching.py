@@ -14,6 +14,33 @@ def test(engine):
     c = engine.cube
     r = engine.twin
     rng = np.random.default_rng(42)
+    if engine.ranked:
+        from cuda444.cycles import partitions
+        from cuda444.stage import U
+
+        # Construct every possible alternating cycle shape. Randomly
+        # relabel the locations to cross-check the GPU walk and rank.
+        reps = []
+        for g in partitions(12):
+            i = 0
+            x = rng.permutation(12)
+            y = x.copy()
+            for length in g:
+                y[i : i + length] = np.roll(x[i : i + length], 1)
+                i += length
+            reps.append(np.r_[x, 12 + y, np.zeros(8)])
+        centers = rng.integers(85750, size=len(reps))
+        ctx = (gpu(reps), gpu(centers, U))
+        for level in range(3):
+            selected, rows = r.select(ctx, level, 125)
+            scores = r.ranks[level].get()[
+                77 * r.model[0].get()[centers] + np.arange(77)
+            ]
+            np.testing.assert_array_equal(
+                np.sort(rows.get()), np.flatnonzero(scores < 125)
+            )
+            np.testing.assert_array_equal(selected[0].get(), ctx[0].get()[rows.get()])
+
     for k in range(8, 14):
         for _ in range(120):
             seq = rng.choice(G2, k)
@@ -32,7 +59,12 @@ def test(engine):
     groups = engine.stage.joint(state, 15, False, 1, 27, True, split=True)
     for d, p in groups.items():
         assert len(p)
-        u = r.collect(state, {d: p[:8000000]})
+        u = r.collect(
+            state,
+            {d: p[:8000000]},
+            through=28 if engine.ranked else 27,
+            cutoff=32 if engine.ranked else 256,
+        )
         assert u
         for k, (x, w) in u.items():
             assert w.shape == (len(x), k)

@@ -22,7 +22,7 @@ def allocation(device, total, matching):
     return False, device - matching, total - matching
 
 
-def worker(port, geometry, model, device, total, warm, check, count):
+def worker(port, geometry, model, device, total, warm, check, count, ranking):
     import cupy as cp
     import torch
 
@@ -36,7 +36,7 @@ def worker(port, geometry, model, device, total, warm, check, count):
     if matching:
         from cuda444.matching import MatchWorker
 
-        engine = MatchWorker(geometry, model)
+        engine = MatchWorker(geometry, model, ranking)
     else:
         engine = Worker(geometry, model)
     if check and rank == 0:
@@ -68,10 +68,12 @@ def worker(port, geometry, model, device, total, warm, check, count):
 
 
 class Solver:
-    def __init__(self, geometry, model, devices, check=False, matching=0):
+    def __init__(self, geometry, model, devices, check=False, matching=0, ranking=None):
         if not 1 <= devices <= 27:
             raise ValueError("use between 1 and 27 devices")
         allocation(0, devices, matching)
+        if ranking is not None and not matching:
+            raise ValueError("ranking requires at least one matching GPU")
         self.cube = Cube(geometry)
         warm = " ".join(
             self.cube.names[i]
@@ -86,7 +88,17 @@ class Solver:
                 parent, child = ctx.Pipe()
                 p = ctx.Process(
                     target=worker,
-                    args=(child, geometry, model, i, devices, warm, check, matching),
+                    args=(
+                        child,
+                        geometry,
+                        model,
+                        i,
+                        devices,
+                        warm,
+                        check,
+                        matching,
+                        ranking,
+                    ),
                 )
                 p.start()
                 child.close()
@@ -168,9 +180,12 @@ def main():
         metavar="N",
         help="use the full wing matching index on the first N GPUs (H200)",
     )
+    p.add_argument("--ranking", type=Path, help="learned wing pairing priorities (npz)")
     args = p.parse_args()
     t = time.perf_counter()
-    engine = Solver(args.geometry, args.model, args.devices, args.check, args.matching)
+    engine = Solver(
+        args.geometry, args.model, args.devices, args.check, args.matching, args.ranking
+    )
     try:
         print("ready", time.perf_counter() - t, file=sys.stderr, flush=True)
         reader = (

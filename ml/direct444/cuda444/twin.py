@@ -8,6 +8,7 @@ import numpy as np
 from cube import ALLOWED, SOLVED
 from finish import CORNERS, WINGS
 
+from cuda444.cycles import load_ranks
 from cuda444.g2geom import CT, G2, M, R, V, maps, num
 from cuda444.radius import SITES
 from cuda444.stage import U, pieces, run, sync
@@ -68,11 +69,11 @@ class Twin:
 
     The canonical centre coordinate fixes the reference frame for the
     matching. Nine turns are addressable paths. Two larger Bloom filters
-    identify candidate continuations of length 10 and 11. Up to two moves
-    on the input side extend that reach to 13.
+    identify candidate continuations of length 10 and 11. Up to three moves
+    on the input side extend that reach to 14.
     """
 
-    def __init__(self, cube):
+    def __init__(self, cube, ranking=None):
         self.cube = cube
         self.mod = cp.RawModule(
             code=Path(__file__).with_suffix(".cu").read_text(), options=("--std=c++17",)
@@ -89,7 +90,7 @@ class Twin:
         r = np.triu(r) + np.triu(r, 1).T
         self.r = gpu(r, np.uint64)
         self.compact = gpu(R)
-        self.forward(canon, amin, 2)
+        self.forward(canon, amin, 3 if ranking is not None else 2)
         self.nine = cp.full(1 << 30, U(0xFFFFFFFF), dtype=U)
         self.data = cp.empty(830000000, cp.uint64)
         self.chain = cp.empty(830000000, U)
@@ -100,6 +101,10 @@ class Twin:
         self.next = cp.empty((CAP, 4), U)
         ids = np.flatnonzero(canon == np.arange(N))
         v = self.routes[ids, 1:22].get().flatten()
+        if ranking is not None:
+            seed, bins, classes, ranks = load_ranks(canon, ranking)
+            self.model = (gpu(classes, U), gpu(bins), gpu([seed], np.uint64))
+            self.ranks = gpu(ranks)
         order = np.argsort(v // 48)
         dest = np.repeat(ids, 21)[order]
         self.offs = gpu(np.searchsorted((v // 48)[order], np.arange(N + 1)), U)
@@ -422,40 +427,71 @@ class Twin:
                 answer[k] = (data[choice], labels[choice, :k])
         return answer
 
+    def select(self, ctx, level, cutoff):
+        pairs, centers = ctx
+        n = len(pairs)
+        q = cp.empty_like(pairs)
+        c = cp.empty_like(centers)
+        rows = cp.empty_like(centers)
+        self.count.fill(0)
+        run(
+            self.mod,
+            "prioritize",
+            n,
+            n,
+            pairs,
+            centers,
+            *self.model,
+            self.ranks[level],
+            cutoff,
+            self.count,
+            rows,
+            q,
+            c,
+        )
+        size = int(self.count[0])
+        return (q[:size], c[:size]), rows[:size]
+
     def collect(
-        self, state, groups, deadline=float("inf"), first=0, through=27, verbose=False
+        self, state, groups, deadline=float("inf"), first=0, through=27, cutoff=256
     ):
         out = []
         population = 0
+        limit = 5_200_000 if through > 27 else 2_400_000
         for d, p in groups.items():
-            t0 = sync()
-            stats = []
             for start in range(0, len(p), 12600000):
-                if sync() >= deadline or population > 2400000:
+                if sync() >= deadline or population > limit:
                     break
                 a, full, ctx = self.roots(state, p[start : start + 12600000], d)
-                for level in range(first, 1 + min(2, through - d - 11)):
+                last = min(len(self.fdepths) - 2, through - d - 11)
+                chosen, keep = ctx, None
+                for level in range(first, last + 1):
+                    if sync() >= deadline:
+                        break
+                    # Reserve the fourteen-turn lookahead for a small
+                    # fraction of inputs. Use the nearest available depth
+                    # score there. Only the 15-turn parents need filtering
+                    # before the low-cost zero- and one-turn probes.
+                    if cutoff < 256:
+                        if level == (0 if d == 15 else 2):
+                            chosen, keep = self.select(ctx, 27 - d - 11, cutoff)
+                        if d + level + 11 == 28:
+                            chosen, idx = self.select(chosen, 2, max(1, cutoff // 9))
+                            keep = idx if keep is None else keep[idx]
                     width = self.fdepths[level + 1] - self.fdepths[level]
                     block = min(6000000, (1 << 29) // int(width))
-                    for i in range(0, len(a), block):
-                        if sync() >= deadline or population > 2400000:
+                    for i in range(0, len(chosen[0]), block):
+                        if sync() >= deadline or population > limit:
                             break
                         rows, w = self.test(
-                            tuple(v[i : i + block] for v in ctx), level, stats
+                            tuple(v[i : i + block] for v in chosen), level
                         )
-                        part = self.finish(d, a[i:], full[i:], rows, w)
+                        if keep is None:
+                            part = self.finish(d, a[i:], full[i:], rows, w)
+                        else:
+                            part = self.finish(d, a, full, keep[i:][rows], w)
                         if part:
                             out.append(part)
                             population += len(part[0])
-                del a, full, ctx
-            if verbose and stats:
-                print(
-                    "front",
-                    d,
-                    len(p),
-                    population,
-                    round(sync() - t0, 4),
-                    np.round(np.sum(stats, 0), 4).tolist(),
-                    flush=True,
-                )
+                del a, full, ctx, chosen, keep
         return self.entries(out)

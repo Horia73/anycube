@@ -311,3 +311,55 @@ K reduce_root(u n, u d, const b *buf, const b *home, const b *colors, const b *c
     }
     lengths[slot] = len;
 }
+// Overlay the current and solved edge matchings. The resulting 2-regular
+// multigraph has twelve vertices. Each connected component is a cycle,
+// including loops and parallel edges. A base-13 digit counts each size.
+D ul cycles(const b *q) {
+    ul lo = 0, hi = 0;
+#pragma unroll
+    for (int j = 0; j < 12; j++) {
+        u x = q[j], y = q[j + 12];
+        ul a = (ul)(y % 12) << (4 * (x % 12));
+        ul b1 = (ul)(x % 12) << (4 * (y % 12));
+        lo |= (x < 12 ? a : 0) | (y < 12 ? b1 : 0);
+        hi |= (x >= 12 ? a : 0) | (y >= 12 ? b1 : 0);
+    }
+    u left = 4095;
+    ul z = 0;
+    while (left) {
+        u root = __ffs(left) - 1, at = root, prev = 12;
+        ul power = 1;
+        for (int step = 0; step < 12; step++) {
+            left &= ~(1u << at);
+            u x = (lo >> (at * 4)) & 15, y = (hi >> (at * 4)) & 15;
+            u next = x == prev ? y : x;
+            if (next == root)
+                break;
+            prev = at;
+            at = next;
+            power *= 13;
+        }
+        z += power;
+    }
+    return z;
+}
+K prioritize(u n, const b *pairs, const u *center, const u *classes, const b *bins,
+             const ul *seed, const b *ranks, u cutoff, u *count, u *rows, b *q, u *c) {
+    u i = ID;
+    if (i >= n)
+        return;
+    ul h = cycles(pairs + 32 * i);
+    u shape = bins[(h * seed[0]) >> 52];
+    u rank = shape < 77 ? ranks[classes[center[i]] * 77 + shape] : 255;
+    if (rank >= cutoff)
+        return;
+    u mask = __activemask(), lane = threadIdx.x & 31;
+    u first = __ffs(mask) - 1, base = 0;
+    if (lane == first)
+        base = atomicAdd(count, __popc(mask));
+    u slot = __shfl_sync(mask, base, first) + __popc(mask & ((1u << lane) - 1));
+    rows[slot] = i;
+    c[slot] = center[i];
+    ((uint4 *)q)[2 * slot] = ((const uint4 *)pairs)[2 * i];
+    ((uint4 *)q)[2 * slot + 1] = ((const uint4 *)pairs)[2 * i + 1];
+}

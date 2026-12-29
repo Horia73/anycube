@@ -13,9 +13,10 @@ from cuda444.twin import Twin
 
 
 class MatchWorker(Worker):
-    def __init__(self, geometry, model):
+    def __init__(self, geometry, model, ranking=None):
         self.cube = Cube(geometry)
-        self.twin = Twin(self.cube)
+        self.ranked = ranking is not None
+        self.twin = Twin(self.cube, ranking)
         cp.get_default_memory_pool().free_all_blocks()
         self.stage = Stage(self.cube, 29, cap=150000000, limit=190000000)
         cp.get_default_memory_pool().free_all_blocks()
@@ -58,13 +59,30 @@ class MatchWorker(Worker):
             # The last group borrows the staging buffer until the next call.
             end = t + 2.96
             quota = (end - t0) / (len(jobs) - i)
-            deadline = min(end, t0 + max(0.42, 1.30 * quota))
-            v = self.twin.collect(state, groups, deadline)
+            deadline = min(
+                end,
+                t0
+                + (max(0.31, 1.35 * quota) if self.ranked else max(0.42, 1.30 * quota)),
+            )
+            # Spend more time per path as the number of unvisited
+            # partitions falls. Keep the unfiltered 14+11 and 14+12 paths.
+            cutoff = max(10, min(56, int(quota * 65))) if self.ranked else 256
+            v = self.twin.collect(
+                state,
+                groups,
+                deadline,
+                through=28 if self.ranked else 27,
+                cutoff=cutoff,
+            )
             for k, pair in v.items():
                 parts.setdefault(k, []).append(pair)
-            if i + 1 == len(jobs) and sync() + 0.06 < end:
+            if not self.ranked and i + 1 == len(jobs) and sync() + 0.06 < end:
                 extra = self.twin.collect(
-                    state, {15: groups[15]}, end, first=2, through=28
+                    state,
+                    {15: groups[15]},
+                    end,
+                    first=2,
+                    through=28,
                 )
                 for k, pair in extra.items():
                     parts.setdefault(k, []).append(pair)
