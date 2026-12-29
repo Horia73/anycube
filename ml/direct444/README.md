@@ -164,8 +164,24 @@ python -m cuda444.parallel --geometry "$geometry" --model runs/finish/weights.np
   --devices 4 --check --inputs - --out -
 ```
 
+To split a host between the two search methods, set `--matching N` to
+the number of workers using the new wing index. For example, `--devices 2
+--matching 1` runs one of each. The default of zero keeps the original
+search on every GPU. Set both numbers equal to use only wing matching.
+Both groups distribute the same 27 first moves among their own workers
+and run against the same deadline. The `search` field identifies the
+method in each worker report.
+
+After staging opposite centre colours the matching search retains the
+two locations of each of the 12 types of wing. It allows all 18 outer turns
+and three wide half turns. This removes the intermediate requirement to
+separate wings into two sets. The search still uses the outer-turn solver
+after finding valid reduced positions. It reuses the existing network.
+The index and its filters are built once at startup. Bounded tables,
+truncated chains and deadlines make this an incomplete search.
+
 The optional `--check` replays paths and cross-checks the suffix tables
-on the first GPU before warmup. Wait for `ready` on stderr, then send one
+on the first GPU in each group before warmup. Wait for `ready` on stderr, then send one
 line per scramble. For a batch, give paths to `--inputs` and `--out`.
 The output must be a new file. The coordinator times each request separately
 and checks the shortest word on the input stickers. A worker can report a
