@@ -23,7 +23,9 @@ class MatchWorker(Worker):
         cp.get_default_memory_pool().free_all_blocks()
         self.r = Radius(self.cube)
         cp.get_default_memory_pool().free_all_blocks()
-        self.beam = Beam(Probe(self.r), Net.load(model, "cuda", self.cube))
+        # Seeded pairing experiments use only the table-based finish.
+        if model is not None:
+            self.beam = Beam(Probe(self.r), Net.load(model, "cuda", self.cube))
 
     def shard(self, s, index, n, start=None, emit=None):
         t = sync() if start is None else start

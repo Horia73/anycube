@@ -166,7 +166,6 @@ def pairing(engine, scramble, seed, seconds, cutoff, stream):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--geometry", type=Path, default=Path("geometry.json"))
-    parser.add_argument("--model", type=Path, default=Path("weights.npz"))
     parser.add_argument("--ranking", type=Path, default=Path("ranking.npz"))
     parser.add_argument("--inputs", type=Path, required=True)
     parser.add_argument("--mode", choices=["finish", "pairing"], required=True)
@@ -207,7 +206,7 @@ def main():
         from cuda444.matching import MatchWorker
 
         engine = MatchWorker(
-            args.geometry, args.model, args.ranking, returns=not args.preserving
+            args.geometry, None, args.ranking, returns=not args.preserving
         )
         check(engine)
         if not args.preserving:

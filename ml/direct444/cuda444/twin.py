@@ -94,7 +94,7 @@ class Twin:
         self.forward(canon, amin, 3 if ranking is not None else 2)
         self.shorter = cp.full(1 << 26, U(0xFFFFFFFF), dtype=U)
         self.nine = cp.full(1 << 30, U(0xFFFFFFFF), dtype=U)
-        limit = 850000000 if returns else 830000000
+        limit = 880_000_000 if returns else 830000000
         self.data = cp.empty(limit, cp.uint64)
         self.chain = cp.empty(limit, U)
         self.ten = cp.zeros(1 << 30, cp.uint64)
@@ -252,9 +252,9 @@ class Twin:
 
         t = sync()
         base = int(self.count[0])
-        if self.nl * len(self.right) >= (1 << 35) - (1 << 26):
+        if self.nl * len(self.right) >= (1 << 35) - (1 << 29):
             raise OverflowError("overlapping pairing path labels")
-        if not 0 < limit - base <= 1 << 26:
+        if not 0 < limit - base <= 1 << 29:
             raise OverflowError("invalid capacity for returning paths")
         self.return_words = cp.empty((limit - base, 9), B)
         moves = center_moves(self.cube)
@@ -263,7 +263,19 @@ class Twin:
         lc, lw = products(left, self.ct, self.wp)
         gl, gc, gw = gpu(left), gpu(lc), gpu(lw)
         lengths = [0] * 5
-        for right, lo, hi in trailing(moves, keys):
+
+        # The hash chains have a probe budget. Add short paths last so
+        # duplicate longer paths cannot displace them at popular keys.
+        def batches():
+            short = []
+            for group in trailing(moves, keys):
+                if group[0].shape[1] < 5:
+                    short.append(group)
+                else:
+                    yield group
+            yield from reversed(short)
+
+        for right, lo, hi in batches():
             d = right.shape[1]
             right = padded([right])
             rc, rw = products(right, self.ct, self.wp)
@@ -303,7 +315,9 @@ class Twin:
             size = int(self.count[1])
             after = int(self.count[0])
             if after > limit or size > len(self.layers):
-                raise OverflowError("return path buffer exhausted")
+                raise OverflowError(
+                    f"return path buffer exhausted at {after}, layer {size}"
+                )
             lengths[d - 1] += after - before
             if size:
                 run(

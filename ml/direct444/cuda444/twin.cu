@@ -48,8 +48,8 @@ D ul hash(const b *p, const b *q, const ul *r, u c) {
 }
 D bool ordered(u a, u c) { return a / 3 % 3 != c / 3 % 3 || a / 3 < c / 3; }
 // A returning path may use any turns between the two staging boundaries.
-// There is room for 2^26 additional labels above the ordinary 4+5 codes.
-#define RETURN_BASE ((1ull << 35) - (1ull << 26))
+// There is room for 2^29 additional labels above the ordinary 4+5 codes.
+#define RETURN_BASE ((1ull << 35) - (1ull << 29))
 K returns(u n, u m, const u *ends, const u *lo, const b *left, const b *right,
           const b *lc, const b *rc, const b *lw, const b *rw, const b *rank,
           const u *core, const ul *r, u *heads, u *shorter, ul *data, u *chain,
@@ -95,6 +95,8 @@ K returns(u n, u m, const u *ends, const u *lo, const b *left, const b *right,
     }
     if (nine) {
         u row = atomicAdd(count + 1, 1);
+        if (row >= (1u << 26))
+            return;
         b *dst = layers + row * 32;
 #pragma unroll
         for (int k = 0; k < 24; k++)
