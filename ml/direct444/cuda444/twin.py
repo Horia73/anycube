@@ -364,7 +364,7 @@ class Twin:
 
     def roots(self, state, p, d):
         a = p.copy()
-        a[:, 2] &= 32767 if d == 15 else 1023
+        a[:, 2] &= {14: 1023, 15: 32767, 16: 1048575}[d]
         full = cp.empty((len(a), 96), B)
         run(
             self.replay,
@@ -480,13 +480,17 @@ class Twin:
                         break
                     # Reserve the fourteen-turn lookahead for a small
                     # fraction of inputs. Use the nearest available depth
-                    # score there. Only the 15-turn parents need filtering
+                    # score there. The 15- and 16-turn parents are filtered
                     # before the low-cost zero- and one-turn probes.
                     if cutoff < 256:
-                        if level == (0 if d == 15 else 2):
+                        if level == (0 if d >= 15 else 2):
                             chosen, keep = self.select(ctx, 27 - d - 11, cutoff)
                         if d + level + 11 == 28:
-                            chosen, idx = self.select(chosen, 2, max(1, cutoff // 9))
+                            # At depth 16 this is just one forward turn.
+                            score, threshold = (
+                                (1, cutoff) if d == 16 else (2, max(1, cutoff // 9))
+                            )
+                            chosen, idx = self.select(chosen, score, threshold)
                             keep = idx if keep is None else keep[idx]
                         if stream:
                             chosen, idx = self.select(chosen, 2, 1)

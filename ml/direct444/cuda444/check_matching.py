@@ -7,6 +7,7 @@ from cube import ALLOWED, INVERSE
 from finish import WINGS
 
 from cuda444.radius import SITES
+from cuda444.stage import CT, decode
 from cuda444.twin import G2, gpu
 
 
@@ -57,6 +58,19 @@ def test(engine):
             np.testing.assert_array_equal(state[WINGS[:12]], state[WINGS[12:, ::-1]])
     state = c.apply(" ".join(c.names[i] for i in rng.integers(27, size=100)))
     groups = engine.stage.joint(state, 15, False, 1, 27, True, split=True)
+    if engine.ranked:
+        # The next stage call reuses the device hit buffer.
+        groups[15] = groups[15][:8000000].copy()
+        late = engine.stage.joint(state, 16, False, 11, 567, True, split=True)
+        a = decode(late[16][:2000].get(), 16)
+        assert len(a) and np.all(a[:, -1] >= 18) and np.all(a[:, -1] % 3 != 1)
+        assert np.all(a[:, -1] // 3 % 3 != a[:, -2] // 3 % 3)
+        assert np.all(ALLOWED[a[:, :-1], a[:, 1:]])
+        y = np.broadcast_to(state, (len(a), 96)).copy()
+        for m in a.T:
+            y = np.take_along_axis(y, c.raw[m], axis=1)
+        assert np.all(np.ptp((y[:, CT] % 3).reshape(-1, 3, 8), axis=2) == 0)
+        groups.update(late)
     for d, p in groups.items():
         assert len(p)
         long_paths = []
@@ -68,7 +82,7 @@ def test(engine):
         u = r.collect(
             state,
             {d: p[:8000000]},
-            through=29 if engine.ranked else 27,
+            through=28 if d == 16 else 29 if engine.ranked else 27,
             scan_long=store_sample,
             cutoff=32 if engine.ranked else 256,
         )

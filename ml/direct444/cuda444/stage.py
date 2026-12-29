@@ -8,6 +8,8 @@ import numpy as np
 from cube import ALLOWED, SOLVED
 from finish import WINGS
 
+from cuda444.late import BITS, tail_index
+
 U = np.uint32
 CT = (16 * np.array([0, 3, 2, 5, 1, 4])[:, None] + [5, 6, 10, 9]).ravel()
 CAP = 122_000_000
@@ -155,6 +157,10 @@ class Stage:
         self.buff = [cp.empty((cap, 4), U) for i in range(2)]
         self.hits = cp.empty((limit, 4), U)
         self.pairs = cp.empty((1 << 20, 4), U)
+        self.late = None
+
+    def prepare_late(self):
+        self.late = tuple(cp.asarray(x) for x in tail_index(self.cube))
 
     def joint(
         self,
@@ -167,8 +173,8 @@ class Stage:
         lower=None,
         split=False,
     ):
-        if split and (depth != 15 or not gpu):
-            raise ValueError("split output requires depth 15 and GPU arrays")
+        if split and (depth not in (15, 16) or not gpu):
+            raise ValueError("split output requires depth 15 or 16 and GPU arrays")
         # For 16 turns, subdivide each first move into 21 ranges over
         # its legal successors. Some ranges may be empty.
         # Each frontier has a fixed capacity. Any excess branches are dropped.
@@ -231,6 +237,24 @@ class Stage:
             dst = self.buff[i % 2]
             count = cp.zeros(1, dtype=U)
             nh = cp.zeros(1, dtype=U)
+            if split and depth == 16 and i == 12:
+                if self.late is None:
+                    self.prepare_late()
+                run(
+                    self.mod,
+                    "late",
+                    len(w),
+                    len(w),
+                    w,
+                    self.table,
+                    self.allowed,
+                    *self.late,
+                    BITS,
+                    nh,
+                    self.hits,
+                    self.limit,
+                )
+                return {16: self.hits[: min(int(nh[0]), self.limit)]}
             run(
                 self.mod,
                 "advance",

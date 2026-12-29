@@ -1,0 +1,64 @@
+"""Check the depth-16 join on the physical centre and wing permutations."""
+
+import unittest
+from itertools import product
+
+import numpy as np
+from cube import ALLOWED, INVERSE, Cube
+from cuda444.late import BITS, CT, MULT, key, late_partitions, paths, tail_index
+from finish import WINGS
+from test_cube import GEOMETRY
+
+
+class LateTest(unittest.TestCase):
+    def test_partition_coverage(self):
+        for size in (1, 3, 4, 7, 8):
+            ids = [j for i in range(size) for j in late_partitions(i, size)]
+            self.assertEqual(sorted(ids), list(range(567)))
+        with self.assertRaises(ValueError):
+            list(late_partitions(0, 0))
+
+    def test_complete_suffixes(self):
+        a = paths()
+        self.assertEqual(len(a), len(np.unique(a, axis=0)))
+        self.assertTrue(ALLOWED[a[:, :-1], a[:, 1:]].all())
+        self.assertTrue((a[:, 2] // 3 % 3 != a[:, 3] // 3 % 3).all())
+        self.assertTrue(((a[:, 3] >= 18) & (a[:, 3] % 3 != 1)).all())
+        expected = sum(
+            ALLOWED[i, j] and ALLOWED[j, k] and k // 3 % 3 != m // 3 % 3
+            for i, j, k, m in product(
+                range(27), range(27), range(27), [18, 20, 21, 23, 24, 26]
+            )
+        )
+        self.assertEqual(len(a), expected)
+
+    def test_index_by_replay(self):
+        cube = Cube(GEOMETRY)
+        slots, codes = tail_index(cube)
+        self.assertEqual(len(codes), len(paths()))
+        self.assertEqual(len(np.unique(codes)), len(codes))
+        for value, span in slots[slots[:, 0] != 0].tolist():
+            i = ((value * MULT) % (1 << 64)) >> (64 - BITS)
+            while slots[i, 0] != value:
+                self.assertNotEqual(slots[i, 0], 0)
+                i = (i + 1) % len(slots)
+            self.assertEqual(slots[i, 1], span)
+        labels = np.zeros(len(codes), np.uint64)
+        for value, span in slots[slots[:, 0] != 0].tolist():
+            labels[span & 0xFFFFFFFF : span >> 32] = value
+        moves = ((codes[:, None] & 0xFFFFF) // (27 ** np.arange(3, -1, -1))) % 27
+        np.testing.assert_array_equal(moves[:, 0], codes >> 20)
+        # Reconstruct the physical permutation. Compare the inversion
+        # parity of the 24 wings with the required bit in each key.
+        inc = np.broadcast_to(np.arange(96, dtype=np.uint8), (len(codes), 96))
+        for m in INVERSE[moves[:, ::-1]].T:
+            inc = np.take_along_axis(inc, cube.raw[m], axis=1)
+        axes = inc[:, CT] // 16 % 3
+        loc = np.zeros(96, int)
+        loc[WINGS.T] = np.arange(24)
+        w = loc[inc[:, WINGS[:, 0]]]
+        parity = sum((w[:, k + 1 :] < w[:, k, None]).sum(1) for k in range(23)) % 2
+        bits = 1 << np.arange(24)
+        np.testing.assert_array_equal(
+            labels, key((axes == 0) @ bits, (axes == 1) @ bits, parity)
+        )

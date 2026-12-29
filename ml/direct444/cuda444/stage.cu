@@ -229,3 +229,27 @@ K pairable(u n, const uint4 *in, const u *wp, const u *start, const u *lows, u *
         }
     }
 }
+
+// At depth twelve the first two base-27 words are complete. Look up
+// the last four turns together and emit only new late quarter turns.
+K late(u n, const uint4 *parents, const ull *table, const u *allowed,
+       const ulonglong2 *index, const u *ends, u bits, u *count, uint4 *hits, u lim) {
+    u i = ID;
+    if (i >= n)
+        return;
+    uint4 w = parents[i];
+    ull key = (table[w.w] & 0xffffffffffffull) | ((ull)((w.z >> 15) & 1) << 48);
+    u slot = (key * 0x9e3779b97f4a7c15ull) >> (64 - bits);
+    ulonglong2 v = index[slot];
+    while (v.x && v.x != key) {
+        slot = (slot + 1) & ((1u << bits) - 1);
+        v = index[slot];
+    }
+    u mask = allowed[(w.z >> 10) & 31];
+    for (u k = (u)v.y; k < (v.y >> 32); k++) {
+        u code = ends[k];
+        u id = reserve(count, mask & (1u << (code >> 20)));
+        if (id < lim)
+            hits[id] = make_uint4(w.x, w.y, code & 0xfffff, 0);
+    }
+}
