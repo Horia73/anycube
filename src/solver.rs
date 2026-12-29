@@ -380,9 +380,17 @@ impl Solver {
                     .map(|(i, c)| (i, c, len123 - c.len12))
                     .filter(|&(_, _, d3)| d3 <= cap && (cap == 13 || d3 == cap))
                     .collect();
+                // A fixed-depth export can spend its whole budget on one
+                // large final layer. Stop taking new jobs once an earlier
+                // layer is available. Untimed exports keep their full order.
+                let bounded = through.is_some() && p.time_limit_ms > 0 && !reds.is_empty();
+                let cutoff = limit.mul_f64(0.6);
                 let parts: Vec<Vec<(usize, Vec<u8>)>> = jobs
                     .par_iter()
                     .map(|&(i, c, d3)| {
+                        if bounded && t_start.elapsed() >= cutoff {
+                            return Vec::new();
+                        }
                         let mut path = [0u8; 64];
                         let mut out = Vec::new();
                         let sg = sigma_of(&c.cube);
