@@ -47,6 +47,87 @@ D ul hash(const b *p, const b *q, const ul *r, u c) {
     return mix(v, c);
 }
 D bool ordered(u a, u c) { return a / 3 % 3 != c / 3 % 3 || a / 3 < c / 3; }
+// A returning path may use any turns between the two staging boundaries.
+// There is room for 2^26 additional labels above the ordinary 4+5 codes.
+#define RETURN_BASE ((1ull << 35) - (1ull << 26))
+K returns(u n, u m, const u *ends, const u *lo, const b *left, const b *right,
+          const b *lc, const b *rc, const b *lw, const b *rw, const b *rank,
+          const u *core, const ul *r, u *heads, u *shorter, ul *data, u *chain,
+          u *count, u base, u limit, b *labels, b *layers) {
+    u i = ID;
+    if (i >= n)
+        return;
+    u low = 0, high = m;
+    while (low < high) {
+        u k = (low + high) / 2;
+        if (ends[k] <= i)
+            low = k + 1;
+        else
+            high = k;
+    }
+    u j = low, a = lo[j] + i - (j ? ends[j - 1] : 0);
+    if (!ordered(left[5 * a + 3], right[5 * j]))
+        return;
+    u mask = 0;
+#pragma unroll
+    for (int k = 0; k < 3; k++) {
+#pragma unroll
+        for (int t = 0; t < 4; t++)
+            mask |= 1u << lc[24 * a + rc[24 * j + k * 8 + t]];
+    }
+    u c = coord(rank[mask & 255], rank[(mask >> 8) & 255], rank[mask >> 16]);
+    if (core[c] / 48 != c)
+        return;
+    const b *p = lw + 24 * a, *q = rw + 24 * j;
+    ul h = hash(p, q, r, c);
+    bool nine = right[5 * j + 4] != 27;
+    u id = atomicAdd(count, 1);
+    if (id >= limit)
+        return;
+    u tag = id - base;
+    data[id] = (h & ~LABEL) | (RETURN_BASE + tag);
+    u *slot = nine ? heads + ((u)h & MASK) : shorter + ((u)h & SHORT_MASK);
+    chain[id] = atomicExch(slot, id);
+#pragma unroll
+    for (int k = 0; k < 9; k++) {
+        b turn = k < 4 ? left[5 * a + k] : right[5 * j + k - 4];
+        labels[9 * tag + k] = turn == 27 ? 36 : turn;
+    }
+    if (nine) {
+        u row = atomicAdd(count + 1, 1);
+        b *dst = layers + row * 32;
+#pragma unroll
+        for (int k = 0; k < 24; k++)
+            dst[k] = p[q[k]];
+        ((u *)dst)[6] = c;
+    }
+}
+
+// Mark both filters, so a new nine-turn path can also be found behind
+// one or two of the ordinary preserving turns. No intermediate queue.
+K extend_returns(u n, const b *layers, const u *offset, const b *moves, const u *centers,
+                 const ul *r, ul *ten, ul *eleven) {
+    u i = ID;
+    if (i >= n * 32)
+        return;
+    const b *p = layers + (i / 32) * 32;
+    u c = ((const u *)p)[6];
+    for (u j = offset[c] + i % 32; j < offset[c + 1]; j += 32) {
+        const b *s = moves + 32 * j;
+        u v = centers[j];
+        ul h = hash(s, p, r, v);
+        atomicOr(ten + ((h >> 32) & MASK), bits(h));
+        b q[24];
+#pragma unroll
+        for (int k = 0; k < 24; k++)
+            q[k] = s[p[k]];
+        for (u k = offset[v]; k < offset[v + 1]; k++) {
+            ul a = hash(moves + 32 * k, q, r, centers[k]);
+            atomicOr(eleven + (a >> 32), bits(a));
+        }
+    }
+}
+
 K build(u n, u m, u first, u depth, const b *steps, const b *pw, const b *end, const u *info,
         const b *rw, const u *core, const ul *r, u *heads, u *shorter, u five, ul *data, u *chain, ul *filter,
         u *count, u *seen, b *layers) {
@@ -206,7 +287,7 @@ K verify(u n, u m, u start, u width, const uint4 *need, const b *pairs, const u 
     answer(j, k, meta, h, heads, data, chain, count, out, exact);
 }
 K decode(u n, u nl, const uint4 *hits, const b *front, const b *left, const b *right,
-         const b *sym, b *word, u *rows, u *count) {
+         const b *sym, const b *returns_table, b *word, u *rows, u *count) {
     u i = ID;
     if (i >= n)
         return;
@@ -229,7 +310,11 @@ K decode(u n, u nl, const uint4 *hits, const b *front, const b *left, const b *r
     u split = d;
 #pragma unroll
     for (u k = 0; k < 10; k++) {
-        u x = k < 5 ? left[a * 5 + k] : right[j * 5 + k - 5];
+        u x;
+        if (code >= RETURN_BASE)
+            x = k < 9 ? returns_table[9 * (u)(code - RETURN_BASE) + k] : 36;
+        else
+            x = k < 5 ? left[a * 5 + k] : right[j * 5 + k - 5];
         if (x < 36)
             seq[d++] = sym[rot * 37 + sym[rot2 * 37 + sym[rot3 * 37 + x]]];
     }

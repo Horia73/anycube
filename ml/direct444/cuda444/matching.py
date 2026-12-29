@@ -14,10 +14,10 @@ from cuda444.twin import Twin
 
 
 class MatchWorker(Worker):
-    def __init__(self, geometry, model, ranking=None):
+    def __init__(self, geometry, model, ranking=None, *, returns=False):
         self.cube = Cube(geometry)
         self.ranked = ranking is not None
-        self.twin = Twin(self.cube, ranking)
+        self.twin = Twin(self.cube, ranking, returns=returns)
         cp.get_default_memory_pool().free_all_blocks()
         self.stage = Stage(self.cube, 29, cap=150000000, limit=190000000)
         cp.get_default_memory_pool().free_all_blocks()

@@ -74,7 +74,7 @@ class Twin:
     on the input side extend that reach to 14.
     """
 
-    def __init__(self, cube, ranking=None):
+    def __init__(self, cube, ranking=None, *, returns=False):
         self.cube = cube
         self.mod = cp.RawModule(
             code=Path(__file__).with_suffix(".cu").read_text(), options=("--std=c++17",)
@@ -94,8 +94,9 @@ class Twin:
         self.forward(canon, amin, 3 if ranking is not None else 2)
         self.shorter = cp.full(1 << 26, U(0xFFFFFFFF), dtype=U)
         self.nine = cp.full(1 << 30, U(0xFFFFFFFF), dtype=U)
-        self.data = cp.empty(830000000, cp.uint64)
-        self.chain = cp.empty(830000000, U)
+        limit = 850000000 if returns else 830000000
+        self.data = cp.empty(limit, cp.uint64)
+        self.chain = cp.empty(limit, U)
         self.ten = cp.zeros(1 << 30, cp.uint64)
         self.eleven = cp.zeros(1 << 32, cp.uint64)
         self.seen = cp.zeros(1 << 29, U)
@@ -118,6 +119,10 @@ class Twin:
         self.need = cp.empty((CAP, 2), U)
         self.count = cp.empty(2, U)
         self.build()
+        self.return_words = cp.empty(1, B)
+        self.return_counts = []
+        if returns:
+            self.add_returns(limit)
         self.setup()
         self.geometry()
         del self.layers, self.seen
@@ -241,6 +246,82 @@ class Twin:
                     self.eleven,
                 )
 
+    def add_returns(self, limit):
+        """Install the second set of paths and mark both extension filters."""
+        from cuda444.returns import center_moves, leading, trailing
+
+        t = sync()
+        base = int(self.count[0])
+        if self.nl * len(self.right) >= (1 << 35) - (1 << 26):
+            raise OverflowError("overlapping pairing path labels")
+        if not 0 < limit - base <= 1 << 26:
+            raise OverflowError("invalid capacity for returning paths")
+        self.return_words = cp.empty((limit - base, 9), B)
+        moves = center_moves(self.cube)
+        left, keys = leading(moves)
+        left = padded([left])
+        lc, lw = products(left, self.ct, self.wp)
+        gl, gc, gw = gpu(left), gpu(lc), gpu(lw)
+        lengths = [0] * 5
+        for right, lo, hi in trailing(moves, keys):
+            d = right.shape[1]
+            right = padded([right])
+            rc, rw = products(right, self.ct, self.wp)
+            ends = np.cumsum(hi - lo)
+            n = int(ends[-1])
+            if n >= 2**32 - 128:
+                raise OverflowError("return join too large")
+            before = int(self.count[0])
+            self.count[1] = 0
+            run(
+                self.mod,
+                "returns",
+                n,
+                n,
+                len(right),
+                gpu(ends, U),
+                gpu(lo, U),
+                gl,
+                gpu(right),
+                gc,
+                gpu(rc),
+                gw,
+                gpu(rw),
+                self.compact,
+                self.core,
+                self.r,
+                self.nine,
+                self.shorter,
+                self.data,
+                self.chain,
+                self.count,
+                base,
+                limit,
+                self.return_words,
+                self.layers,
+            )
+            size = int(self.count[1])
+            after = int(self.count[0])
+            if after > limit or size > len(self.layers):
+                raise OverflowError("return path buffer exhausted")
+            lengths[d - 1] += after - before
+            if size:
+                run(
+                    self.mod,
+                    "extend_returns",
+                    size * 32,
+                    size,
+                    self.layers,
+                    self.offs,
+                    self.prev,
+                    self.prevcenter,
+                    self.r,
+                    self.ten,
+                    self.eleven,
+                )
+        self.return_counts = lengths
+        print("returns", lengths, sync() - t, file=sys.stderr, flush=True)
+
     def setup(self):
         axis = np.zeros(27, int)
         for i, cols in enumerate(self.cube.colors):
@@ -350,6 +431,7 @@ class Twin:
             self.left,
             self.right,
             self.labels,
+            self.return_words,
             self.seq,
             self.rows,
             self.count,
@@ -535,6 +617,7 @@ class Twin:
         cutoff=256,
         scan_long=None,
         compact=False,
+        stream_cutoff=1,
     ):
         only30 = through == 30
         if only30 and (
@@ -592,7 +675,7 @@ class Twin:
                             chosen, idx = self.select(chosen, score, threshold)
                             keep = idx if keep is None else keep[idx]
                         if stream and not only30:
-                            chosen, idx = self.select(chosen, 2, 1)
+                            chosen, idx = self.select(chosen, 2, stream_cutoff)
                             keep = idx if keep is None else keep[idx]
                     width = self.fdepths[level + 1] - self.fdepths[level]
                     block = min(6000000, (1 << 29) // int(width))
