@@ -127,7 +127,7 @@ K init(u n, const uint4 *in, const u *perm, const ull *table, u *cnt, uint4 *out
 // wing-parity candidate without storing a whole extra level of paths.
 K advance(u n, const uint4 *in, const u *perm, const ull *table, const u *down, const u *same,
           const u *allowed, u *cnt, uint4 *out, u cap, u depth, u rem, u *nh, uint4 *hits,
-          u lim, const u *par) {
+          u lim, const u *par, u split) {
     u i = ID;
     if (i >= n)
         return;
@@ -145,7 +145,7 @@ K advance(u n, const uint4 *in, const u *perm, const ull *table, const u *down, 
         u m = __ffs(mask) - 1;
         mask &= mask - 1;
         u q = parity ^ odd(m);
-        if (rem == 1 && (q || m % 3 == 1))
+        if (rem == 1 && (q || (split ? !odd(m) : m % 3 == 1)))
             continue;
         uint4 z = add(w, depth, m);
         z.z |= q << (depth == 14 ? 20 : 15);
@@ -158,6 +158,14 @@ K advance(u n, const uint4 *in, const u *perm, const ull *table, const u *down, 
                 continue;
             if (rem == 2 && (table[s] >> 48) == 0 && q)
                 continue;
+            // When the centres are already staged, keep the parent and
+            // let the matching lookup cover all 21 preserving moves.
+            if (split && rem == 2 && (table[s] >> 48) == 0) {
+                u id = reserve(nh, true);
+                if (id < lim)
+                    hits[id] = z;
+                continue;
+            }
             z.w = s;
             u j = reserve(cnt, true);
             if (j < cap)

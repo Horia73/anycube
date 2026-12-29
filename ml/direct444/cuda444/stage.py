@@ -157,8 +157,18 @@ class Stage:
         self.pairs = cp.empty((1 << 20, 4), U)
 
     def joint(
-        self, state, depth=13, verbose=False, chunk=0, total=1, gpu=False, lower=None
+        self,
+        state,
+        depth=13,
+        verbose=False,
+        chunk=0,
+        total=1,
+        gpu=False,
+        lower=None,
+        split=False,
     ):
+        if split and (depth != 15 or not gpu):
+            raise ValueError("split output requires depth 15 and GPU arrays")
         # For 16 turns, subdivide each first move into 21 ranges over
         # its legal successors. Some ranges may be empty.
         # Each frontier has a fixed capacity. Any excess branches are dropped.
@@ -241,11 +251,18 @@ class Stage:
                 self.hits,
                 self.limit,
                 self.par,
+                int(split),
             )
             n = int(count[0])
             h = int(nh[0])
             w = dst[:n]
             d = i + 1
+            if split:
+                if d >= depth - 1:
+                    # The last depth borrows the hit buffer until the next call.
+                    paths = self.hits[: min(h, self.limit)]
+                    out[d] = paths if d == depth else paths.copy()
+                continue
             if h and d >= (
                 lower if lower is not None else (6 if depth == 13 else depth)
             ):

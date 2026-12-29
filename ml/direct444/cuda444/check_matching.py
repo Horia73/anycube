@@ -1,0 +1,51 @@
+"""Cross-check each level of the matching index against the full sticker model."""
+
+import sys
+
+import numpy as np
+from cube import ALLOWED, INVERSE
+from finish import WINGS
+
+from cuda444.radius import SITES
+from cuda444.twin import G2, gpu
+
+
+def test(engine):
+    c = engine.cube
+    r = engine.twin
+    rng = np.random.default_rng(42)
+    for k in range(8, 14):
+        for _ in range(120):
+            seq = rng.choice(G2, k)
+            seq[-1] = rng.choice(G2[-3:])
+            for i in reversed(range(k - 1)):
+                seq[i] = rng.choice(G2[ALLOWED[G2, seq[i + 1]]])
+            state = c.apply(" ".join(c.names[v] for v in INVERSE[seq[::-1]]))
+            rows, words = r.test(r.prep(gpu(state[None])), max(0, k - 11))
+            assert len(rows) and rows[0].item() == 0
+            for v in words[0].get():
+                if v < 36:
+                    state = state[c.raw[v]]
+            assert np.all(np.ptp(state.reshape(6, 16)[:, [5, 6, 9, 10]], axis=1) == 0)
+            np.testing.assert_array_equal(state[WINGS[:12]], state[WINGS[12:, ::-1]])
+    state = c.apply(" ".join(c.names[i] for i in rng.integers(27, size=100)))
+    groups = engine.stage.joint(state, 15, False, 1, 27, True, split=True)
+    for d, p in groups.items():
+        assert len(p)
+        u = r.collect(state, {d: p[:8000000]})
+        assert u
+        for k, (x, w) in u.items():
+            assert w.shape == (len(x), k)
+            idx = rng.integers(len(w), size=min(1000, len(w)))
+            y = np.broadcast_to(state, (len(idx), 96)).copy()
+            for move in w[idx].get().T:
+                y = np.take_along_axis(y, c.raw[move], axis=1)
+            assert np.all(
+                np.ptp(y.reshape(-1, 6, 16)[:, :, [5, 6, 9, 10]], axis=2) == 0
+            )
+            fixed = y[:, 5::16].argsort(1)[np.arange(len(y))[:, None], y]
+            np.testing.assert_array_equal(fixed[:, SITES], x[idx].get())
+            np.testing.assert_array_equal(
+                fixed[:, WINGS[:12]], fixed[:, WINGS[12:, ::-1]]
+            )
+    print("Matching checks passed", file=sys.stderr, flush=True)
