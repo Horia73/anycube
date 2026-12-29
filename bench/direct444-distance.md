@@ -65,6 +65,9 @@ rounded up and the mean floors are rounded down.
 |---:|---:|---:|---:|---:|---:|
 | 15 | 29 | 0.42% | 5.57% | 37.1997 | 37.42 |
 | 16 | 29 | 0.55% | 7.26% | 36.9568 | 37.31 |
+| 16 | 30 | 0.65% | 8.65% | 36.9065 | 37.23 |
+| 17 | 29 | 0.72% | 9.46% | 36.8978 | 37.19 |
+| 17 | 30 | 0.85% | 11.27% | 36.8781 | 37.11 |
 | 18 | 29 | 0.93% | 12.32% | 36.8668 | 37.07 |
 | 20 | 30 | 1.88% | 24.96% | 36.7301 | 36.80 |
 | 22 | 32 | 4.53% | 60.27% | 36.3483 | 36.50 |
@@ -90,6 +93,17 @@ solution above 37 costs at least one extra turn. To average **under
 [continuation](direct444-late.md) reached 10 out of 100 on the
 random-move benchmark. The population calculation is a guide to which
 restrictions to relax, separate from the benchmark.
+
+The newer continuation also tries 17/29 and 16/30. The 17/30 row
+contains both families and allows extra words outside their union.
+The maximum expected saving below 37 in this larger family is
+0.121847 moves, rounded up. This follows by summing the cumulative
+ceilings through 36. For a solver with a mean no greater than 37,
+the expected excess above 37 can be at most that large. Since every
+longer answer costs at least one move, more than **87.81%** of answers
+would have to be 37 or shorter. In particular a 36.5 mean is impossible
+within these cutoffs on uniform positions. This conclusion leaves
+open the unrestricted case and the behaviour of any particular sample.
 
 ## A model of typical distances, with a sanity check
 
