@@ -66,3 +66,35 @@ positions while preserving both types of turn at every depth. Each training
 target is an inverse move and a walk length. The length is an upper bound
 on distance. Compare `--model varied/weights.npz` with `--model wide.npz` on
 the same held-out inputs and record all failures.
+
+## Timed comparison on 100 long scrambles
+
+Both versions ran on a single H200, one request at a time. We used the
+[matching benchmark inputs](../../bench/direct444-matching.md) in the same
+order for the two separate runs. Each input has 100 turns. We used
+`--first-width 65536 --width 131072 --seconds 3.68 --check`. The two
+runs used 11.03 and 9.38 seconds of setup and checks after imports.
+The independent Rust verifier and full sticker replay accepted all 200
+answers. All 200 warm requests finished in under four seconds.
+
+| Checkpoint | Mean OBTM | Range | Mean s | p95 s | Max s |
+|---|---:|---:|---:|---:|---:|
+| [Wide](../../bench/direct444-unrestricted.tsv) | 48.62 | 44–55 | 3.697 | 3.718 | 3.721 |
+| [Varied](../../bench/direct444-varied.tsv) | 48.34 | 42–53 | 3.702 | 3.721 | 3.723 |
+
+Maxima are rounded up to milliseconds. The new checkpoint used 335,544,320
+training examples on an A100 PCIe. The spot rental was interrupted after
+the save at step 20,480 of the 24,576-step schedule above. We used that
+checkpoint, with the original learning rate schedule intact.
+
+Varied found shorter answers 39 times, tied 29 times and lost 32 times.
+The mean saving of 0.28 has a paired 95% bootstrap interval of −0.17 to
+0.72 moves, using 10,000 resamples of the positions with NumPy seed 42.
+The experiment does not establish a reliable improvement. Neither run
+reached 38 moves on any input.
+
+For Varied, 80 words end with a wide turn. The average solution takes
+47.86 turns through the last wide turn and 0.48 more afterwards.
+In comparison the four-GPU search with learned priorities takes 25.24
+and 13.20 turns respectively on these inputs. These are counts from
+the returned words. They do not measure where an algorithm switches stages.
