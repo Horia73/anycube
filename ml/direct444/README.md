@@ -27,6 +27,9 @@ The [longer search](../../bench/direct444-late.md) accepts an existing
 answer and tests new late wide turns. The [distance study](../../bench/direct444-distance.md)
 bounds the distribution on uniform positions and measures the effect of
 restricting the last wide turn.
+The [quarter-turn comparison](../../bench/direct444-quarter.md) revisits
+the short pairing paths, tests wider cutoffs and checks local shortcuts
+in the returned words.
 The [Metal benchmark](../../bench/direct444-metal.md) runs a smaller
 search alongside native normal mode on a 16 GiB M1 Pro.
 
@@ -214,6 +217,32 @@ moves before replaying all 96 stickers on selected candidates.
 With an existing verified word, this explores only the requested
 cutoff and keeps the shorter result. Without one it also runs the
 initial ranked search. This is a timed sample of the search space.
+
+For a single request that combines these searches, run the following
+command in a solver directory containing the geometry and both checkpoints.
+
+```sh
+python -u continuation.py --devices 4 --probe14
+```
+
+Enter one scramble per line, optionally followed by a tab and a known
+solution. The driver accepts the same file format with `--inputs`.
+Without a seed, it starts with one search on the ranked workers.
+The [benchmark](../../bench/direct444-quarter.md#reproduction) uses
+existing words to reproduce the continuation separately.
+
+The early branch uses `--quarter 15` to revisit reductions through
+move 26, including the shorter indexed paths. The other branch uses
+`--quarter 16 --pair29` and conditionally tries `--quarter 17`.
+On answers still above 38, the optional `--probe14` and `--probe30`
+branches run independently from the same seed. The former adds one
+preserving move to prefixes staged at 14 and scans reductions at 29.
+The latter accepts reductions at 30 following a wide quarter turn at 16.
+Use `--quarter 14` or `--only30` respectively in `cuda444.parallel`
+for either single pass. We omit the 30-turn probe above because it
+added no shorter words on the 100-case evaluation.
+Every pass needs all workers in matching mode
+with learned rankings and a time allowance of at least four seconds.
 
 After staging opposite centre colours the matching search retains the
 two locations of each of the 12 types of wing. It allows all 18 outer turns
