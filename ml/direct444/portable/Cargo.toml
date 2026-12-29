@@ -1,0 +1,20 @@
+[package]
+name = "cube444"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[dependencies]
+anycube = { path = "../../..", default-features = false, features = ["tail8"] }
+rayon = "1"
+serde_json = "1"
+matrixmultiply = "0.3.10"
+
+[profile.release]
+codegen-units = 1
+lto = "thin"
+
+[features]
+generic-cpu = []
