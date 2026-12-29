@@ -5,6 +5,7 @@ using b = unsigned char;
 #define K extern "C" __global__ void
 #define ID (blockIdx.x * blockDim.x + threadIdx.x)
 #define MASK ((1u << 30) - 1)
+#define SHORT_MASK ((1u << 26) - 1)
 #define LABEL ((1ull << 35) - 1)
 #define CAP (1u << 22)
 D u coord(u a, u c, u d) {
@@ -47,7 +48,7 @@ D ul hash(const b *p, const b *q, const ul *r, u c) {
 }
 D bool ordered(u a, u c) { return a / 3 % 3 != c / 3 % 3 || a / 3 < c / 3; }
 K build(u n, u m, u first, u depth, const b *steps, const b *pw, const b *end, const u *info,
-        const b *rw, const u *core, const ul *r, u *heads, ul *data, u *chain, ul *filter,
+        const b *rw, const u *core, const ul *r, u *heads, u *shorter, u five, ul *data, u *chain, ul *filter,
         u *count, u *seen, b *layers) {
     u i = ID;
     if (i >= n * m)
@@ -78,7 +79,8 @@ K build(u n, u m, u first, u depth, const b *steps, const b *pw, const b *end, c
         if (idx >= 830000000u)
             return;
         data[idx] = (h & ~LABEL) | ((ul)j * n + a);
-        chain[idx] = atomicExch(heads + ((u)h & MASK), idx);
+        u *slot = j < five ? shorter + ((u)h & SHORT_MASK) : heads + ((u)h & MASK);
+        chain[idx] = atomicExch(slot, idx);
     }
 }
 K grow(u n, const b *layers, const u *offset, const b *moves, const u *centers, const ul *r,
@@ -112,8 +114,8 @@ K prepare(u n, const b *full, const b *site, const b *edge, const b *ep, const b
     center[i] = coord(rank[x & 255], rank[(x >> 8) & 255], rank[x >> 16]);
 }
 D void answer(u id, u k, u meta, ul h, const u *heads, const ul *data, const u *chain,
-              u *count, uint4 *out, u exact) {
-    u slot = heads[h & MASK];
+              u *count, uint4 *out, u exact, u mask = MASK) {
+    u slot = heads[h & mask];
     for (u probes = 0; slot != ~0u && probes < 64; probes++) {
         ul v = data[slot];
         u next = chain[slot];
@@ -126,7 +128,7 @@ D void answer(u id, u k, u meta, ul h, const u *heads, const ul *data, const u *
     }
 }
 K probe(u n, u m, u start, u width, const b *pairs, const u *center, const u *routes,
-        const b *sites, const ul *r, const ul *ten, const ul *filter, const u *heads,
+        const b *sites, const ul *r, const ul *ten, const ul *filter, const u *heads, const u *shorter,
         const ul *data, const u *chain, u *count, uint4 *out, uint2 *need) {
     u i = ID;
     if (i >= n * m)
@@ -134,8 +136,10 @@ K probe(u n, u m, u start, u width, const b *pairs, const u *center, const u *ro
     u j = i / m, k = i % m + start;
     u route = routes[center[j] * width + k];
     ul h = hash(sites + (k * 48 + route % 48) * 32, pairs + j * 32, r, route / 48);
-    if (k == 0)
+    if (k == 0) {
+        answer(j, k, route % 48, h, shorter, data, chain, count, out, 0, SHORT_MASK);
         answer(j, k, route % 48, h, heads, data, chain, count, out, 0);
+    }
     ul mask = bits(h);
     if (!k && (ten[(h >> 32) & MASK] & mask) == mask) {
         u z = atomicAdd(count + 1, 1);

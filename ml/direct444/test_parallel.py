@@ -102,3 +102,14 @@ class ParallelTest(unittest.TestCase):
         for seconds, quarter in [(None, 18), (10, 15), (10, 26)]:
             with self.assertRaises(ValueError):
                 self.solver.solve("R", seconds, quarter=quarter)
+
+    def test_long_pairing_needs_sixteen(self):
+        self.solver.late_ready = True
+        for seconds, quarter in [(None, 16), (10, 17)]:
+            with self.assertRaises(ValueError):
+                self.solver.solve("R", seconds, quarter=quarter, pair29=True)
+        for port in self.workers:
+            port.send((1, "R'", {}))
+        self.solver.solve("R", 10, "R R R", pair29=True)
+        for port in self.workers:
+            self.assertEqual(port.recv()[2:], ("R", 10, "R R R", 16, True))

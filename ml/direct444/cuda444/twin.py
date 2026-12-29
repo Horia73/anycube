@@ -91,6 +91,7 @@ class Twin:
         self.r = gpu(r, np.uint64)
         self.compact = gpu(R)
         self.forward(canon, amin, 3 if ranking is not None else 2)
+        self.shorter = cp.full(1 << 26, U(0xFFFFFFFF), dtype=U)
         self.nine = cp.full(1 << 30, U(0xFFFFFFFF), dtype=U)
         self.data = cp.empty(830000000, cp.uint64)
         self.chain = cp.empty(830000000, U)
@@ -144,7 +145,13 @@ class Twin:
         left = padded(a[:5])
         right = padded([a[0]] + [w[w[:, -1] >= 18] for w in a[1:]])
         self.nl = len(left)
-        self.five_start = len(right) - int(np.count_nonzero(a[5][:, -1] >= 18))
+        # The nine-turn paths have their own heads for exact lookups.
+        # Shorter layers share another table. Prepend the shortest last
+        # so they stay near the front even on popular keys.
+        self.right_offsets = np.searchsorted(
+            (right != 27).sum(1), np.arange(7)
+        ).tolist()
+        self.five_start = self.right_offsets[5]
         self.left = gpu(np.where(left == 27, 36, left))
         self.right = gpu(np.where(right == 27, 36, right))
         rc, rw = products(right, self.ct, self.wp)
@@ -180,8 +187,16 @@ class Twin:
         tags = gpu(last + 32 * ((p != 27).sum(1) < 4))
         w = cp.ascontiguousarray(cp.pad(w, ((0, 0), (0, 8))))
         block = (1 << 30) // n
-        for j in range(0 if depth == 9 else self.five_start, len(info), block):
-            m = min(block, len(info) - j)
+        layers = range(5, -1, -1) if depth == 9 else (5,)
+        batches = (
+            (j, self.right_offsets[level + 1])
+            for level in layers
+            for j in range(
+                self.right_offsets[level], self.right_offsets[level + 1], block
+            )
+        )
+        for j, stop in batches:
+            m = min(block, stop - j)
             self.count[1] = 0
             run(
                 self.mod,
@@ -199,6 +214,8 @@ class Twin:
                 self.core,
                 self.r,
                 self.nine,
+                self.shorter,
+                self.five_start,
                 self.data,
                 self.chain,
                 self.ten,
@@ -267,6 +284,7 @@ class Twin:
             self.ten,
             self.eleven,
             self.nine,
+            self.shorter,
             self.data,
             self.chain,
             self.count,

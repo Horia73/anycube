@@ -94,3 +94,23 @@ class LateTest(unittest.TestCase):
         for args in [(1, 1, 17), (0, 1, 16), (0, 1, 26)]:
             with self.assertRaises(ValueError):
                 next(extended_partitions(*args))
+
+    def test_compact_permutations(self):
+        # The fast path uses one position per wing. Its sticker order
+        # must agree with the full physical move on every generator.
+        cube = Cube(GEOMETRY)
+        site = np.zeros(96, int)
+        site[WINGS.T] = np.arange(24)
+        w = site[cube.raw[:27, WINGS[:, 0]]]
+        np.testing.assert_array_equal(WINGS[w], cube.raw[:27, WINGS])
+        # Regroup the two six-move words and the final four as in compact16.
+        a = np.random.default_rng(8553).integers(27, size=(1000, 16))
+        x = a[:, :6] @ (27 ** np.arange(5, -1, -1))
+        y = a[:, 6:12] @ (27 ** np.arange(5, -1, -1))
+        np.testing.assert_array_equal(x // 729, a[:, :4] @ (27 ** np.arange(3, -1, -1)))
+        np.testing.assert_array_equal(
+            (x % 729) * 729 + y // 531441, a[:, 4:8] @ (27 ** np.arange(3, -1, -1))
+        )
+        np.testing.assert_array_equal(
+            y % 531441, a[:, 8:12] @ (27 ** np.arange(3, -1, -1))
+        )

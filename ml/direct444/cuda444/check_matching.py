@@ -6,6 +6,7 @@ import numpy as np
 from cube import ALLOWED, INVERSE
 from finish import WINGS
 
+from cuda444.late import extended_partitions
 from cuda444.radius import SITES
 from cuda444.stage import CT, decode
 from cuda444.twin import G2, gpu
@@ -77,6 +78,26 @@ def test(engine):
             np.testing.assert_array_equal(
                 v.reshape(len(v), -1)[:, :24].get(), w.reshape(len(w), -1)[:, :24].get()
             )
+        # A constructed position with a late quarter at 25, followed by
+        # six to ten pairing moves and the remaining outer turns. Exercise the same
+        # compact screening and reconstruction used by the timed search.
+        lead, _ = next(extended_partitions(0, 1, 25))
+        labels = " ".join(c.names[m] for m in (*lead, *a[0]))
+        for tail in (
+            "U R2 F Uw2 B2 Fw2 U D2 F L2 R F2 U",
+            "U R2 F Uw2 L2 Fw2 U D2 F L2 R F2 U",
+            "U R2 F Uw2 L2 Fw2 B Rw2 F L2 R F2 U",
+            "D2 F B2 Uw2 B Fw2 U F2 D Rw2 L B U",
+        ):
+            known = labels + " " + tail
+            turns = [c.names.index(m) for m in known.split()]
+            synthetic = c.apply(" ".join(c.names[m] for m in INVERSE[turns[::-1]]))
+            c.verify(synthetic, known)
+            start = c.apply(" ".join(c.names[m] for m in lead), synthetic)
+            candidates = r.collect(start, {16: sample[:1]}, cutoff=10, compact=True)
+            suffix = engine.improve(start, candidates, None, 29, float("inf"))
+            assert suffix and len(suffix.split()) <= 29
+            c.verify(synthetic, " ".join(c.names[m] for m in lead) + " " + suffix)
         groups.update(late)
     for d, p in groups.items():
         assert len(p)

@@ -136,7 +136,18 @@ class MatchWorker(Worker):
             "counts": {k: len(x) for k, (x, _) in u.items()},
         }
 
-    def deepen(self, s, index, n, start, emit, seconds, incumbent=None, quarter=16):
+    def deepen(
+        self,
+        s,
+        index,
+        n,
+        start,
+        emit,
+        seconds,
+        incumbent=None,
+        quarter=16,
+        pair29=False,
+    ):
         """Keep a verified answer while scanning new late quarter turns."""
         if not self.ranked:
             raise ValueError("late search needs a ranking")
@@ -149,6 +160,9 @@ class MatchWorker(Worker):
         best = row["solution"]
         row["before_late"] = None if best is None else len(best.split())
         deadline = start + seconds - 0.65
+        # For a long seed, a 39-turn improvement is also valuable.
+        # The worker lowers this bound immediately after every success.
+        target = 39 if incumbent and len(incumbent.split()) > 39 else 38
         counts = {}
         visited = []
         stage = match = 0.0
@@ -157,6 +171,23 @@ class MatchWorker(Worker):
             if quarter == 16
             else extended_partitions(index, n, quarter)
         )
+
+        def record(word, name, job):
+            nonlocal best
+            self.cube.verify(state, word)
+            best = word
+            if emit:
+                emit(best)
+            row["steps"].append(
+                [name, len(best.split()), round(sync() - start, 4), job]
+            )
+
+        def scan_long(x, paths, deadline):
+            counts[29] = counts.get(29, 0) + len(x)
+            improved = self.improve(state, {29: (x, paths)}, best, target, deadline)
+            if improved != best:
+                record(improved, "16+13", visited[-1])
+
         staged = 0
         for front, part in jobs:
             t0 = sync()
@@ -173,9 +204,10 @@ class MatchWorker(Worker):
                 position,
                 groups,
                 deadline,
-                through=28 if quarter <= 17 else 27,
+                through=29 if pair29 else 28 if quarter <= 17 else 27,
+                scan_long=scan_long if pair29 else None,
                 cutoff=10,
-                compact=bool(front),
+                compact=bool(front) or pair29,
             )
             match += sync() - t1
             del groups
@@ -183,22 +215,13 @@ class MatchWorker(Worker):
                 for k, (x, _) in u.items():
                     length = k + len(front)
                     counts[length] = counts.get(length, 0) + len(x)
-                bound = min(38, len(best.split()) - 1) if best is not None else 38
+                bound = (
+                    min(target, len(best.split()) - 1) if best is not None else target
+                )
                 suffix = self.improve(position, u, None, bound - len(front), deadline)
                 if suffix is not None:
                     word = (prefix + " " + suffix).strip()
-                    self.cube.verify(state, word)
-                    best = word
-                    if emit:
-                        emit(best)
-                    row["steps"].append(
-                        [
-                            f"late{quarter}",
-                            len(best.split()),
-                            round(sync() - start, 4),
-                            part,
-                        ]
-                    )
+                    record(word, f"late{quarter}", visited[-1])
             del u
         return dict(
             row,
@@ -206,6 +229,7 @@ class MatchWorker(Worker):
             moves=None if best is None else len(best.split()),
             late_parts=visited,
             quarter=quarter,
+            pair29=pair29,
             staged=staged,
             late_stage=round(stage, 5),
             late_match=round(match, 5),

@@ -129,7 +129,9 @@ class Solver:
                 p.terminate()
                 p.join()
 
-    def solve(self, s, seconds=None, incumbent=None, quarter=16):
+    def solve(self, s, seconds=None, incumbent=None, quarter=16, pair29=False):
+        if pair29 and (quarter != 16 or seconds is None):
+            raise ValueError("pair29 requires late search with quarter 16")
         if quarter != 16 and (seconds is None or not 17 <= quarter <= 25):
             raise ValueError("extended quarter turns require late search at 17 to 25")
         if seconds is not None and (
@@ -147,7 +149,9 @@ class Solver:
         if best is not None:
             self.cube.verify(state, best)
         extra = () if seconds is None else (seconds, incumbent)
-        if quarter != 16:
+        if pair29:
+            extra = (seconds, incumbent, quarter, True)
+        elif quarter != 16:
             extra = (seconds, incumbent, quarter)
         for port in self.ports:
             port.send((self.seq, start, s, *extra))
@@ -211,7 +215,14 @@ def main():
         choices=range(16, 26),
         help="position of the last wide quarter turn in the late search",
     )
+    p.add_argument(
+        "--pair29",
+        action="store_true",
+        help="also scan 29-turn reductions for quarter 16",
+    )
     args = p.parse_args()
+    if args.pair29 and (args.quarter != 16 or args.late_seconds is None):
+        p.error("--pair29 requires --late-seconds and --quarter 16")
     if args.quarter != 16 and args.late_seconds is None:
         p.error("--quarter requires --late-seconds")
     if args.late_seconds is not None and (
@@ -246,7 +257,9 @@ def main():
                         flush=True,
                     )
                     continue
-                row = engine.solve(s, args.late_seconds, incumbent, args.quarter)
+                row = engine.solve(
+                    s, args.late_seconds, incumbent, args.quarter, args.pair29
+                )
                 if incumbent is not None:
                     row["initial_moves"] = len(incumbent.split())
                 print(json.dumps(dict(case=i, scramble=s, **row)), file=f, flush=True)
