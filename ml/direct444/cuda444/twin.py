@@ -453,7 +453,14 @@ class Twin:
         return (q[:size], c[:size]), rows[:size]
 
     def collect(
-        self, state, groups, deadline=float("inf"), first=0, through=27, cutoff=256
+        self,
+        state,
+        groups,
+        deadline=float("inf"),
+        first=0,
+        through=27,
+        cutoff=256,
+        scan_long=None,
     ):
         out = []
         population = 0
@@ -466,6 +473,9 @@ class Twin:
                 last = min(len(self.fdepths) - 2, through - d - 11)
                 chosen, keep = ctx, None
                 for level in range(first, last + 1):
+                    stream = d + level + 11 == 29
+                    if stream and (scan_long is None or cutoff == 256):
+                        break
                     if sync() >= deadline:
                         break
                     # Reserve the fourteen-turn lookahead for a small
@@ -478,6 +488,9 @@ class Twin:
                         if d + level + 11 == 28:
                             chosen, idx = self.select(chosen, 2, max(1, cutoff // 9))
                             keep = idx if keep is None else keep[idx]
+                        if stream:
+                            chosen, idx = self.select(chosen, 2, 1)
+                            keep = keep[idx]
                     width = self.fdepths[level + 1] - self.fdepths[level]
                     block = min(6000000, (1 << 29) // int(width))
                     for i in range(0, len(chosen[0]), block):
@@ -490,7 +503,11 @@ class Twin:
                             part = self.finish(d, a[i:], full[i:], rows, w)
                         else:
                             part = self.finish(d, a, full, keep[i:][rows], w)
-                        if part:
+                        if part and stream:
+                            # Only this fixed-length probe can return a prefix of
+                            # length 29. Scan it before reusing the GPU buffers.
+                            scan_long(part[2], part[3][:, :29], deadline)
+                        elif part:
                             out.append(part)
                             population += len(part[0])
                 del a, full, ctx, chosen, keep

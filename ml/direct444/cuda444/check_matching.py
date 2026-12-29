@@ -59,13 +59,23 @@ def test(engine):
     groups = engine.stage.joint(state, 15, False, 1, 27, True, split=True)
     for d, p in groups.items():
         assert len(p)
+        long_paths = []
+
+        def store_sample(x, w, deadline, samples=long_paths):
+            if not samples:
+                samples.append((x[:1024].copy(), w[:1024].copy()))
+
         u = r.collect(
             state,
             {d: p[:8000000]},
-            through=28 if engine.ranked else 27,
+            through=29 if engine.ranked else 27,
+            scan_long=store_sample,
             cutoff=32 if engine.ranked else 256,
         )
         assert u
+        if engine.ranked and d == 15:
+            assert long_paths
+            u[29] = long_paths[0]
         for k, (x, w) in u.items():
             assert w.shape == (len(x), k)
             idx = rng.integers(len(w), size=min(1000, len(w)))

@@ -47,6 +47,21 @@ class MatchWorker(Worker):
                 ]
             )
 
+        streamed = 0
+
+        def scan_long(x, paths, deadline):
+            nonlocal best, streamed
+            if best is not None and len(best.split()) <= 38:
+                return
+            streamed += len(x)
+            improved = self.improve(state, {29: (x, paths)}, best, 38, deadline)
+            if improved != best:
+                best = improved
+                record("29+9")
+
+        # With enough devices, spend spare capacity on the longest
+        # candidate paths. Stream these directly into the 9-turn table.
+        extended = self.ranked and n >= 4
         jobs = range(index, 27, n)
         for i, j in enumerate(jobs):
             t0 = sync()
@@ -67,11 +82,15 @@ class MatchWorker(Worker):
             # Spend more time per path as the number of unvisited
             # partitions falls. Keep the unfiltered 14+11 and 14+12 paths.
             cutoff = max(10, min(56, int(quota * 65))) if self.ranked else 256
+            extend = (
+                extended and quota >= 0.47 and (best is None or len(best.split()) > 38)
+            )
             v = self.twin.collect(
                 state,
                 groups,
                 deadline,
-                through=28 if self.ranked else 27,
+                through=29 if extend else 28 if self.ranked else 27,
+                scan_long=scan_long if extend else None,
                 cutoff=cutoff,
             )
             for k, pair in v.items():
@@ -112,5 +131,6 @@ class MatchWorker(Worker):
             "prep": round(prep, 5),
             "steps": steps,
             "used": used,
+            "streamed": streamed,
             "counts": {k: len(x) for k, (x, _) in u.items()},
         }
