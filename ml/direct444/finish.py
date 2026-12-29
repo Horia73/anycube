@@ -287,9 +287,18 @@ class Beam:
                 with torch.autocast(
                     device_type=b.device, dtype=torch.bfloat16, enabled=self.amp
                 ):
-                    outputs = [self.net(part) for part in x.split(32768)]
-                value = torch.cat([v for v, _ in outputs])
-                logp = torch.cat([p[:, :18] for _, p in outputs]).log_softmax(1)
+                    # On Apple silicon the model can run on Metal while
+                    # the integer path index and beam remain on the CPU.
+                    outputs = [
+                        self.net(part.to(self.net.eye.device))
+                        for part in x.split(32768)
+                    ]
+                value = torch.cat([v for v, _ in outputs]).to(x.device)
+                logp = (
+                    torch.cat([p[:, :18] for _, p in outputs])
+                    .to(x.device)
+                    .log_softmax(1)
+                )
                 if before:
                     logp[:before].masked_fill_(~b.allowed[links[-1] % 18], -torch.inf)
                 penalties = history * costs[:, None] - logp

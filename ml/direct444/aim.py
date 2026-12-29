@@ -14,13 +14,19 @@ from learn import Net
 
 
 def generate(
-    state: np.ndarray, generator: Path, through: int, millions: int
+    state: np.ndarray,
+    generator: Path,
+    through: int,
+    millions: int,
+    *,
+    timeout: float | None = None,
 ) -> Pool | None:
     with tempfile.TemporaryDirectory() as tmp:
         facelets = "".join("URFDLB"[i] for i in state)
         subprocess.run(
             [generator, tmp, str(through), str(millions)],
             input=facelets + "\n",
+            timeout=timeout,
             check=True,
             text=True,
         )

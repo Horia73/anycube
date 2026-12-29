@@ -27,6 +27,8 @@ The [longer search](../../bench/direct444-late.md) accepts an existing
 answer and tests new late wide turns. The [distance study](../../bench/direct444-distance.md)
 bounds the distribution on uniform positions and measures the effect of
 restricting the last wide turn.
+The [Metal benchmark](../../bench/direct444-metal.md) runs a smaller
+search alongside native normal mode on a 16 GiB M1 Pro.
 
 ## Reproduce the input bundle
 
