@@ -60,3 +60,33 @@ class ParallelTest(unittest.TestCase):
             port.send((2, "", {}))
         self.assertIsNone(self.solver.solve("R")["moves"])
         self.assertEqual(self.solver.solve("")["moves"], 0)
+
+    def test_seed_validation_and_late_dispatch(self):
+        self.solver.late_ready = True
+        with self.assertRaises(ValueError):
+            self.solver.solve("R", 10, "U")
+        with self.assertRaises(ValueError):
+            self.solver.solve("R", float("inf"))
+        for port in self.workers:
+            self.assertFalse(port.poll())
+        tag = self.solver.seq + 1
+        self.workers[0].send((tag, None, {}))
+        self.workers[1].send((tag, "R'", {}))
+        row = self.solver.solve("R", 10, "R R R")
+        self.assertEqual(row["moves"], 1)
+        for port in self.workers:
+            self.assertEqual(port.recv()[2:], ("R", 10, "R R R"))
+
+    def test_seed_survives_timeout(self):
+        self.solver.late_ready = True
+        with patch("cuda444.parallel.time.perf_counter", side_effect=[0, 11, 11]):
+            row = self.solver.solve("R", 10, "R'")
+        self.assertEqual(row["solution"], "R'")
+        self.assertEqual(row["workers"], [None, None])
+
+    def test_no_seed_in_fast_mode(self):
+        with self.assertRaises(ValueError):
+            self.solver.solve("R", incumbent="R'")
+        self.solver.late_ready = False
+        with self.assertRaises(ValueError):
+            self.solver.solve("R", 9)

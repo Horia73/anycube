@@ -7,6 +7,7 @@ from finish import Beam
 from learn import Net
 
 from cuda444.fast import Probe, Worker
+from cuda444.late import late_partitions
 from cuda444.radius import Radius
 from cuda444.stage import Stage, sync
 from cuda444.twin import Twin
@@ -134,3 +135,54 @@ class MatchWorker(Worker):
             "streamed": streamed,
             "counts": {k: len(x) for k, (x, _) in u.items()},
         }
+
+    def deepen(self, s, index, n, start, emit, seconds, incumbent=None):
+        """Keep a verified answer while scanning new 16-turn prefixes."""
+        if not self.ranked:
+            raise ValueError("late search needs a ranking")
+        state = self.cube.apply(s)
+        if incumbent is None:
+            row = self.shard(s, index, n, start, emit)
+        else:
+            self.cube.verify(state, incumbent)
+            row = {"solution": incumbent, "steps": [], "used": []}
+        best = row["solution"]
+        row["before_late"] = None if best is None else len(best.split())
+        deadline = start + seconds - 0.65
+        counts = {}
+        visited = []
+        stage = match = 0.0
+        for part in late_partitions(index, n):
+            t0 = sync()
+            if t0 >= deadline - 0.10 or (best is not None and not best):
+                break
+            groups = self.stage.joint(state, 16, False, part, 567, True, split=True)
+            visited.append(part)
+            stage += sync() - t0
+            t1 = sync()
+            u = self.twin.collect(state, groups, deadline, through=28, cutoff=10)
+            match += sync() - t1
+            del groups
+            if u:
+                for k, (x, _) in u.items():
+                    counts[k] = counts.get(k, 0) + len(x)
+                word = self.improve(state, u, best, 38, deadline)
+                if word != best:
+                    self.cube.verify(state, word)
+                    best = word
+                    if emit:
+                        emit(best)
+                    row["steps"].append(
+                        ["late16", len(best.split()), round(sync() - start, 4), part]
+                    )
+            del u
+        return dict(
+            row,
+            solution=best,
+            moves=None if best is None else len(best.split()),
+            late_parts=visited,
+            late_stage=round(stage, 5),
+            late_match=round(match, 5),
+            late_counts=counts,
+            seconds=round(sync() - start, 6),
+        )

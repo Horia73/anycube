@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import math
 import sys
 import time
 from contextlib import nullcontext
@@ -53,7 +54,7 @@ def worker(port, geometry, model, device, total, warm, check, count, ranking):
         message = port.recv()
         if message is None:
             break
-        q, start, s = message
+        q, start, s, *extra = message
         sent = None
 
         def emit(word, q=q):
@@ -62,7 +63,10 @@ def worker(port, geometry, model, device, total, warm, check, count, ranking):
                 port.send((q, word, None))
                 sent = word
 
-        row = engine.shard(s, rank, size, start, emit)
+        if extra:
+            row = engine.deepen(s, rank, size, start, emit, *extra)
+        else:
+            row = engine.shard(s, rank, size, start, emit)
         row["search"] = "matching" if matching else "split"
         port.send((q, row.pop("solution"), row))
 
@@ -74,6 +78,7 @@ class Solver:
         allocation(0, devices, matching)
         if ranking is not None and not matching:
             raise ValueError("ranking requires at least one matching GPU")
+        self.late_ready = matching == devices and ranking is not None
         self.cube = Cube(geometry)
         warm = " ".join(
             self.cube.names[i]
@@ -124,19 +129,28 @@ class Solver:
                 p.terminate()
                 p.join()
 
-    def solve(self, s):
+    def solve(self, s, seconds=None, incumbent=None):
+        if seconds is not None and (
+            not self.late_ready or not math.isfinite(seconds) or seconds < 4
+        ):
+            raise ValueError("late search requires all ranked workers and at least 4 s")
+        if incumbent is not None and seconds is None:
+            raise ValueError("an initial word requires late search")
         start = time.perf_counter()
         state = self.cube.apply(s)
         self.seq += 1
         pending = set(self.ports)
         rows = [None] * len(pending)
-        best = None
+        best = incumbent
+        if best is not None:
+            self.cube.verify(state, best)
+        extra = () if seconds is None else (seconds, incumbent)
         for port in self.ports:
-            port.send((self.seq, start, s))
+            port.send((self.seq, start, s, *extra))
         # A device may still be processing a previous request. Replies are
         # tagged, and the parent can return an earlier verified incumbent.
         while pending:
-            left = start + 3.78 - time.perf_counter()
+            left = start + (seconds or 3.78) - time.perf_counter()
             if left <= 0:
                 break
             ready = wait(pending, timeout=left)
@@ -181,7 +195,19 @@ def main():
         help="use the full wing matching index on the first N GPUs (H200)",
     )
     p.add_argument("--ranking", type=Path, help="learned wing pairing priorities (npz)")
+    p.add_argument(
+        "--late-seconds",
+        type=float,
+        help="total seconds, including the late quarter-turn search",
+    )
     args = p.parse_args()
+    if args.late_seconds is not None and (
+        not math.isfinite(args.late_seconds)
+        or args.late_seconds < 4
+        or args.matching != args.devices
+        or not args.ranking
+    ):
+        p.error("--late-seconds needs at least 4 s, all matching GPUs, and --ranking")
     t = time.perf_counter()
     engine = Solver(
         args.geometry, args.model, args.devices, args.check, args.matching, args.ranking
@@ -194,7 +220,12 @@ def main():
         writer = nullcontext(sys.stdout) if str(args.out) == "-" else args.out.open("x")
         with reader as lines, writer as f:
             for i, line in enumerate(lines):
-                s = line.strip()
+                incumbent = None
+                if args.late_seconds is not None and "\t" in line:
+                    raw, word = line.rstrip("\r\n").split("\t", 1)
+                    s, incumbent = raw.strip(), word.strip()
+                else:
+                    s = line.strip()
                 if any(move not in engine.cube.names for move in s.split()):
                     print(
                         json.dumps({"case": i, "error": "unknown turn"}),
@@ -202,7 +233,9 @@ def main():
                         flush=True,
                     )
                     continue
-                row = engine.solve(s)
+                row = engine.solve(s, args.late_seconds, incumbent)
+                if incumbent is not None:
+                    row["initial_moves"] = len(incumbent.split())
                 print(json.dumps(dict(case=i, scramble=s, **row)), file=f, flush=True)
                 print(i, row["moves"], row["seconds"], file=sys.stderr, flush=True)
     finally:
