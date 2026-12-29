@@ -1,0 +1,29 @@
+Cube444 • Solver 4×4×4 offline
+
+Dezarhivează tot folderul și păstrează executabilele lângă models.
+Pe Windows x64 pornește Windows.cmd. Pe macOS pornește Mac.command.
+Pe Linux x64 sau ARM64 rulează sh Linux.sh din folderul dezarhivat.
+
+Introdu o amestecare pe linie și apasă Enter. Poți încerca
+Uw R F2 Rw U2 B' Dw R'
+Programul verifică fiecare soluție pe cub. Pentru a închide, scrie quit.
+
+Arhiva completă include tables și pornește modul hibrid. Acesta dă cele
+mai scurte soluții dintre variantele testate pe amestecări lungi. La prima
+utilizare creează un mic fișier local. Lasă procesul deschis între cereri.
+
+Arhiva mică pornește căutarea directă cu rețeaua de 54.112.284 parametri.
+Poate dura mai mult și poate rata soluții. În arhiva completă poți porni
+același mod din terminal cu opțiunea --direct. Executabilul pornit fără
+această opțiune folosește hibridul și generează tabelele dacă lipsesc.
+Generarea de la zero poate dura mult și necesită circa 5 GB pe disc.
+
+Executabilele folosesc CPU. Ambele rețele sunt incluse la precizie FP32.
+Nu ai nevoie de Python, de un cont, de acces la internet sau de CUDA.
+Viteza depinde de procesor, de RAM și de celelalte aplicații deschise.
+
+Pentru integrare, transmite amestecări sau șiruri de 96 de stickere pe stdin.
+Ordinea fețelor este URFDLB, fiecare citită pe rânduri. Pentru stdin dintr-un
+fișier sau un proces, răspunsul este JSON pe o singură linie. --help afișează
+opțiunile. Soluția goală indică un cub rezolvat. null înseamnă că o încercare
+directă a eșuat. Metrica OBTM numără o rotire lată sau dublă ca o mutare.
