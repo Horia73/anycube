@@ -11,23 +11,53 @@ import numpy as np
 import torch
 from aim import generate
 from cube import Cube
-from finish import Ball, Beam
+from finish import Ball, Beam, Pool
 from learn import Net
 
 
 class MacSolver:
     """Keep weights and a small outer-turn index loaded across requests."""
 
-    def __init__(self, geometry, model, anycube, generator, *, width=8192, radius=6):
+    def __init__(
+        self,
+        geometry,
+        model,
+        anycube,
+        generator,
+        *,
+        width=8192,
+        radius=6,
+        retry_layers=False,
+    ):
         self.cube = Cube(geometry)
         self.anycube = anycube
         self.generator = generator
         if width < 1:
             raise ValueError("the beam width must be positive")
         self.width = width
+        self.retry_layers = retry_layers
         self.beam = Beam(
             Ball(self.cube, radius, "cpu"), Net.load(model, "mps", self.cube)
         )
+
+    def retry(self, state, pool, best, deadline):
+        """Give each reduction length its own beam while there is time."""
+        for depth in range(pool.last, pool.first - 1, -1):
+            lo, hi = pool.ends[depth : depth + 2]
+            if hi <= lo:
+                continue
+            part = Pool.from_rows(state, pool.rows[lo:hi])
+            for reverse in (True, False):
+                limit = min(40, len(best.split()) - 1) if best is not None else 40
+                if time.perf_counter() >= deadline or limit < 0:
+                    return best
+                word = self.beam.solve(
+                    part, self.width, reverse, limit, deadline=deadline
+                )
+                if word is not None:
+                    self.cube.verify(state, word)
+                    best = word
+        return best
 
     def solve(self, scramble):
         started = time.perf_counter()
@@ -71,6 +101,8 @@ class MacSolver:
                         if word is not None:
                             self.cube.verify(state, word)
                             candidate = word
+                    if self.retry_layers:
+                        candidate = self.retry(state, pool, candidate, started + 3.45)
                 searched = time.perf_counter()
                 try:
                     result = native.communicate(
@@ -113,6 +145,11 @@ def main():
     )
     parser.add_argument("--width", type=int, default=8192)
     parser.add_argument("--radius", type=int, default=6, choices=range(7))
+    parser.add_argument(
+        "--retry-layers",
+        action="store_true",
+        help="retry individual lengths in the remaining time",
+    )
     args = parser.parse_args()
     if not torch.backends.mps.is_available():
         parser.error("this experiment requires PyTorch with Metal support")
