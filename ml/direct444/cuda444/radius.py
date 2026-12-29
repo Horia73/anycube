@@ -1,4 +1,4 @@
-"""Outer-turn lookups. A 9-turn filter precedes an 8-turn path table."""
+"""Outer or full-cube lookups using a path table and a one-turn extension filter."""
 
 import sys
 from pathlib import Path
@@ -24,74 +24,81 @@ def perm48(cube):
 
 
 class Radius:
-    def __init__(self, cube):
+    def __init__(self, cube, *, full_cube=False):
         self.cube = cube
+        # Full 4x4 indexes three moves from each end plus a filter for seven.
+        half = 3 if full_cube else 4
+        self.max_scan = half + 1
+        self.fanout = 28 if full_cube else 19
+        self.sites = np.arange(96) if full_cube else SITES
+        width = len(self.sites)
+        options = ("--std=c++17", "-DFULL_CUBE=1") if full_cube else ("--std=c++17",)
         self.mod = cp.RawModule(
-            code=Path(__file__).with_suffix(".cu").read_text(), options=("--std=c++17",)
+            code=Path(__file__).with_suffix(".cu").read_text(), options=options
         )
         self.base = np.random.default_rng(8149).integers(
-            1, 2**32, size=(2, 48), dtype=U
+            1, 2**32, size=(2, width), dtype=U
         )
-        self.move = perm48(cube)
-        paths = [np.arange(48, dtype=np.uint8)[None]]
+        self.move = cube.perm if full_cube else perm48(cube)
+        paths = [np.arange(width, dtype=np.uint8)[None]]
         self.pred = [None]
         last = np.array([27])
-        for d in range(5):
-            row, last = np.nonzero(ALLOWED[last, :18])
+        for d in range(self.max_scan):
+            row, last = np.nonzero(ALLOWED[last, : len(self.move)])
             self.pred.append((row.astype(U), last.astype(np.uint8)))
             paths.append(paths[-1][row[:, None], self.move[last]])
         self.lengths = np.cumsum([len(x) for x in paths])
         self.paths = [cp.asarray(x) for x in paths]
         self.weights = [self.weights_for(x) for x in paths]
-        self.w19 = self.weights_for(np.concatenate(paths[:2]))
-        four = np.concatenate(paths[:5])
-        five = np.concatenate(paths[:6])
-        self.n = len(four)
-        states = cp.asarray(SOLVED[SITES][four])
+        self.single = self.weights_for(np.concatenate(paths[:2]))
+        left = np.concatenate(paths[: half + 1])
+        right = np.concatenate(paths)
+        self.n = len(left)
+        states = cp.asarray(SOLVED[self.sites][left])
         first = np.full(self.n, 255, dtype=np.uint8)
         last = first.copy()
         k = 1
-        for d in range(1, 5):
+        for d in range(1, half + 1):
             row, move = self.pred[d]
             j = k + len(row)
             first[k:j] = move // 3 if d == 1 else first[row + k - len(paths[d - 1])]
-            if d == 4:
+            if d == half:
                 last[k:j] = move // 3
             k = j
         t = sync()
-        # Both halves contain shorter paths. At four moves use the
+        # Both halves contain shorter paths. At full half depth use the
         # canonical boundary between halves to keep the load factor down.
-        self.table = cp.zeros(1 << 31, cp.uint64)
+        self.table = cp.zeros(1 << (28 if full_cube else 31), cp.uint64)
         run(
             self.mod,
             "make8",
             self.n**2,
             self.n,
             states,
-            self.weights_for(four),
+            self.weights_for(left),
             cp.asarray(first),
             cp.asarray(last),
             self.table,
         )
-        print("index8", sync() - t, flush=True, file=sys.stderr)
-        self.filter = cp.zeros(1 << 32, cp.uint64)
-        w5 = self.weights_for(five)
+        print(f"index{2 * half}", sync() - t, flush=True, file=sys.stderr)
+        self.filter = cp.zeros(1 << (30 if full_cube else 32), cp.uint64)
+        extension = self.weights_for(right)
         for start in range(0, len(states), 3072):
             x = states[start : start + 3072]
             run(
                 self.mod,
                 "make9",
-                len(x) * len(five),
+                len(x) * len(right),
                 len(x),
-                len(five),
+                len(right),
                 x,
-                w5,
+                extension,
                 self.filter,
             )
         self.list = cp.empty((CAP, 2), U)
         self.out = cp.empty((8192, 4), U)
         self.count = cp.empty(1, U)
-        print("index9", sync() - t, flush=True, file=sys.stderr)
+        print(f"index{2 * half + 1}", sync() - t, flush=True, file=sys.stderr)
 
     def weights_for(self, p):
         return cp.asarray(
@@ -137,13 +144,13 @@ class Radius:
         run(
             self.mod,
             "verify9",
-            h * 19,
+            h * self.fanout,
             h,
             d,
             self.list,
             x,
             self.paths[d],
-            self.w19,
+            self.single,
             self.table,
             self.count,
             self.out,
@@ -163,15 +170,15 @@ class Radius:
             y = x[j].get()
             for turn in path:
                 y = y[self.move[turn]]
-            if np.array_equal(y, SOLVED[SITES]):
+            if np.array_equal(y, SOLVED[self.sites]):
                 answers.append((j, path))
         return answers, h
 
     def solve(self, roots, d, limit=1 << 27):
         """Yield matches and sizes from chunks of up to limit lookups."""
-        e = max(0, d - 5)
+        e = max(0, d - self.max_scan)
         f = d - e
-        assert 0 <= e <= 5
+        assert 0 <= e <= self.max_scan
         pre = self.paths[e]
         post = self.paths[f]
         block = max(1, limit // len(post))

@@ -1,11 +1,22 @@
-// Outer paths. Each state has 48 independent facelets after reduction.
+// The same meet kernels support both full and outer-only paths.
 using u = unsigned;
 using ul = unsigned long long;
 #define K extern "C" __global__ void
 #define D __device__ __forceinline__
 #define IX (blockIdx.x * blockDim.x + threadIdx.x)
-#define MASK ((1u << 31) - 1)
+#ifdef FULL_CUBE
+#define WIDTH 96
+#define SLOTS 28
+#define TABLE_BITS 28
+#define FILTER_BITS 30
+#else
 #define WIDTH 48
+#define SLOTS 19
+#define TABLE_BITS 31
+#define FILTER_BITS 32
+#endif
+#define MASK ((1u << TABLE_BITS) - 1)
+D u bucket(ul h) { return h >> (64 - FILTER_BITS); }
 D ul mix(ul z) { return (z ^ (z >> 31)) * 0x9e3779b97f4a7c15ull; }
 D ul hash(const unsigned char *a, const u *b, u step) {
     u x = 0, y = 0;
@@ -35,14 +46,14 @@ K make8(u n, const unsigned char *x, const u *w, const unsigned char *first,
     while (atomicCAS(table + at, 0ull, v))
         at = (at + 1) & MASK;
 }
-// All states reached in at most nine turns (4 plus 5).
+// Build a filter one turn beyond the path index (4+5 or 3+4).
 K make9(u n, u m, const unsigned char *x, const u *w, ul *filter) {
     u i = IX;
     if (i >= n * m)
         return;
     u j = i / m, k = i % m;
     ul h = hash(x + j * WIDTH, w + k, m);
-    atomicOr(filter + (h >> 32), mask(h));
+    atomicOr(filter + bucket(h), mask(h));
 }
 K screen(u n, u m, u depth, const unsigned char *x, const u *w, const ul *filter, u *count,
          uint2 *list, u cap) {
@@ -52,7 +63,7 @@ K screen(u n, u m, u depth, const unsigned char *x, const u *w, const ul *filter
     u j = i / m, k = i % m;
     ul h = hash(x + j * WIDTH, w + k, m);
     ul bits = mask(h);
-    if ((filter[h >> 32] & bits) == bits) {
+    if ((filter[bucket(h)] & bits) == bits) {
         u slot = atomicAdd(count, 1);
         if (slot < cap)
             list[slot] = make_uint2(j, k);
@@ -61,21 +72,21 @@ K screen(u n, u m, u depth, const unsigned char *x, const u *w, const ul *filter
 K verify9(u n, int d, const uint2 *list, const unsigned char *x, const unsigned char *p,
           const u *w, const ul *table, u *count, uint4 *out) {
     u i = IX;
-    if (i >= n * 19)
+    if (i >= n * SLOTS)
         return;
-    u j = i / 19, k = i % 19;
+    u j = i / SLOTS, k = i % SLOTS;
     auto q = list[j];
     auto a = x + q.x * WIDTH;
     ul h;
     if (!d)
-        h = hash(a, w + k, 19);
+        h = hash(a, w + k, SLOTS);
     else {
         const unsigned char *perm = p + q.y * WIDTH;
         unsigned char r[WIDTH];
 #pragma unroll
         for (int t = 0; t < WIDTH; t++)
             r[t] = a[perm[t]];
-        h = hash(r, w + k, 19);
+        h = hash(r, w + k, SLOTS);
     }
     u at = h & MASK;
     while (ul v = table[at]) {

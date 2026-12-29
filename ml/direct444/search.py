@@ -133,6 +133,7 @@ class Search:
         *,
         prefixes: list[str] | None = None,
         inverse: CentreInverse | None = None,
+        deadline: float | None = None,
     ) -> tuple[str | None, int]:
         """Search from stickers alone, or resume incomplete words at their true depths."""
         if (self.history or self.reversal) and not parent_value:
@@ -163,6 +164,8 @@ class Search:
         looked = 0
         penalties = None
         for depth in range(first, budget + 1):
+            if deadline is not None and time.perf_counter() >= deadline:
+                break
             if depth in starts:
                 group = starts[depth]
                 positions = [cube.apply(w, state) for w in group]
