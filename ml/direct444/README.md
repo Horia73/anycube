@@ -32,6 +32,12 @@ the short pairing paths, tests wider cutoffs and checks local shortcuts
 in the returned words.
 The [Metal benchmark](../../bench/direct444-metal.md) runs a smaller
 search alongside native normal mode on a 16 GiB M1 Pro.
+The [returning-path experiment](../../bench/direct444-reopen.md) permits
+late wide quarter turns during wing pairing and checks the last 15
+turns separately with the full move set.
+The [Mac port plan](../../bench/direct444-mac-plan.md) measures the
+outer finish with known reductions and compares it with a complete
+unassisted Mac run. It includes a per-request quality and latency check.
 
 ## Reproduce the input bundle
 
