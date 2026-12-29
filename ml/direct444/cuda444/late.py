@@ -18,6 +18,16 @@ def late_partitions(index, count):
         yield (239 * i + 71) % 567
 
 
+def append_preserving(parents, move, allowed):
+    """Append one legal pairing move to each packed depth-14 prefix."""
+    # The first twelve moves live in x and y. The low ten bits of z
+    # encode moves 13 and 14 in base 27. Ignore the metadata above them.
+    last = (parents[:, 2] & 1023) % 27
+    rows = parents[allowed[last, move]]
+    rows[:, 2] = (rows[:, 2] & 1023) * 27 + move
+    return rows
+
+
 def paths():
     # If move 15 commutes with the final quarter turn, moving the
     # latter to position 15 lets the earlier search cover the path.

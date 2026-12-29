@@ -10,6 +10,7 @@ from finish import CORNERS, WINGS
 
 from cuda444.cycles import load_ranks
 from cuda444.g2geom import CT, G2, M, R, V, maps, num
+from cuda444.late import append_preserving
 from cuda444.radius import SITES
 from cuda444.stage import U, edges, pieces, run, sync
 
@@ -502,6 +503,28 @@ class Twin:
         size = int(self.count[0])
         return (q[:size], c[:size]), rows[:size]
 
+    def stream14(self, state, parents, deadline, scan_long):
+        """Probe 15 pairing moves after each 14-turn staging."""
+        allowed = cp.asarray(ALLOWED)
+        for start in range(0, len(parents), 8_000_000):
+            block = parents[start : start + 8_000_000]
+            for move in G2.tolist():
+                if sync() >= deadline:
+                    return
+                # One of the 21 preserving moves plus the existing
+                # 3+2+9 matching probe. Forward each 29-turn endpoint
+                # straight to the outer lookup to bound memory use.
+                prefix = append_preserving(block, move, allowed)
+                self.collect(
+                    state,
+                    {15: prefix},
+                    deadline,
+                    first=3,
+                    through=29,
+                    cutoff=1,
+                    scan_long=scan_long,
+                )
+
     def collect(
         self,
         state,
@@ -570,7 +593,7 @@ class Twin:
                             keep = idx if keep is None else keep[idx]
                         if stream and not only30:
                             chosen, idx = self.select(chosen, 2, 1)
-                            keep = keep[idx]
+                            keep = idx if keep is None else keep[idx]
                     width = self.fdepths[level + 1] - self.fdepths[level]
                     block = min(6000000, (1 << 29) // int(width))
                     for i in range(0, len(chosen[0]), block):

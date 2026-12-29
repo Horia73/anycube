@@ -10,7 +10,16 @@ from pathlib import Path
 from cuda444.parallel import Solver
 
 
-def improve(engine, scramble, seed, *, seconds16=16.0, seconds17=42.0, probe30=False):
+def improve(
+    engine,
+    scramble,
+    seed,
+    *,
+    seconds16=16.0,
+    seconds17=42.0,
+    probe30=False,
+    probe14=False,
+):
     """Run the short and late-quarter branches independently, then keep the best."""
     history = []
 
@@ -39,8 +48,15 @@ def improve(engine, scramble, seed, *, seconds16=16.0, seconds17=42.0, probe30=F
     if len(late.split()) > 38:
         late = search("q17", late, seconds17, quarter=17)
     best = min((late, early), key=lambda word: len(word.split()))
-    if probe30 and len(best.split()) > 38:
-        best = search("end30", best, 55, only30=True)
+    if len(best.split()) > 38:
+        # Keep the probes independent so they can also run on separate
+        # devices using the same two-column input.
+        options = [best]
+        if probe30:
+            options.append(search("end30", best, 55, only30=True))
+        if probe14:
+            options.append(search("q14", best, 27, quarter=14))
+        best = min(options, key=lambda word: len(word.split()))
     engine.cube.verify(engine.cube.apply(scramble), best)
     return {
         "solution": best,
@@ -56,7 +72,12 @@ def main():
     parser.add_argument("--model", type=Path, default=Path("weights.npz"))
     parser.add_argument("--ranking", type=Path, default=Path("ranking.npz"))
     parser.add_argument("--devices", type=int, default=4)
-    parser.add_argument("--probe30", action="store_true")
+    parser.add_argument(
+        "--probe30", action="store_true", help="probe 16+14 reductions above 38"
+    )
+    parser.add_argument(
+        "--probe14", action="store_true", help="probe 14+15 reductions above 38"
+    )
     parser.add_argument(
         "--inputs",
         type=Path,
@@ -73,7 +94,13 @@ def main():
         with reader as lines:
             for i, line in enumerate(lines, 1):
                 s, sep, word = line.rstrip("\r\n").partition("\t")
-                result = improve(engine, s, word if sep else None, probe30=args.probe30)
+                result = improve(
+                    engine,
+                    s,
+                    word if sep else None,
+                    probe30=args.probe30,
+                    probe14=args.probe14,
+                )
                 print(json.dumps(dict(case=i, scramble=s, **result)), flush=True)
     finally:
         engine.close()

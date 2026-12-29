@@ -5,12 +5,36 @@ from itertools import product
 
 import numpy as np
 from cube import ALLOWED, INVERSE, Cube
-from cuda444.late import BITS, CT, MULT, key, late_partitions, paths, tail_index
+from cuda444.g2geom import G2
+from cuda444.late import (
+    BITS,
+    CT,
+    MULT,
+    append_preserving,
+    key,
+    late_partitions,
+    paths,
+    tail_index,
+)
 from finish import WINGS
 from test_cube import GEOMETRY
 
 
 class LateTest(unittest.TestCase):
+    def test_preserving_turns_from_fourteen(self):
+        # Include every possible final pair of moves and high-bit metadata.
+        pairs = np.arange(27**2, dtype=np.uint32)
+        parents = np.zeros((len(pairs), 4), dtype=np.uint32)
+        parents[:, 0] = pairs
+        parents[:, 2] = pairs | 0xFFFFFC00
+        before = parents.copy()
+        for m in G2.tolist():
+            result = append_preserving(parents, m, ALLOWED)
+            expected = pairs[ALLOWED[pairs % 27, m]]
+            np.testing.assert_array_equal(result[:, 0], expected)
+            np.testing.assert_array_equal(result[:, 2], expected * 27 + m)
+        np.testing.assert_array_equal(parents, before)
+
     def test_partition_coverage(self):
         for size in (1, 3, 4, 7, 8):
             ids = [j for i in range(size) for j in late_partitions(i, size)]

@@ -115,6 +115,10 @@ def test(engine):
             cutoff=32 if engine.ranked else 256,
         )
         assert u
+        if engine.ranked and d == 14:
+            r.stream14(state, p[:1000000], float("inf"), store_sample)
+            assert long_paths
+            u[29] = long_paths[0]
         if engine.ranked and d == 15:
             assert long_paths
             u[29] = long_paths[0]

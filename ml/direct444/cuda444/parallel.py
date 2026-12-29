@@ -136,9 +136,9 @@ class Solver:
             raise ValueError("only30 is a separate late search with quarter 16")
         if pair29 and (quarter != 16 or seconds is None):
             raise ValueError("pair29 requires late search with quarter 16")
-        if quarter != 16 and (seconds is None or not 15 <= quarter <= 25):
+        if quarter != 16 and (seconds is None or not 14 <= quarter <= 25):
             raise ValueError(
-                "continuation requires --late-seconds and a cutoff of 15 to 25"
+                "continuation requires --late-seconds and a cutoff of 14 to 25"
             )
         if seconds is not None and (
             not self.late_ready or not math.isfinite(seconds) or seconds < 4
@@ -220,8 +220,8 @@ def main():
         "--quarter",
         type=int,
         default=16,
-        choices=range(15, 26),
-        help="last wide quarter turn in the continuation (15 also includes earlier turns)",
+        choices=range(14, 26),
+        help="latest wide quarter turn (14 probes only 29-turn reductions, 15 includes earlier turns)",
     )
     layer = p.add_mutually_exclusive_group()
     layer.add_argument(

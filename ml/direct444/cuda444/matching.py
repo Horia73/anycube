@@ -167,11 +167,11 @@ class MatchWorker(Worker):
         counts = {}
         visited = []
         stage = match = 0.0
-        if quarter == 15:
-            # Revisit short reductions using the independent short-path
-            # index. At depth 14 include all earlier quarter turns.
+        if quarter <= 15:
+            # Both passes start from split staging at 14 and 15. The
+            # 14 pass uses only the first group and probes a longer tail.
             jobs = (((), part) for part in range(index, 27, n))
-            through = 26
+            through = 29 if quarter == 14 else 26
         elif quarter == 16:
             jobs = (((), part) for part in late_partitions(index, n))
             through = 30 if only30 else 29 if pair29 else 28
@@ -194,7 +194,7 @@ class MatchWorker(Worker):
             counts[length] = counts.get(length, 0) + len(x)
             improved = self.improve(state, {length: (x, paths)}, best, target, deadline)
             if improved != best:
-                record(improved, f"16+{length - 16}", visited[-1])
+                record(improved, f"{quarter}+{length - quarter}", visited[-1])
 
         staged = 0
         for front, part in jobs:
@@ -203,14 +203,21 @@ class MatchWorker(Worker):
                 break
             prefix = " ".join(self.cube.names[m] for m in front)
             position = self.cube.apply(prefix, state)
-            depth, total = (15, 27) if quarter == 15 else (16, 567)
+            depth, total = (15, 27) if quarter <= 15 else (16, 567)
             groups = self.stage.joint(
                 position, depth, False, part, total, True, split=True
             )
+            if quarter == 14:
+                del groups[15]
             staged += sum(map(len, groups.values()))
             visited.append([*front, part] if front else part)
             stage += sync() - t0
             t1 = sync()
+            if quarter == 14:
+                self.twin.stream14(state, groups[14], deadline, scan_long)
+                match += sync() - t1
+                del groups
+                continue
             u = self.twin.collect(
                 position,
                 groups,

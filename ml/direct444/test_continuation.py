@@ -52,6 +52,22 @@ class ContinuationTest(unittest.TestCase):
             ],
         )
 
+    def test_final_probes_have_the_same_seed(self):
+        seed = "R " * 39
+        self.engine.solve.side_effect = [
+            answer(seed),
+            answer(seed),
+            answer(seed),
+            answer("R R R"),
+            answer("R'"),
+        ]
+        row = improve(self.engine, "R", seed, probe30=True, probe14=True)
+        self.assertEqual(row["moves"], 1)
+        self.assertEqual(
+            self.engine.solve.call_args_list[-2:],
+            [call("R", 55, seed, only30=True), call("R", 27, seed, quarter=14)],
+        )
+
     def test_initial_miss_and_recovery(self):
         self.engine.solve.side_effect = [answer(None), answer(None)]
         self.assertIsNone(improve(self.engine, "R", None)["moves"])
