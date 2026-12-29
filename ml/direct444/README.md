@@ -1,7 +1,12 @@
 # Direct 4×4×4 search
 
-This opt-in experiment searches the full sticker state in OBTM. The shipping
-Anycube solver and its tables are unchanged. The two searches can run
+[Offline CPU solver for Windows, Linux and macOS](portable/README.md) ·
+[Full FP32 ONNX models](portable/ONNX.md) ·
+[Portable solver measurements](../../bench/direct444-portable.md)
+
+This opt-in experiment searches the full sticker state in OBTM. The
+portable worker enables an optional eight-turn filter. The regular
+Anycube build keeps the seven-turn table. The two searches can run
 independently or compete on a single input. See the [H200 pilot results](../../bench/direct444.md)
 for paired lengths, misses and the certified 11-move case. The
 [A100 comparison](../../bench/direct444-spot.md) documents a continuation
