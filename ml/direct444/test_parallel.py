@@ -121,3 +121,20 @@ class ParallelTest(unittest.TestCase):
         self.solver.solve("R", 10, "R R R", quarter=15)
         for port in self.workers:
             self.assertEqual(port.recv()[2:], ("R", 10, "R R R", 15))
+
+    def test_isolated_thirty_move_layer(self):
+        self.solver.late_ready = True
+        for seconds, quarter, add in [
+            (None, 16, False),
+            (10, 17, False),
+            (10, 16, True),
+        ]:
+            with self.assertRaises(ValueError):
+                self.solver.solve(
+                    "R", seconds, quarter=quarter, pair29=add, only30=True
+                )
+        for port in self.workers:
+            port.send((1, "R'", {}))
+        self.solver.solve("R", 10, "R R R", only30=True)
+        for port in self.workers:
+            self.assertEqual(port.recv()[2:], ("R", 10, "R R R", 16, False, True))

@@ -118,6 +118,19 @@ def test(engine):
         if engine.ranked and d == 15:
             assert long_paths
             u[29] = long_paths[0]
+        if engine.ranked and d == 16:
+            long_paths.clear()
+            rest = r.collect(
+                state,
+                {16: p[:8000000]},
+                first=3,
+                through=30,
+                cutoff=1,
+                compact=True,
+                scan_long=store_sample,
+            )
+            assert not rest and long_paths
+            u[30] = long_paths[0]
         for k, (x, w) in u.items():
             assert w.shape == (len(x), k)
             idx = rng.integers(len(w), size=min(1000, len(w)))

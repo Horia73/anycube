@@ -147,6 +147,7 @@ class MatchWorker(Worker):
         incumbent=None,
         quarter=16,
         pair29=False,
+        only30=False,
     ):
         """Keep a verified answer while scanning new late quarter turns."""
         if not self.ranked:
@@ -173,7 +174,7 @@ class MatchWorker(Worker):
             through = 26
         elif quarter == 16:
             jobs = (((), part) for part in late_partitions(index, n))
-            through = 29 if pair29 else 28
+            through = 30 if only30 else 29 if pair29 else 28
         else:
             jobs = extended_partitions(index, n, quarter)
             through = 28 if quarter == 17 else 27
@@ -189,10 +190,11 @@ class MatchWorker(Worker):
             )
 
         def scan_long(x, paths, deadline):
-            counts[29] = counts.get(29, 0) + len(x)
-            improved = self.improve(state, {29: (x, paths)}, best, target, deadline)
+            length = paths.shape[1]
+            counts[length] = counts.get(length, 0) + len(x)
+            improved = self.improve(state, {length: (x, paths)}, best, target, deadline)
             if improved != best:
-                record(improved, "16+13", visited[-1])
+                record(improved, f"16+{length - 16}", visited[-1])
 
         staged = 0
         for front, part in jobs:
@@ -213,10 +215,11 @@ class MatchWorker(Worker):
                 position,
                 groups,
                 deadline,
+                first=3 if only30 else 0,
                 through=through,
-                scan_long=scan_long if pair29 else None,
-                cutoff=10,
-                compact=bool(front) or pair29,
+                scan_long=scan_long if pair29 or only30 else None,
+                cutoff=1 if only30 else 10,
+                compact=bool(front) or pair29 or only30,
             )
             match += sync() - t1
             del groups
@@ -239,6 +242,7 @@ class MatchWorker(Worker):
             late_parts=visited,
             quarter=quarter,
             pair29=pair29,
+            only30=only30,
             staged=staged,
             late_stage=round(stage, 5),
             late_match=round(match, 5),

@@ -62,7 +62,7 @@ class Worker:
     def improve(self, state, entries, best, target, deadline):
         bound = target if best is None else min(target, len(best.split()) - 1)
         for k, (data, words) in sorted(entries.items(), reverse=True):
-            if k > 29 or k < 19 or k > bound:
+            if k > 30 or k < 19 or k > bound:
                 continue
             if sync() >= deadline:
                 break

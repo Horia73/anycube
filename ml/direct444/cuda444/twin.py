@@ -513,6 +513,18 @@ class Twin:
         scan_long=None,
         compact=False,
     ):
+        only30 = through == 30
+        if only30 and (
+            set(groups) != {16}
+            or not compact
+            or first != 3
+            or cutoff != 1
+            or scan_long is None
+            or len(self.fdepths) < 5
+        ):
+            raise ValueError(
+                "the 30-turn probe needs ranked 16-turn inputs and a streaming callback"
+            )
         out = []
         population = 0
         limit = 5_200_000 if through > 27 else 2_400_000
@@ -521,10 +533,12 @@ class Twin:
                 if sync() >= deadline or population > limit:
                     break
                 source = p[start : start + 12600000]
-                screened = compact and d == 16 and cutoff < 256 and first == 0
+                screened = (
+                    compact and d == 16 and cutoff < 256 and (first == 0 or only30)
+                )
                 if screened:
                     ctx, chosen_rows = self.select(
-                        self.compact16(state, source), 0, cutoff
+                        self.compact16(state, source), 2 if only30 else 0, cutoff
                     )
                     a = source[chosen_rows]
                     a[:, 2] &= 1048575
@@ -534,7 +548,8 @@ class Twin:
                 last = min(len(self.fdepths) - 2, through - d - 11)
                 chosen, keep = ctx, None
                 for level in range(first, last + 1):
-                    stream = d + level + 11 == 29
+                    length = d + level + 11
+                    stream = length >= 29
                     if stream and (scan_long is None or cutoff == 256):
                         break
                     if sync() >= deadline:
@@ -553,7 +568,7 @@ class Twin:
                             )
                             chosen, idx = self.select(chosen, score, threshold)
                             keep = idx if keep is None else keep[idx]
-                        if stream:
+                        if stream and not only30:
                             chosen, idx = self.select(chosen, 2, 1)
                             keep = keep[idx]
                     width = self.fdepths[level + 1] - self.fdepths[level]
@@ -569,9 +584,8 @@ class Twin:
                         else:
                             part = self.finish(d, a, full, keep[i:][rows], w)
                         if part and stream:
-                            # Only this fixed-length probe can return a prefix of
-                            # length 29. Scan it before reusing the GPU buffers.
-                            scan_long(part[2], part[3][:, :29], deadline)
+                            # Scan this fixed-length layer before reusing the buffers.
+                            scan_long(part[2], part[3][:, :length], deadline)
                         elif part:
                             out.append(part)
                             population += len(part[0])

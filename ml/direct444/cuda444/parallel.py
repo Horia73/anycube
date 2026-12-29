@@ -129,7 +129,11 @@ class Solver:
                 p.terminate()
                 p.join()
 
-    def solve(self, s, seconds=None, incumbent=None, quarter=16, pair29=False):
+    def solve(
+        self, s, seconds=None, incumbent=None, quarter=16, pair29=False, only30=False
+    ):
+        if only30 and (quarter != 16 or seconds is None or pair29):
+            raise ValueError("only30 is a separate late search with quarter 16")
         if pair29 and (quarter != 16 or seconds is None):
             raise ValueError("pair29 requires late search with quarter 16")
         if quarter != 16 and (seconds is None or not 15 <= quarter <= 25):
@@ -151,7 +155,9 @@ class Solver:
         if best is not None:
             self.cube.verify(state, best)
         extra = () if seconds is None else (seconds, incumbent)
-        if pair29:
+        if only30:
+            extra = (seconds, incumbent, quarter, False, True)
+        elif pair29:
             extra = (seconds, incumbent, quarter, True)
         elif quarter != 16:
             extra = (seconds, incumbent, quarter)
@@ -217,12 +223,20 @@ def main():
         choices=range(15, 26),
         help="last wide quarter turn in the continuation (15 also includes earlier turns)",
     )
-    p.add_argument(
+    layer = p.add_mutually_exclusive_group()
+    layer.add_argument(
         "--pair29",
         action="store_true",
         help="also scan 29-turn reductions for quarter 16",
     )
+    layer.add_argument(
+        "--only30",
+        action="store_true",
+        help="probe only reductions ending at move 30, after quarter 16",
+    )
     args = p.parse_args()
+    if args.only30 and (args.quarter != 16 or args.late_seconds is None):
+        p.error("--only30 requires --late-seconds and --quarter 16")
     if args.pair29 and (args.quarter != 16 or args.late_seconds is None):
         p.error("--pair29 requires --late-seconds and --quarter 16")
     if args.quarter != 16 and args.late_seconds is None:
@@ -260,7 +274,12 @@ def main():
                     )
                     continue
                 row = engine.solve(
-                    s, args.late_seconds, incumbent, args.quarter, args.pair29
+                    s,
+                    args.late_seconds,
+                    incumbent,
+                    args.quarter,
+                    args.pair29,
+                    args.only30,
                 )
                 if incumbent is not None:
                     row["initial_moves"] = len(incumbent.split())
