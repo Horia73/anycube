@@ -19,6 +19,10 @@ hybrid searches with normal and full mode.
 The [timed CUDA solver](../../bench/direct444-cuda.md) runs centre search,
 wing pairing and the neural finish on one GPU. The [parallel search](../../bench/direct444-parallel.md)
 extends the GPU tables and distributes the same request over several devices.
+The [learned ranking test](../../bench/direct444-ranked.md) adds a model
+before pairing, reports four- and eight-GPU results and gives Mac timings.
+The [full-cube search](NO_REDUCTION.md) allows wide turns all the way to
+the goal. Its two checkpoints ran on the same positions.
 
 ## Reproduce the input bundle
 
@@ -171,6 +175,21 @@ search on every GPU. Set both numbers equal to use only wing matching.
 Both groups distribute the same 27 first moves among their own workers
 and run against the same deadline. The `search` field identifies the
 method in each worker report.
+
+For matching workers an optional small network prioritizes staged
+positions by centre class and the cycles of the twelve wing pairs.
+Prepare its lookup tables once on a CUDA host with the following command.
+
+```sh
+python -m cuda444.train_rank --geometry "$geometry" --out ranking.npz --batches 16 --steps 1600
+```
+
+Add `--ranking ranking.npz --devices 4 --matching 2` in place of
+`--devices 4` in the previous solve command. This enables 28-turn
+reductions. With `--ranking ranking.npz --devices 8 --matching 6`,
+six matching workers share the input and two use the split search.
+With at least four ranked matching workers and sufficient time, the
+program also streams 29-turn reductions to a nine-turn lookup.
 
 After staging opposite centre colours the matching search retains the
 two locations of each of the 12 types of wing. It allows all 18 outer turns
