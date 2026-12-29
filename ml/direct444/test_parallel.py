@@ -99,7 +99,7 @@ class ParallelTest(unittest.TestCase):
         self.assertEqual(row["moves"], 1)
         for port in self.workers:
             self.assertEqual(port.recv()[2:], ("R", 10, "R R R", 25))
-        for seconds, quarter in [(None, 18), (10, 15), (10, 26)]:
+        for seconds, quarter in [(None, 18), (10, 14), (10, 26)]:
             with self.assertRaises(ValueError):
                 self.solver.solve("R", seconds, quarter=quarter)
 
@@ -113,3 +113,11 @@ class ParallelTest(unittest.TestCase):
         self.solver.solve("R", 10, "R R R", pair29=True)
         for port in self.workers:
             self.assertEqual(port.recv()[2:], ("R", 10, "R R R", 16, True))
+
+    def test_short_reduction_continuation(self):
+        self.solver.late_ready = True
+        for port in self.workers:
+            port.send((1, "R'", {}))
+        self.solver.solve("R", 10, "R R R", quarter=15)
+        for port in self.workers:
+            self.assertEqual(port.recv()[2:], ("R", 10, "R R R", 15))

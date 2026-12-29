@@ -132,8 +132,10 @@ class Solver:
     def solve(self, s, seconds=None, incumbent=None, quarter=16, pair29=False):
         if pair29 and (quarter != 16 or seconds is None):
             raise ValueError("pair29 requires late search with quarter 16")
-        if quarter != 16 and (seconds is None or not 17 <= quarter <= 25):
-            raise ValueError("extended quarter turns require late search at 17 to 25")
+        if quarter != 16 and (seconds is None or not 15 <= quarter <= 25):
+            raise ValueError(
+                "continuation requires --late-seconds and a cutoff of 15 to 25"
+            )
         if seconds is not None and (
             not self.late_ready or not math.isfinite(seconds) or seconds < 4
         ):
@@ -212,8 +214,8 @@ def main():
         "--quarter",
         type=int,
         default=16,
-        choices=range(16, 26),
-        help="position of the last wide quarter turn in the late search",
+        choices=range(15, 26),
+        help="last wide quarter turn in the continuation (15 also includes earlier turns)",
     )
     p.add_argument(
         "--pair29",

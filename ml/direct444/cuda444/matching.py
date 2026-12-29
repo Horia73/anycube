@@ -166,11 +166,17 @@ class MatchWorker(Worker):
         counts = {}
         visited = []
         stage = match = 0.0
-        jobs = (
-            (((), part) for part in late_partitions(index, n))
-            if quarter == 16
-            else extended_partitions(index, n, quarter)
-        )
+        if quarter == 15:
+            # Revisit short reductions using the independent short-path
+            # index. At depth 14 include all earlier quarter turns.
+            jobs = (((), part) for part in range(index, 27, n))
+            through = 26
+        elif quarter == 16:
+            jobs = (((), part) for part in late_partitions(index, n))
+            through = 29 if pair29 else 28
+        else:
+            jobs = extended_partitions(index, n, quarter)
+            through = 28 if quarter == 17 else 27
 
         def record(word, name, job):
             nonlocal best
@@ -195,8 +201,11 @@ class MatchWorker(Worker):
                 break
             prefix = " ".join(self.cube.names[m] for m in front)
             position = self.cube.apply(prefix, state)
-            groups = self.stage.joint(position, 16, False, part, 567, True, split=True)
-            staged += len(groups[16])
+            depth, total = (15, 27) if quarter == 15 else (16, 567)
+            groups = self.stage.joint(
+                position, depth, False, part, total, True, split=True
+            )
+            staged += sum(map(len, groups.values()))
             visited.append([*front, part] if front else part)
             stage += sync() - t0
             t1 = sync()
@@ -204,7 +213,7 @@ class MatchWorker(Worker):
                 position,
                 groups,
                 deadline,
-                through=29 if pair29 else 28 if quarter <= 17 else 27,
+                through=through,
                 scan_long=scan_long if pair29 else None,
                 cutoff=10,
                 compact=bool(front) or pair29,
