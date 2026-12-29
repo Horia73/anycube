@@ -7,7 +7,7 @@ from finish import Beam
 from learn import Net
 
 from cuda444.fast import Probe, Worker
-from cuda444.late import late_partitions
+from cuda444.late import extended_partitions, late_partitions
 from cuda444.radius import Radius
 from cuda444.stage import Stage, sync
 from cuda444.twin import Twin
@@ -136,8 +136,8 @@ class MatchWorker(Worker):
             "counts": {k: len(x) for k, (x, _) in u.items()},
         }
 
-    def deepen(self, s, index, n, start, emit, seconds, incumbent=None):
-        """Keep a verified answer while scanning new 16-turn prefixes."""
+    def deepen(self, s, index, n, start, emit, seconds, incumbent=None, quarter=16):
+        """Keep a verified answer while scanning new late quarter turns."""
         if not self.ranked:
             raise ValueError("late search needs a ranking")
         state = self.cube.apply(s)
@@ -152,28 +152,52 @@ class MatchWorker(Worker):
         counts = {}
         visited = []
         stage = match = 0.0
-        for part in late_partitions(index, n):
+        jobs = (
+            (((), part) for part in late_partitions(index, n))
+            if quarter == 16
+            else extended_partitions(index, n, quarter)
+        )
+        staged = 0
+        for front, part in jobs:
             t0 = sync()
             if t0 >= deadline - 0.10 or (best is not None and not best):
                 break
-            groups = self.stage.joint(state, 16, False, part, 567, True, split=True)
-            visited.append(part)
+            prefix = " ".join(self.cube.names[m] for m in front)
+            position = self.cube.apply(prefix, state)
+            groups = self.stage.joint(position, 16, False, part, 567, True, split=True)
+            staged += len(groups[16])
+            visited.append([*front, part] if front else part)
             stage += sync() - t0
             t1 = sync()
-            u = self.twin.collect(state, groups, deadline, through=28, cutoff=10)
+            u = self.twin.collect(
+                position,
+                groups,
+                deadline,
+                through=28 if quarter <= 17 else 27,
+                cutoff=10,
+                compact=bool(front),
+            )
             match += sync() - t1
             del groups
             if u:
                 for k, (x, _) in u.items():
-                    counts[k] = counts.get(k, 0) + len(x)
-                word = self.improve(state, u, best, 38, deadline)
-                if word != best:
+                    length = k + len(front)
+                    counts[length] = counts.get(length, 0) + len(x)
+                bound = min(38, len(best.split()) - 1) if best is not None else 38
+                suffix = self.improve(position, u, None, bound - len(front), deadline)
+                if suffix is not None:
+                    word = (prefix + " " + suffix).strip()
                     self.cube.verify(state, word)
                     best = word
                     if emit:
                         emit(best)
                     row["steps"].append(
-                        ["late16", len(best.split()), round(sync() - start, 4), part]
+                        [
+                            f"late{quarter}",
+                            len(best.split()),
+                            round(sync() - start, 4),
+                            part,
+                        ]
                     )
             del u
         return dict(
@@ -181,6 +205,8 @@ class MatchWorker(Worker):
             solution=best,
             moves=None if best is None else len(best.split()),
             late_parts=visited,
+            quarter=quarter,
+            staged=staged,
             late_stage=round(stage, 5),
             late_match=round(match, 5),
             late_counts=counts,

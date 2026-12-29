@@ -11,7 +11,7 @@ from finish import CORNERS, WINGS
 from cuda444.cycles import load_ranks
 from cuda444.g2geom import CT, G2, M, R, V, maps, num
 from cuda444.radius import SITES
-from cuda444.stage import U, pieces, run, sync
+from cuda444.stage import U, edges, pieces, run, sync
 
 B = np.uint8
 N = 85750
@@ -362,9 +362,35 @@ class Twin:
             options=("--std=c++17",),
         )
 
-    def roots(self, state, p, d):
-        a = p.copy()
-        a[:, 2] &= {14: 1023, 15: 32767, 16: 1048575}[d]
+    def compact16(self, state, p):
+        if not hasattr(self, "blocks"):
+
+            def blocks(tab):
+                x = gpu(tab)
+                y = x[:, x].reshape(729, 24)
+                return cp.pad(y[:, y].reshape(-1, 24), ((0, 0), (0, 8)))
+
+            self.blocks = cp.hstack((blocks(self.ct), blocks(self.wp)))
+        n = len(p)
+        pairs = cp.empty((n, 32), B)
+        centers = cp.empty(n, U)
+        run(
+            self.mod,
+            "compact16",
+            n * 32,
+            n,
+            p,
+            gpu(np.r_[state[CT], edges(state)]),
+            self.blocks,
+            self.info[3],
+            self.info[4],
+            self.compact,
+            pairs,
+            centers,
+        )
+        return pairs, centers
+
+    def replay_full(self, state, a, d):
         full = cp.empty((len(a), 96), B)
         run(
             self.replay,
@@ -377,6 +403,12 @@ class Twin:
             self.triple,
             full,
         )
+        return full
+
+    def roots(self, state, p, d):
+        a = p.copy()
+        a[:, 2] &= {14: 1023, 15: 32767, 16: 1048575}[d]
+        full = self.replay_full(state, a, d)
         return a, full, self.prep(full)
 
     def finish(self, d, parents, full, rows, paths):
@@ -461,6 +493,7 @@ class Twin:
         through=27,
         cutoff=256,
         scan_long=None,
+        compact=False,
     ):
         out = []
         population = 0
@@ -469,7 +502,17 @@ class Twin:
             for start in range(0, len(p), 12600000):
                 if sync() >= deadline or population > limit:
                     break
-                a, full, ctx = self.roots(state, p[start : start + 12600000], d)
+                source = p[start : start + 12600000]
+                screened = compact and d == 16 and cutoff < 256 and first == 0
+                if screened:
+                    ctx, chosen_rows = self.select(
+                        self.compact16(state, source), 0, cutoff
+                    )
+                    a = source[chosen_rows]
+                    a[:, 2] &= 1048575
+                    full = self.replay_full(state, a, d)
+                else:
+                    a, full, ctx = self.roots(state, source, d)
                 last = min(len(self.fdepths) - 2, through - d - 11)
                 chosen, keep = ctx, None
                 for level in range(first, last + 1):
@@ -483,7 +526,7 @@ class Twin:
                     # score there. The 15- and 16-turn parents are filtered
                     # before the low-cost zero- and one-turn probes.
                     if cutoff < 256:
-                        if level == (0 if d >= 15 else 2):
+                        if not screened and level == (0 if d >= 15 else 2):
                             chosen, keep = self.select(ctx, 27 - d - 11, cutoff)
                         if d + level + 11 == 28:
                             # At depth 16 this is just one forward turn.

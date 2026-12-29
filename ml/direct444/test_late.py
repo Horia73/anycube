@@ -62,3 +62,35 @@ class LateTest(unittest.TestCase):
         np.testing.assert_array_equal(
             labels, key((axes == 0) @ bits, (axes == 1) @ bits, parity)
         )
+
+    def test_complete_extra_turn_coverage(self):
+        from cuda444.late import extended_partitions
+
+        expected = set()
+        for a, b in zip(*np.where(ALLOWED[:27])):
+            n = int(ALLOWED[b].sum())
+            for j in range(21):
+                if n * j // 21 < n * (j + 1) // 21:
+                    expected.add(((a,), 21 * b + j))
+        split = [list(extended_partitions(i, 8, 17)) for i in range(8)]
+        jobs = [v for part in split for v in part]
+        self.assertEqual(len(jobs), len(expected))
+        self.assertEqual(set(jobs), expected)
+        self.assertEqual(list(extended_partitions(0, 1, 17))[::8], split[0])
+
+    def test_extended_prefix_boundaries(self):
+        from itertools import islice
+
+        from cuda444.late import extended_partitions
+
+        for q in range(17, 26):
+            jobs = list(islice(extended_partitions(1, 4, q), 400))
+            self.assertEqual(len(set(jobs)), 400)
+            for front, part in jobs:
+                self.assertEqual(len(front), q - 16)
+                self.assertTrue(
+                    all(ALLOWED[a, b] for a, b in zip(front, (*front[1:], part // 21)))
+                )
+        for args in [(1, 1, 17), (0, 1, 16), (0, 1, 26)]:
+            with self.assertRaises(ValueError):
+                next(extended_partitions(*args))

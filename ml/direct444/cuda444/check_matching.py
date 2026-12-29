@@ -70,6 +70,13 @@ def test(engine):
         for m in a.T:
             y = np.take_along_axis(y, c.raw[m], axis=1)
         assert np.all(np.ptp((y[:, CT] % 3).reshape(-1, 3, 8), axis=2) == 0)
+        sample = late[16][:500001]
+        _, _, ref = r.roots(state, sample, 16)
+        actual = r.compact16(state, sample)
+        for v, w in zip(ref, actual):
+            np.testing.assert_array_equal(
+                v.reshape(len(v), -1)[:, :24].get(), w.reshape(len(w), -1)[:, :24].get()
+            )
         groups.update(late)
     for d, p in groups.items():
         assert len(p)

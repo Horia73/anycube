@@ -129,7 +129,9 @@ class Solver:
                 p.terminate()
                 p.join()
 
-    def solve(self, s, seconds=None, incumbent=None):
+    def solve(self, s, seconds=None, incumbent=None, quarter=16):
+        if quarter != 16 and (seconds is None or not 17 <= quarter <= 25):
+            raise ValueError("extended quarter turns require late search at 17 to 25")
         if seconds is not None and (
             not self.late_ready or not math.isfinite(seconds) or seconds < 4
         ):
@@ -145,6 +147,8 @@ class Solver:
         if best is not None:
             self.cube.verify(state, best)
         extra = () if seconds is None else (seconds, incumbent)
+        if quarter != 16:
+            extra = (seconds, incumbent, quarter)
         for port in self.ports:
             port.send((self.seq, start, s, *extra))
         # A device may still be processing a previous request. Replies are
@@ -200,7 +204,16 @@ def main():
         type=float,
         help="total seconds, including the late quarter-turn search",
     )
+    p.add_argument(
+        "--quarter",
+        type=int,
+        default=16,
+        choices=range(16, 26),
+        help="position of the last wide quarter turn in the late search",
+    )
     args = p.parse_args()
+    if args.quarter != 16 and args.late_seconds is None:
+        p.error("--quarter requires --late-seconds")
     if args.late_seconds is not None and (
         not math.isfinite(args.late_seconds)
         or args.late_seconds < 4
@@ -233,7 +246,7 @@ def main():
                         flush=True,
                     )
                     continue
-                row = engine.solve(s, args.late_seconds, incumbent)
+                row = engine.solve(s, args.late_seconds, incumbent, args.quarter)
                 if incumbent is not None:
                     row["initial_moves"] = len(incumbent.split())
                 print(json.dumps(dict(case=i, scramble=s, **row)), file=f, flush=True)

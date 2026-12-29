@@ -90,3 +90,15 @@ class ParallelTest(unittest.TestCase):
         self.solver.late_ready = False
         with self.assertRaises(ValueError):
             self.solver.solve("R", 9)
+
+    def test_explicit_quarter_turn(self):
+        self.solver.late_ready = True
+        for port in self.workers:
+            port.send((1, "R'", {}))
+        row = self.solver.solve("R", 10, "R R R", quarter=25)
+        self.assertEqual(row["moves"], 1)
+        for port in self.workers:
+            self.assertEqual(port.recv()[2:], ("R", 10, "R R R", 25))
+        for seconds, quarter in [(None, 18), (10, 15), (10, 26)]:
+            with self.assertRaises(ValueError):
+                self.solver.solve("R", seconds, quarter=quarter)

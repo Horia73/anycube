@@ -363,3 +363,33 @@ K prioritize(u n, const b *pairs, const u *center, const u *classes, const b *bi
     ((uint4 *)q)[2 * slot] = ((const uint4 *)pairs)[2 * i];
     ((uint4 *)q)[2 * slot + 1] = ((const uint4 *)pairs)[2 * i + 1];
 }
+
+// Each warp computes the 24 wing locations and 24 centre colours directly
+// from a packed 16-move path. Delay full sticker replay until after scoring.
+K compact16(u n, const uint4 *parents, const b *start, const b *maps, const b *axis,
+            const b *colors, const b *rank, b *pairs, u *center) {
+    u i = ID / 32, k = ID % 32;
+    if (i >= n)
+        return;
+    uint4 w = parents[i];
+    u tail = w.z & 0xfffff;
+    u mid = w.y % 531441;
+    u mid2 = (w.x % 729) * 729 + w.y / 531441;
+    u head = w.x / 729;
+    u a = k, e = k;
+#pragma unroll
+    for (int j = 0; j < 4; j++) {
+        const b *p = maps + 64 * (j == 0 ? tail : j == 1 ? mid : j == 2 ? mid2 : head);
+        a = p[a];
+        e = p[32 + e];
+    }
+    u c = start[a];
+    if (k < 24)
+        pairs[i * 32 + start[24 + e]] = k;
+    u first = __shfl_sync(~0u, c, 0) % 3, second = __shfl_sync(~0u, c, 8) % 3;
+    u third = __shfl_sync(~0u, c, 16) % 3;
+    u h = axis[first * 9 + second * 3 + third];
+    u x = __ballot_sync(~0u, k < 24 && colors[h * 6 + c] < 3);
+    if (!k)
+        center[i] = coord(rank[x & 255], rank[(x >> 8) & 255], rank[x >> 16]);
+}

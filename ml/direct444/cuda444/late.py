@@ -64,3 +64,41 @@ def tail_index(cube):
             i = (i + 1) % len(slots)
         slots[i] = value, int(start) | (int(end) << 32)
     return slots, codes
+
+
+def extended_partitions(index, count, quarter):
+    """Enumerate canonical leading moves and nonempty 16-turn partitions.
+
+    Count valid completions first, then unrank a permutation of the job IDs.
+    The number of jobs can exceed a trillion, so never materialize them.
+    """
+    from math import gcd
+
+    if not 0 <= index < count or not 17 <= quarter <= 25:
+        raise ValueError("invalid extended partition")
+    extra = quarter - 16
+    chunks = []
+    for m in range(27):
+        n = int(ALLOWED[m].sum())
+        chunks.append([j for j in range(21) if n * j // 21 < n * (j + 1) // 21])
+    weights = np.array([len(v) for v in chunks], np.int64)
+    tables = []
+    for _ in range(extra + 1):
+        table = (ALLOWED * weights).cumsum(axis=1)
+        tables.append(table)
+        weights = table[:27, -1]
+    total = int(tables[-1][27, -1])
+    stride = int(total * 0.6180339887498949)
+    while gcd(stride, total) != 1:
+        stride += 1
+    for i in range(index, total, count):
+        rank = (i * stride + 71) % total
+        last = 27
+        moves = []
+        for table in reversed(tables):
+            row = table[last]
+            last = int(row.searchsorted(rank, side="right"))
+            if last:
+                rank -= int(row[last - 1])
+            moves.append(last)
+        yield tuple(moves[:-1]), last * 21 + chunks[last][rank]

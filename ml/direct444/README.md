@@ -203,6 +203,16 @@ use the time for the continuation. On these inputs the `seconds` field
 counts only the additional time. See the [benchmark commands](../../bench/direct444-late.md#reproduction)
 to reproduce the two separate passes.
 
+The default continuation uses a last wide quarter turn at move 16.
+Use `--quarter 17` through `--quarter 25` to try a specific later move.
+The worker charges the extra leading moves to the solution length,
+then joins a 16-turn centre search to the remaining wing and outer
+lookups. It scores centre and wing permutations in blocks of four
+moves before replaying all 96 stickers on selected candidates.
+With an existing verified word, this explores only the requested
+cutoff and keeps the shorter result. Without one it also runs the
+initial ranked search. This is a timed sample of the search space.
+
 After staging opposite centre colours the matching search retains the
 two locations of each of the 12 types of wing. It allows all 18 outer turns
 and three wide half turns. This removes the intermediate requirement to
