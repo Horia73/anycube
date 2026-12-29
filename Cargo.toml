@@ -17,6 +17,8 @@ exclude = ["/bench", "/PLAN.md", "/app/wasm", "/app/tests"]
 # interface offers it, so `app` brings it in.
 [features]
 default = ["app"]
+# Spend 256 MiB on the longer joint wing and centre filter.
+tail8 = []
 app = ["dep:tiny_http", "dep:serde_json", "robots"]
 robots = ["dep:serialport", "dep:serde_json"]
 

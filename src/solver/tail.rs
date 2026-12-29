@@ -1,4 +1,4 @@
-//! A blocked Bloom filter for phase 3 with exactly seven moves to go.
+//! A blocked Bloom filter for phase 3 with seven or eight moves to go.
 //! Independent wing and centre bounds both allow many states that cannot
 //! finish together. Enumerate legal suffixes backwards, starting with a
 //! wide half turn (a final face turn is left to the 3x3x3). A collision can
@@ -13,15 +13,16 @@ use crate::tables::{
     load_or_gen, p3_flips_parity, sigma_move, sigma_rank, table_dir, Bytes, Tabs, P3_MOVES,
 };
 
-const WORDS: usize = 1 << 22;
-pub(super) const DEPTH: usize = 7;
+pub(super) const DEPTH: usize = if cfg!(feature = "tail8") { 8 } else { 7 };
+const WORDS: usize = if DEPTH == 8 { 1 << 25 } else { 1 << 22 };
+const CACHE: &str = if DEPTH == 8 { "tail444-eight.bin" } else { "tail444-seven.bin" };
 
 pub(super) struct Tail(Bytes);
 
 impl Tail {
     pub(super) fn load(tabs: &Tabs) -> Self {
         Self(load_or_gen(
-            &table_dir().join("tail444-seven.bin"),
+            &table_dir().join(CACHE),
             WORDS * 8,
             || {
                 let mut words = vec![0u64; WORDS];
