@@ -82,6 +82,33 @@ and can return a verified answer before an outstanding batch finishes.
 It waits for a verified answer if necessary. There is no real-time
 guarantee on other inputs or hardware.
 
+## More time with the same weights
+
+A [wider CPU search](direct444-portable-wide.tsv) on the first ten
+development inputs retained 602,708 reductions, up from 73,926. Case 3
+improved by one move and nine tied. The mean changed from **39.80 to
+39.70** while average response time increased from 3.539 to **15.632 s**.
+The GPU reference on these ten is 38.10. All ten longer searches passed
+both replay checks. This small pilot explores a time tradeoff and does
+not estimate a population gain. The archives keep the faster defaults.
+
+To reproduce the experimental build, change the following constants
+in the portable worker at `800935c` and rebuild. Keep the same weights,
+all other options and the first ten inputs from seed 9203820. These
+changes widen the native search. They do not implement the CUDA pairing
+algorithm.
+
+| Setting in `src/main.rs` | Portable default | Pilot |
+|---|---:|---:|
+| `MAX_ROOTS` | 12,500 | 100,000 |
+| `BEAM_ROOTS` and outer beam width | 4,096 | 16,384 |
+| `n2` and `k3` | 100,000 | 250,000 |
+| `joint_nodes` for the request | 48,000,000 | 250,000,000 |
+| Generator `time_limit_ms` | 2,280 | 11,200 |
+| Maximum reduction length | 26 | 27 |
+| Stop new search work, ms | 3,460 | 15,600 |
+| Return available verified answer, ms | 3,720 | 16,000 |
+
 ## Cross-platform checks
 
 [Recorded requests](direct444-portable-platforms.tsv) include the
