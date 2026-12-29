@@ -206,9 +206,18 @@ class Walks:
     """Canonical walks in reverse order, so the labels obey the search's move mask."""
 
     def __init__(
-        self, cube: Cube, device: str, outer_start: int = 0, *, outer_only: bool = False
+        self,
+        cube: Cube,
+        device: str,
+        outer_start: int = 0,
+        *,
+        outer_only: bool = False,
+        varied: bool = False,
     ):
         self.device = "cuda" if device == "cuda" else "cpu"
+        if varied and (outer_start or outer_only):
+            raise ValueError("varied walks require all turns throughout the walk")
+        self.varied = varied
         if outer_only and outer_start:
             raise ValueError("choose either mixed or outer-only walks")
         # A reduced cube's centres fix its frame throughout the finish.
@@ -227,7 +236,7 @@ class Walks:
             device=self.device,
         )
         self.outer_start = outer_start
-        if outer_start:
+        if outer_start or varied:
             if outer_start < 0:
                 raise ValueError("negative outer start")
             # 7560 is divisible by all unrestricted, outer-only and
@@ -251,7 +260,7 @@ class Walks:
         if self.outer_start > depth:
             raise ValueError("outer start exceeds walk depth")
         choices = torch.randint(
-            7560 if self.outer_start else self.period,
+            7560 if self.outer_start or self.varied else self.period,
             (depth, trajectories),
             generator=g,
             device=dev,
@@ -263,11 +272,24 @@ class Walks:
                 self.outer_start, depth + 1, (trajectories,), generator=g, device=dev
             )
             boundary[::4] = -1
+        if self.varied:
+            # Mix unrestricted walks with walks in which wide moves become
+            # gradually more likely farther from the goal. The near-goal
+            # probability is sampled independently for each walk. Neither
+            # move family is ever forbidden at a particular distance.
+            slope = torch.arange(depth, device=dev)[:, None] / max(1, depth - 1)
+            start = 0.035 + 0.19 * torch.rand(trajectories, generator=g, device=dev)
+            p = start + (1 / 3 - start) * slope
+            wide = torch.rand((depth, trajectories), generator=g, device=dev) < p
+            kinds = wide.long() + 1
+            kinds[:, ::2] = 0
         x = self.solved.expand(trajectories, 96)
         m = torch.full((trajectories,), 27, device=dev)
         examples, labels = [], []
         for i, pick in enumerate(choices.unbind()):
-            if self.outer_start:
+            if self.varied:
+                m = self.mixed[kinds[i], m, pick]
+            elif self.outer_start:
                 kind = boundary.gt(i).long() + 2 * boundary.eq(i).long()
                 m = self.mixed[kind, m, pick]
             else:
@@ -360,7 +382,9 @@ def train(args: argparse.Namespace) -> None:
     torch.manual_seed(args.seed)
     args.out.mkdir(parents=True, exist_ok=True)
     cube = Cube(args.geometry)
-    data = Walks(cube, device, args.outer_start, outer_only=args.outer_only)
+    data = Walks(
+        cube, device, args.outer_start, outer_only=args.outer_only, varied=args.varied
+    )
     extra = (
         replay(cube, args.replay, device, args.replay_holds) if args.replay else None
     )
@@ -384,6 +408,8 @@ def train(args: argparse.Namespace) -> None:
     }
     if args.relations:
         config["relations"] = True
+    if args.varied:
+        config["varied"] = True
     if args.outer_only:
         config["outer_only"] = True
     if args.outer_start:
@@ -551,6 +577,11 @@ def main() -> None:
     )
     p.add_argument("--lr", type=float, default=0.002)
     p.add_argument("--policy", type=float, default=0.15)
+    p.add_argument(
+        "--varied",
+        action="store_true",
+        help="mix unrestricted and gradually changing wide-turn frequencies",
+    )
     p.add_argument(
         "--outer-only",
         action="store_true",
