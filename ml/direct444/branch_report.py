@@ -10,6 +10,7 @@ from pathlib import Path
 import numpy as np
 from cube import Cube
 from flex_report import centre_trace, compare, phase, read, rust_rows, verify
+from fresh_report import add_fresh, report_fresh
 from mean_bound import upper_millimoves
 from return_bound import in_family
 
@@ -94,10 +95,11 @@ def results(rows):
             ("control", "seed") if k == "shape" else ("control", "seed", "shape")
         ):
             out[ref + "_to_" + k] = compare([x[ref] for x in rows], lengths)
-    best = [
-        min(x[k] for k in ("control", "guided", "native", "reference", *METHODS))
-        for x in rows
-    ]
+    keys = ("control", "guided", "native", "reference", *METHODS)
+    if "single" in rows[0]:
+        out.update(report_fresh(rows))
+        keys += ("single",)
+    best = [min(x[k] for k in keys if x[k] is not None) for x in rows]
     out["shortest_across_listed_runs"] = {
         "mean": np.mean(best),
         "mean_optimum_upper_99": upper_millimoves(best) / 1000,
@@ -109,6 +111,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("geometry", "reference", "seeds", "rows", "save"):
         parser.add_argument("--" + name, type=Path, required=True)
+    parser.add_argument("--fresh", type=Path)
     parser.add_argument("--rust", type=Path)
     args = parser.parse_args()
     cube = Cube(args.geometry)
@@ -121,16 +124,15 @@ def main():
     if pairs[1]["settings"]["seeds"] != expected:
         raise ValueError("wrong seed file")
     rows = list(checked(cube, baseline, read(args.seeds, len(baseline)), pairs))
+    methods = ("native", "seed", "reference", "control", "guided", *METHODS)
+    if args.fresh:
+        fresh = read(args.fresh, len(baseline))
+        if fresh[1]["settings"]["model"] != pairs[1]["settings"]["model"]:
+            raise ValueError("different spatial model")
+        add_fresh(cube, rows, fresh)
+        methods += ("early", "single")
     if args.rust:
-        args.rust.write_text(
-            "".join(
-                rust_rows(
-                    cube,
-                    rows,
-                    ("native", "seed", "reference", "control", "guided", *METHODS),
-                )
-            )
-        )
+        args.rust.write_text("".join(rust_rows(cube, rows, methods)))
     with args.save.open("w") as f:
         writer = csv.DictWriter(
             f, fieldnames=list(rows[0]), delimiter="\t", lineterminator="\n"
