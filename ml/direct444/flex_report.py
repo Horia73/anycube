@@ -10,7 +10,7 @@ from pathlib import Path
 
 import numpy as np
 from cube import SOLVED, Cube
-from mean_bound import replay
+from mean_bound import replay, upper_millimoves
 
 ARMS = ("seed", "reference", "control", "guided")
 
@@ -171,6 +171,14 @@ def main():
         raise ValueError("pilot requires 128 inputs")
     rows = list(combine(cube, inputs, read(args.base, n), read(args.arms, n)))
     report = summary(rows)
+    # This combines multiple runs for a bound on the population. It is
+    # never counted as a single solver invocation or an eight-second arm.
+    best = [min(r[k] for k in ("native", *ARMS) if r[k] is not None) for r in rows]
+    report["best_across_runs"] = {
+        "mean": float(np.mean(best)),
+        "counts": dict(sorted(Counter(best).items())),
+        "optimal_population_mean_upper_99": upper_millimoves(best) / 1000,
+    }
     with args.save.open("w") as f:
         writer = csv.DictWriter(
             f, fieldnames=list(rows[0]), delimiter="\t", lineterminator="\n"
