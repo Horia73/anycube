@@ -11,6 +11,7 @@ import numpy as np
 from cube import Cube
 from flex_report import centre_trace, compare, phase, read, rust_rows, verify
 from mean_bound import upper_millimoves
+from return_bound import in_family
 
 METHODS = ("shape", "location")
 
@@ -26,6 +27,8 @@ def checked(cube, reference, seeds, rows):
             raise ValueError("wrong position")
         seed = seeds[i]["seed"]
         verify(cube, a, seed)
+        if not in_family(cube, seed["solution"], 15, 28):
+            raise ValueError("unexpected first-pass path")
         if seed["solution"] != orig["seed_word"] or round(seed["seconds"], 6) != float(
             orig["seed_seconds"]
         ):
@@ -51,6 +54,8 @@ def checked(cube, reference, seeds, rows):
                 if not 0 <= kept <= seen:
                     raise ValueError("inconsistent gate counts")
             word = item["solution"]
+            if not in_family(cube, word, 15, 28):
+                raise ValueError("path outside the counted family")
             _, departures, wide = centre_trace(cube, a, word)
             ans[k] = item["moves"]
             ans[k + "_word"] = word

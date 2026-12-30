@@ -29,6 +29,10 @@ def main():
     parser.add_argument("--through", type=int, choices=(27, 28), default=28)
     parser.add_argument("--limit", type=int)
     args = parser.parse_args()
+    if args.through == 28 and max(1, args.cutoff // 9) not in CUTS:
+        parser.error(
+            "--through 28 needs a calibrated second cutoff, use --cutoff <= 24"
+        )
     states = np.load(args.inputs, allow_pickle=False)
     if states.ndim != 2 or states.shape[1] != 96 or states.dtype != np.uint8:
         raise ValueError("need uint8 Nx96 positions")

@@ -76,9 +76,14 @@ class ReportingTest(unittest.TestCase):
         for k in ("native", "seed", "control", "guided", "reference"):
             sample[k] = 1
             sample[k + "_word"] = "Fw'"
-        seed = {"solution": "Fw'", "moves": 1, "quarter": 1, "seconds": 2.0}
+        answer = {"solution": "Fw'", "moves": 1, "quarter": 1, "seconds": 2.0}
+        # A longer valid seed lets an equally long but disallowed candidate
+        # pass the length check and reach the family check.
+        seed = {**answer, "solution": "Fw'" + " U U'" * 8, "moves": 17}
+        sample["seed"] = seed["moves"]
+        sample["seed_word"] = seed["solution"]
         one = {
-            **seed,
+            **answer,
             "gates": [[14, 3]],
             "parts": [5],
             "reductions": [1],
@@ -97,6 +102,7 @@ class ReportingTest(unittest.TestCase):
             {"gates": [[1, 2]]},
             {"parts": [5, 5]},
             {"solution": "Fw"},
+            {"solution": "U U' " * 8 + "Fw'", "moves": 17, "quarter": 17},
             {"moves": 3},
         ):
             with self.assertRaises(ValueError):

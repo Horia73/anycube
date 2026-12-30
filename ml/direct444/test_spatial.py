@@ -20,6 +20,7 @@ from cuda444.spatial import (
     thresholds,
 )
 from cuda444.train_spatial import scramble_slots
+from filter_replay import coordinates
 from test_cube import GEOMETRY
 
 
@@ -45,6 +46,19 @@ class SpatialTest(unittest.TestCase):
         cls.matches = rng.random((len(cls.centers), 24)).argsort(1)
         cls.shapes = shapes(cls.matches)
         cls.values = scores(cls.tables, cls.centers, cls.matches, cls.shapes, 2)
+
+    def test_project_real_stickers(self):
+        cube = Cube(Path(GEOMETRY))
+        c, q, labels = coordinates(cube, cube.apply("")[None])
+        self.assertEqual(int(c[0]), 0)
+        np.testing.assert_array_equal(q[0], np.arange(24))
+        self.assertEqual(int(labels[0]), 0)
+        x = cube.apply("Uw2 F B2 L' Rw2 F2")
+        c, q, labels = coordinates(cube, cube.colors[:, x])
+        vals = scores(self.tables, c, q, labels, 1)
+        self.assertTrue((vals == vals[0]).all())
+        with self.assertRaises(ValueError):
+            coordinates(cube, cube.apply("Fw")[None])
 
     def test_invariant_under_full_geometry_group(self):
         for j, slot in enumerate(self.tables["sites"]):
