@@ -43,6 +43,10 @@ turns separately with the full move set.
 The [symmetry study](../../bench/direct444-orbits.md) checks exact short
 examples, the cost of a phase boundary, explicit meeting tables and
 a 5×5 mean lower bound.
+The [flexible search pilot](../../bench/direct444-flex.md) compares the
+current GPU search and two alternatives on 128 new uniform positions.
+The flexible search averaged 38.4375 OBTM both with and without a
+new 54M scorer. Each GPU solution includes a move-by-move centre check.
 The [Mac port plan](../../bench/direct444-mac-plan.md) measures the
 outer finish with known reductions and compares it with a complete
 unassisted Mac run. It includes a per-request quality and latency check.
