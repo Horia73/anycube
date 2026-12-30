@@ -40,6 +40,9 @@ search alongside native normal mode on a 16 GiB M1 Pro.
 The [returning-path experiment](../../bench/direct444-reopen.md) permits
 late wide quarter turns during wing pairing and checks the last 15
 turns separately with the full move set.
+The [symmetry study](../../bench/direct444-orbits.md) checks exact short
+examples, the cost of a phase boundary, explicit meeting tables and
+a 5×5 mean lower bound.
 The [Mac port plan](../../bench/direct444-mac-plan.md) measures the
 outer finish with known reductions and compares it with a complete
 unassisted Mac run. It includes a per-request quality and latency check.
