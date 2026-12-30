@@ -29,7 +29,7 @@ class MatchWorker(Worker):
 
     def shard(self, s, index, n, start=None, emit=None):
         t = sync() if start is None else start
-        state = self.cube.apply(s)
+        state = self.cube.apply(s) if isinstance(s, str) else s
         if np.all(state.reshape(6, 16) == state[::16, None]):
             self.cube.verify(state, "")
             return {"moves": 0, "solution": "", "seconds": sync() - t, "steps": []}
@@ -154,7 +154,7 @@ class MatchWorker(Worker):
         """Keep a verified answer while scanning new late quarter turns."""
         if not self.ranked:
             raise ValueError("late search needs a ranking")
-        state = self.cube.apply(s)
+        state = self.cube.apply(s) if isinstance(s, str) else s
         if incumbent is None:
             row = self.shard(s, index, n, start, emit)
         else:
