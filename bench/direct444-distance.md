@@ -6,6 +6,8 @@ or more moves. Even a perfect solver would rarely get below 34. The
 counting argument provides a population bound. A particular cube might
 be solved in 15 turns, or it might require more than 35.
 
+[Uniform sample, upper confidence limit and flexible wide turns](direct444-population.md)
+
 [Integer counts by depth](direct444-distance.tsv) · [Wide-turn cutoffs](direct444-limits.tsv) · [Code](../ml/direct444/distance.py)
 
 | Length | Upper bound on fraction solvable in this many moves or fewer | Illustrative fraction at exactly this length |
