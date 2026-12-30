@@ -7,11 +7,8 @@ D u rng_next(u &x) {
     x ^= x << 5;
     return x;
 }
-K simulate(u n, u seed, u length, const float *cdf, const b *wing, const u *back,
-           const u *classes, const b *bins, const ul *multiplier, u *hist) {
-    u i = ID;
-    if (i >= n)
-        return;
+D u draw_matching(u i, u seed, u length, const float *cdf, const b *wing,
+                  const u *back, b *q) {
     ul init = (((ul)seed) << 32) + i;
     init = (init ^ (init >> 30)) * 0xbf58476d1ce4e5b9ull;
     init = (init ^ (init >> 27)) * 0x94d049bb133111ebull;
@@ -29,7 +26,6 @@ K simulate(u n, u seed, u length, const float *cdf, const b *wing, const u *back
         path[j] = (b)k;
     }
     u c = 0;
-    b q[24];
 #pragma unroll
     for (int t = 0; t < 24; t++)
         q[t] = t;
@@ -40,6 +36,15 @@ K simulate(u n, u seed, u length, const float *cdf, const b *wing, const u *back
         for (int t = 0; t < 24; t++)
             q[t] = wing[24 * m + q[t]];
     }
+    return c;
+}
+K simulate(u n, u seed, u length, const float *cdf, const b *wing, const u *back,
+           const u *classes, const b *bins, const ul *multiplier, u *hist) {
+    u i = ID;
+    if (i >= n)
+        return;
+    b q[24];
+    u c = draw_matching(i, seed, length, cdf, wing, back, q);
     u code = bins[(cycles(q) * multiplier[0]) >> 52];
     if (code < 77)
         atomicAdd(hist + classes[c] * 77 + code, 1);
