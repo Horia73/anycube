@@ -478,12 +478,19 @@ class Twin:
         )
 
     def compact16(self, state, p):
+        return self.compact_staged(state, p, 16)
+
+    def compact_staged(self, state, p, depth):
+        if depth not in (15, 16):
+            raise ValueError("compact scoring requires depth 15 or 16")
         if not hasattr(self, "blocks"):
 
             def blocks(tab):
                 x = gpu(tab)
                 y = x[:, x].reshape(729, 24)
-                return cp.pad(y[:, y].reshape(-1, 24), ((0, 0), (0, 8)))
+                four = y[:, y].reshape(-1, 24)
+                three = x[:, y].reshape(-1, 24)
+                return cp.pad(cp.vstack((four, three)), ((0, 0), (0, 8)))
 
             self.blocks = cp.hstack((blocks(self.ct), blocks(self.wp)))
         n = len(p)
@@ -502,6 +509,7 @@ class Twin:
             self.compact,
             pairs,
             centers,
+            depth,
         )
         return pairs, centers
 
@@ -632,7 +640,9 @@ class Twin:
         scan_long=None,
         compact=False,
         stream_cutoff=1,
+        selector=None,
     ):
+        select = self.select if selector is None else selector
         only30 = through == 30
         if only30 and (
             set(groups) != {16}
@@ -654,14 +664,19 @@ class Twin:
                     break
                 source = p[start : start + 12600000]
                 screened = (
-                    compact and d == 16 and cutoff < 256 and (first == 0 or only30)
+                    compact
+                    and d in (15, 16)
+                    and cutoff < 256
+                    and (first == 0 or only30)
                 )
                 if screened:
-                    ctx, chosen_rows = self.select(
-                        self.compact16(state, source), 2 if only30 else 0, cutoff
+                    ctx, chosen_rows = select(
+                        self.compact_staged(state, source, d),
+                        2 if only30 else 16 - d,
+                        cutoff,
                     )
                     a = source[chosen_rows]
-                    a[:, 2] &= 1048575
+                    a[:, 2] &= 1048575 if d == 16 else 32767
                     full = self.replay_full(state, a, d)
                 else:
                     a, full, ctx = self.roots(state, source, d)
@@ -680,16 +695,16 @@ class Twin:
                     # before the low-cost zero- and one-turn probes.
                     if cutoff < 256:
                         if not screened and level == (0 if d >= 15 else 2):
-                            chosen, keep = self.select(ctx, 27 - d - 11, cutoff)
+                            chosen, keep = select(ctx, 27 - d - 11, cutoff)
                         if d + level + 11 == 28:
                             # At depth 16 this is just one forward turn.
                             score, threshold = (
                                 (1, cutoff) if d == 16 else (2, max(1, cutoff // 9))
                             )
-                            chosen, idx = self.select(chosen, score, threshold)
+                            chosen, idx = select(chosen, score, threshold)
                             keep = idx if keep is None else keep[idx]
                         if stream and not only30:
-                            chosen, idx = self.select(chosen, 2, stream_cutoff)
+                            chosen, idx = select(chosen, 2, stream_cutoff)
                             keep = idx if keep is None else keep[idx]
                     width = self.fdepths[level + 1] - self.fdepths[level]
                     block = min(6000000, (1 << 29) // int(width))

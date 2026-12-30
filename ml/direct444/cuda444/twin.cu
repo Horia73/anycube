@@ -456,14 +456,15 @@ K prioritize(u n, const b *pairs, const u *center, const u *classes, const b *bi
 }
 
 // Each warp computes the 24 wing locations and 24 centre colours directly
-// from a packed 16-move path. Delay full sticker replay until after scoring.
+// from a packed 15- or 16-move path. Delay full sticker replay until after scoring.
 K compact16(u n, const uint4 *parents, const b *start, const b *maps, const b *axis,
-            const b *colors, const b *rank, b *pairs, u *center) {
+            const b *colors, const b *rank, b *pairs, u *center, u depth) {
     u i = ID / 32, k = ID % 32;
     if (i >= n)
         return;
     uint4 w = parents[i];
-    u tail = w.z & 0xfffff;
+    // The final three-turn permutations immediately follow the four-turn ones.
+    u tail = depth == 15 ? 531441 + (w.z & 32767) : (w.z & 0xfffff);
     u mid = w.y % 531441;
     u mid2 = (w.x % 729) * 729 + w.y / 531441;
     u head = w.x / 729;

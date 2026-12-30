@@ -165,7 +165,7 @@ def summary(rows):
     return report
 
 
-def rust_rows(cube, rows):
+def rust_rows(cube, rows, methods=("native", *ARMS)):
     """Use the inverse of the native word to reproduce the input up to recoloring."""
     for r in rows:
         a = np.array(["URFDLB".index(v) for v in r["facelets"]], np.uint8)
@@ -180,7 +180,7 @@ def rust_rows(cube, rows):
         scramble = " ".join(inverse)
         if not np.array_equal(colors[cube.apply(scramble, SOLVED)], a):
             raise ValueError("inverse scramble does not reproduce the position")
-        for arm in ("native", *ARMS):
+        for arm in methods:
             if r[arm] is not None:
                 yield scramble + "\t" + r[arm + "_word"] + "\n"
 
