@@ -28,9 +28,14 @@ def num(a, b, c):
     )
 
 
-def maps(c):
+def symmetry_frames(c):
+    """All 24 rotations and the corresponding 24 reflected frames."""
     mirror = np.arange(96).reshape(6, 4, 4)[[0, 4, 2, 3, 1, 5], :, ::-1].ravel()
-    sym = np.concatenate([c.frames, c.frames[:, mirror]])
+    return np.concatenate([c.frames, c.frames[:, mirror]])
+
+
+def maps(c):
+    sym = symmetry_frames(c)
     # position of stickers when held with this change of axes
     labels = np.empty((48, 36), int)
     for j, p in enumerate(sym):
