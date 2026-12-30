@@ -10,6 +10,7 @@ from pathlib import Path
 
 import numpy as np
 from cube import SOLVED, Cube
+from cuda444.g2geom import CT
 from mean_bound import replay, upper_millimoves
 
 ARMS = ("seed", "reference", "control", "guided")
@@ -35,6 +36,29 @@ def compare(before, after):
 def phase(cube, word):
     moves = [cube.names.index(name) for name in word.split()]
     return max((j for j, m in enumerate(moves, 1) if m >= 18 and m % 3 != 1), default=0)
+
+
+def centre_trace(cube, state, word):
+    """Track actual losses of opposite-colour grouping, in any cube orientation."""
+    first = None
+    was_grouped = False
+    departures = last_wide = 0
+    for j, name in enumerate(["", *word.split()]):
+        if j:
+            move = cube.names.index(name)
+            state = state[cube.raw[move]]
+            if move >= 18:
+                last_wide = j
+        axes = state[CT].reshape(3, 8) % 3
+        grouped = bool((axes == axes[:, :1]).all())
+        if grouped and first is None:
+            first = j
+        if was_grouped and not grouped:
+            departures += 1
+        was_grouped = grouped
+    if not was_grouped:
+        raise ValueError("solution ends with ungrouped centres")
+    return first, departures, last_wide
 
 
 def verify(cube, state, item):
@@ -90,6 +114,11 @@ def combine(cube, inputs, base, arms):
             row[k + "_word"] = item["solution"]
             row[k + "_seconds"] = round(item["seconds"], 6)
             row[k + "_quarter"] = item["quarter"]
+            trace = (None, None, None)
+            if item["solution"] is not None:
+                trace = centre_trace(cube, state, item["solution"])
+            for name, value in zip(("first_grouped", "departures", "wide"), trace):
+                row[k + "_" + name] = value
         for k in ("control", "guided"):
             data = arms[i][k]
             for field in ("ranked", "roots", "late"):
@@ -120,6 +149,8 @@ def summary(rows):
                 max_s=max(elapsed),
                 over8=sum(t >= 8 for t in elapsed),
                 late_winners=sum(r[k + "_quarter"] > 17 for r in good),
+                reopened=sum(r[k + "_departures"] > 0 for r in good),
+                outer_tail_moves=sum(r[k] - r[k + "_wide"] for r in good),
             )
         report[k] = data
     for a, b in (

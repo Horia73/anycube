@@ -4,8 +4,8 @@ import hashlib
 import unittest
 
 import numpy as np
-from cube import Cube
-from flex_report import combine, compare, rust_rows, summary, verify
+from cube import SOLVED, Cube
+from flex_report import centre_trace, combine, compare, rust_rows, summary, verify
 from test_cube import GEOMETRY
 
 
@@ -25,6 +25,18 @@ class ReportTest(unittest.TestCase):
             "roots": 300,
             "parts": [1],
         }
+
+    def test_departures_in_any_orientation(self):
+        c = self.cube
+        self.assertEqual(centre_trace(c, SOLVED, ""), (0, 0, 0))
+        path = "Uw R2 U R2 Uw"
+        undo = "Uw' R2 U' R2 Uw'"
+        for frame in c.frames:
+            state = c.apply(path, SOLVED[frame])
+            self.assertEqual(centre_trace(c, state, undo), (0, 1, 5))
+        self.assertEqual(centre_trace(c, c.apply("U Rw2 Fw"), "Fw' Rw2 U'"), (1, 0, 2))
+        with self.assertRaises(ValueError):
+            centre_trace(c, SOLVED, "Uw")
 
     def test_paired_statistics(self):
         cost = compare([40, 41, 38], [39, 41, 39])
@@ -47,6 +59,8 @@ class ReportTest(unittest.TestCase):
         b = {1: {"id": self.fingerprint, "guided": self.item, "control": self.item}}
         result = list(combine(self.cube, inputs, a, b))
         self.assertEqual(summary(result)["reference_to_guided"]["ties"], 1)
+        self.assertEqual(summary(result)["guided"]["reopened"], 0)
+        self.assertEqual(summary(result)["guided"]["outer_tail_moves"], 0)
         replay = list(rust_rows(self.cube, result))
         self.assertEqual(len(replay), 5)
         for word in replay:
