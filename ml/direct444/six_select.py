@@ -70,7 +70,8 @@ DUAL = {
 }
 MEET = {n: {"meet-" + k: k for k in (*DUAL[n].values(), *DUAL[n])} for n in (5, 6)}
 RANK = {5: "waves", 6: "axes-sym"}
-RELAYS = {"relay": "csdpe", "relay-pe": "pe", "tail": ""}
+RELAYS = {"relay": "csdpe", "relay-pe": "pe", "tail": "", "relay-adapt": "csdpe"}
+TRAINED = {5: "mix", 6: "adapt"}
 MODES = {
     5: (
         "ranked",
@@ -339,7 +340,8 @@ def build(folder, g, common, mode):
     if mode in RELAYS:
         from nx_relay import configure as relay
 
-        return relay(build(folder, g, common, RANK[g.n]), keys=RELAYS[mode])
+        parent = TRAINED[g.n] if mode == "relay-adapt" else RANK[g.n]
+        return relay(build(folder, g, common, parent), keys=RELAYS[mode])
     if mode == "ranked":
         from copy import copy
 
@@ -454,8 +456,9 @@ def configuration(folder, n, path, mode, width, keep, device, student=None):
     if mode not in MODES[n] or not 1 <= keep <= min(width, 65535):
         raise ValueError("bad mode or search size")
     if mode in RELAYS:
-        cfg = configuration(folder, n, path, RANK[n], width, keep, device)
-        cfg.update(mode=mode, parent=RANK[n], relay=RELAYS[mode])
+        parent = TRAINED[n] if mode == "relay-adapt" else RANK[n]
+        cfg = configuration(folder, n, path, parent, width, keep, device, student)
+        cfg.update(mode=mode, parent=parent, relay=RELAYS[mode])
         return cfg
     if mode == "ranked":
         cfg = configuration(folder, n, path, RANK[n], width, keep, device)

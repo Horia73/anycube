@@ -15,6 +15,7 @@ from five_stages import ACTIONS, Stage
 from n_geometry import Geometry
 from n_solve import Orbits
 from nx_relay import Guidance, Tail, configure
+from six_select import configuration
 from six_waves import WaveFive
 
 
@@ -35,6 +36,22 @@ class RelayTest(unittest.TestCase):
             {k: Stage(c, k, 16, 1).eval() for k in ACTIONS},
             Outer(Stage(c, "z", 16, 1).eval()),
         )
+
+    @patch("six_select.digest", side_effect=str)
+    def test_adapted_configuration_preserves_the_student(self, _):
+        for n, parent, blend in ((5, "mix", 0.55), (6, "adapt", 1.0)):
+            args = Path("models"), n, Path("inputs.npy")
+            options = 8192, 1024, "cpu", Path("test.npz")
+            cfg = configuration(*args, "relay-adapt", *options)
+            control = configuration(*args, parent, *options)
+            self.assertEqual(cfg["models"], control["models"])
+            self.assertEqual(cfg["models"][f"adapted{n}.npz"], "test.npz")
+            self.assertEqual(cfg["parent"], parent)
+            self.assertEqual(cfg["blend"], blend)
+            self.assertEqual(cfg["relay"], "csdpe")
+            self.assertNotIn(
+                f"adapted{n}.npz", configuration(*args, "relay", *options)["models"]
+            )
 
     @torch.inference_mode()
     def test_components_and_every_child_against_full_stickers(self):

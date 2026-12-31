@@ -47,7 +47,7 @@ class CascadeTest(unittest.TestCase):
         g = Geometry(9)
         with tempfile.TemporaryDirectory() as folder:
             filename = Path(folder) / "base.npz"
-            archive = {}
+            archive: dict = {}
             Band(g, "9", 16, 1).export(archive)
             np.savez(filename, **archive)
             cls.base = Rows(9, "cpu", filename)
@@ -148,7 +148,7 @@ class CascadeTest(unittest.TestCase):
                 front, source, which, seq = self.fixture(n)
                 install(front, children=0, commit=commit)
                 key = str(len(which))
-                stats = {"steps": [], "evals": 0}
+                stats: dict = {"steps": [], "evals": 0}
                 result = front.step(source, key, which, 4, 2, stats, 20)
                 x, trace, cost, _ = result
                 self.assertEqual(len(x), 2)
@@ -267,7 +267,7 @@ class CascadeTest(unittest.TestCase):
             install(front, trials=0)
         front.step = lambda *args: args
         install(front)
-        args = (source, "l", which, 64, 3, {}, 40)
+        args: tuple = (source, "l", which, 64, 3, {}, 40)
         self.assertEqual(front.step(*args)[1:], args[1:])
         with self.assertRaises(ValueError):
             install(front)
