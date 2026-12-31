@@ -14,6 +14,7 @@ from n_geometry import Geometry
 from n_solve import validate
 from n_uniform import direct
 from n_uniform_report import rust_states
+from six_run import PLANS, combine
 from six_select import configuration
 
 
@@ -88,7 +89,26 @@ def summarize(rows, comparisons):
         print(*x, "vs", *y, compare(buckets[tuple(x)], buckets[tuple(y)]))
 
 
-def run(folder, out, exe):
+def combined(folder, runs, rows, pairs):
+    """Reproduce the fixed ensemble in six_run, including the cost of each try."""
+    for n, plan in PLANS.items():
+        g, _, xs = inputs(folder, "fresh", n)
+        paths = []
+        for group, mode, width, keep in plan:
+            spec = next(s for s in runs if s[0] == group)
+            if spec[1:3] != ["fresh", n] or spec[4:7] != [len(xs), width, keep]:
+                raise ValueError("unexpected ensemble parameters")
+            records = (folder / "logs" / (group + ".jsonl")).read_text().splitlines()
+            arm = [r for r in map(json.loads, records) if r["config"]["mode"] == mode]
+            if [r["case"] for r in arm] != list(range(len(xs))):
+                raise ValueError("misaligned ensemble inputs")
+            paths.append(arm)
+        for i, x in enumerate(xs):
+            res = combine(g, x, [arm[i] for arm in paths])
+            record(rows, pairs, g, "combined" + str(n), "all", "", i, x, res)
+
+
+def run(folder, out, exe, include_combined=False):
     plan = json.loads((folder / "trials.json").read_text())
     rows: list[dict] = []
     pairs: dict[int, list] = defaultdict(list)
@@ -106,6 +126,8 @@ def run(folder, out, exe):
         raise ValueError("duplicate group")
     for spec in plan["runs"]:
         audit(folder, spec, rows, pairs)
+    if include_combined:
+        combined(folder, plan["runs"], rows, pairs)
     for n, solutions in pairs.items():
         if exe:
             rust_states(exe, Geometry(n), solutions)
@@ -124,5 +146,6 @@ if __name__ == "__main__":
     ap.add_argument("folder", type=Path)
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--verify", type=Path)
+    ap.add_argument("--combined", action="store_true")
     args = ap.parse_args()
-    run(args.folder, args.out, args.verify)
+    run(args.folder, args.out, args.verify, args.combined)

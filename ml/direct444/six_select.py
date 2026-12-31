@@ -387,6 +387,32 @@ def configuration(folder, n, path, mode, width, keep, device):
     }
 
 
+def solve_case(engine, n, x, width, keep, device):
+    if device == "cuda":
+        torch.cuda.synchronize()
+    start = time.monotonic()
+    if n == 5:
+        r = engine.solve(
+            x,
+            width=width,
+            keep=keep,
+            extra=5,
+            labels=4,
+            frames=True,
+            shared=True,
+            price=0.9,
+            refine=True,
+        )
+    else:
+        r = engine.solve(x, width, keep)
+    if device == "cuda":
+        torch.cuda.synchronize()
+    r["seconds"] = time.monotonic() - start
+    if r["word"] is None:
+        r.setdefault("failed", "z")
+    return r
+
+
 def run(args):
     folder = args.folder
     if args.device == "cpu":
@@ -417,33 +443,12 @@ def run(args):
             if at < len(old):
                 validate(json.loads(old[at]), cfg[j], g, i, x)
             else:
-                if args.device == "cuda":
-                    torch.cuda.synchronize()
-                start = time.monotonic()
-                if g.n == 5:
-                    r = engines[j].solve(
-                        x,
-                        width=args.width,
-                        keep=args.keep,
-                        extra=5,
-                        labels=4,
-                        frames=True,
-                        shared=True,
-                        price=0.9,
-                        refine=True,
-                    )
-                else:
-                    r = engines[j].solve(x, args.width, args.keep)
-                if args.device == "cuda":
-                    torch.cuda.synchronize()
+                r = solve_case(engines[j], g.n, x, args.width, args.keep, args.device)
                 r.update(
-                    seconds=time.monotonic() - start,
                     config=cfg[j],
                     case=i,
                     id=hashlib.sha256(x.tobytes()).hexdigest(),
                 )
-                if r["word"] is None:
-                    r.setdefault("failed", "z")
                 validate(r, cfg[j], g, i, x)
                 with args.out.open("a") as out:
                     print(json.dumps(r, allow_nan=False), file=out)
