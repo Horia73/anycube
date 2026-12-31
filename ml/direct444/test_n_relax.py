@@ -9,6 +9,7 @@ from n_generic import steps
 from n_geometry import Geometry
 from n_joint import Backwards, Together
 from n_model import Inner
+from n_staged import stage
 
 
 class RelaxTests(unittest.TestCase):
@@ -73,6 +74,15 @@ class RelaxTests(unittest.TestCase):
                 self.assertEqual(new[-1], ("t", old[-1][1]))
             else:
                 self.assertEqual(old, new)
+
+    def test_early_native_cut(self):
+        for n in (6, 7, 8, 9, 10):
+            g = Geometry(n)
+            for frame in g.colors if n % 2 == 0 else g.colors[:1]:
+                root = frame[g.apply("U 3Rw")].astype("uint8")
+                cut, x = stage(g, root, "3Rw' U'")
+                self.assertEqual(cut, 1)
+                g.verify(x, "U'")
 
 
 if __name__ == "__main__":

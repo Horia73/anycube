@@ -85,6 +85,7 @@ class Generic:
         self.delay_sign = False
         self.pool = 512
         self.joint = False
+        self.staged = False
         n = g.n
         self.g = g
         self.dev = dev = relay.idx.device
@@ -203,9 +204,11 @@ class Generic:
             frames,
         )
         staged = False
-        if self.free_axes and self.g.n % 2 == 0:
+        if self.free_axes and self.g.n % 2 == 0 and not self.staged:
             source = colour_choices(source, self.colors[self.frames])
         for key, which in steps(self.g.n, self.joint):
+            if self.staged and key in "laub":
+                continue
             if self.free_axes and key in ("r", "t"):
                 source = colour_choices(source, same_axes(self.colors))
             if key not in "laub" and not staged:

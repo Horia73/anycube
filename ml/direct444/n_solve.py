@@ -186,10 +186,13 @@ def main():
     existing = args.out.read_text().splitlines() if args.out.exists() else []
     current = 0
     for name in args.inputs:
-        if not name.startswith(("full", "cut")):
-            raise ValueError("specify fullN or cutN")
-        full = name.startswith("full")
-        n = int(name[4 if full else 3 :])
+        prefix = next(
+            (mode for mode in ("full", "cut", "staged") if name.startswith(mode)), None
+        )
+        if prefix is None or not name[len(prefix) :].isdigit():
+            raise ValueError("specify fullN, stagedN or cutN")
+        full = prefix != "cut"
+        n = int(name[len(prefix) :])
         g = Geometry(n)
         file = folder / f"{name}.npy"
         roots = np.load(file, allow_pickle=False)[: args.count]
@@ -235,6 +238,11 @@ def main():
 
             configure(folder, g, args.variant, config, front)
         if relay is not None:
+            if prefix == "staged":
+                if isinstance(front, Generic):
+                    front.staged = True
+                elif isinstance(front, Front):
+                    front.keys = front.keys.removeprefix("laub")
             solver = Orbits(g, relay, front)
         for i, root in enumerate(roots):
             if current < len(existing):
