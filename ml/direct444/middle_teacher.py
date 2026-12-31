@@ -53,7 +53,7 @@ def reduced(cube, states):
     palette = np.argsort(cube.colors, axis=1).astype(B)[possible.argmax(1)]
     y = np.take_along_axis(palette, states, axis=1)
     ep = wing_ids(y)
-    ok &= (ep[:, :12] % 12 == ep[:, 12:] % 12).all(1)
+    ok &= ((ep[:, :12] + 12) % 24 == ep[:, 12:]).all(1)
     ok &= (ep[:, :12] // 12).sum(1) % 2 == 0
     points = y[:, CORNERS]
     twist = (points % 3 == 0).argmax(2)
@@ -62,6 +62,7 @@ def reduced(cube, states):
     i = np.arange(len(y))[:, None]
     j = np.arange(8)
     perm = lookup[6 * points[i, j, (twist + 1) % 3] + points[i, j, (twist + 2) % 3]]
+    ok &= (np.sort(perm, axis=1) == np.arange(8)).all(1) & (twist.sum(1) % 3 == 0)
     ok &= parity(perm) == parity(ep[:, :12] % 12)
     return ok
 
@@ -117,6 +118,19 @@ def transformations(cube, depth):
 def load(cube: Cube, source: Path):
     with source.open() as f:
         rows = list(csv.DictReader(f, delimiter="\t"))
+    if not rows:
+        raise ValueError("empty source")
+    if "root" in rows[0]:
+        # A published label TSV also suffices to repeat the search. Use
+        # only its verified paths as upper bounds, ignoring optimal/lower.
+        roots = np.stack(
+            [np.asarray(["URFDLB".index(v) for v in x["root"]], B) for x in rows]
+        )
+        words = [r["word"] for r in rows]
+        coordinates(cube, roots)
+        verify(cube, roots, words)
+        upper = [[cube.names.index(token) for token in word.split()] for word in words]
+        return roots, np.asarray([int(r["q"]) for r in rows]), upper
     starts = np.stack(
         [np.asarray(["URFDLB".index(v) for v in x["facelets"]], B) for x in rows]
     )
