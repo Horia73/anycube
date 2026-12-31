@@ -126,6 +126,17 @@ impl SolverN {
     /// axis may end on any pair of faces, and the cube is held accordingly
     /// afterwards.
     pub(crate) fn stage_centres(&self, g: &Geometry, f: &[u8], own: bool, p: &Staging) -> Result<Vec<Vec<usize>>, String> {
+        self.stage_observed(g, f, own, p, |_, _, _| {})
+    }
+
+    fn stage_observed(
+        &self,
+        g: &Geometry,
+        f: &[u8],
+        own: bool,
+        p: &Staging,
+        mut observe: impl FnMut(usize, &Step, &[Cand]),
+    ) -> Result<Vec<Vec<usize>>, String> {
         let n = g.n;
         let trace = std::env::var_os("CUBEN_TRACE").is_some();
         let (odd, half, last) = (n % 2 == 1, n / 2, n - 1);
@@ -170,6 +181,10 @@ impl SolverN {
             };
             for (number, step) in steps.iter().enumerate() {
                 cands = self.advance(g, cands, step, pass, p)?;
+                if let Some(next) = steps.get(number + 1) {
+                    observe(pass, next, &cands);
+                }
+                cands.truncate(p.width);
                 if trace {
                     let lens: Vec<String> = cands.iter().map(|c| c.moves.len().to_string()).collect();
                     eprintln!("  staging, axis {}, step {} of {}: {}", pass + 1, number + 1, steps.len(), lens.join(" "));
@@ -276,10 +291,12 @@ impl SolverN {
         let mut next: Vec<Cand> = next.into_iter().map(|x| x.1).collect();
         next.sort_by(|x, y| (x.moves.len(), &x.f).cmp(&(y.moves.len(), &y.f)));
         next.dedup_by(|x, y| x.f == y.f);
-        next.truncate(p.width);
         Ok(next)
     }
 }
+
+#[cfg(test)]
+mod probe;
 
 #[cfg(test)]
 mod tests {
