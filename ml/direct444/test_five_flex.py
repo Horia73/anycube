@@ -4,7 +4,7 @@ from pathlib import Path
 
 import numpy as np
 import torch
-from five import HOME, Five
+from five import CENTRES, HOME, Five
 from five_bridge import OPEN, Bridge, Reverse
 from five_equator import WIDE_E, Equator, ReverseE
 from five_flex import recipe, verify
@@ -14,6 +14,7 @@ from five_uniform import sample
 from n_geometry import Geometry
 from n_joint import Together
 from six_flex import BACKGROUND, Flexible, Walks
+from six_routes import aligned_frames
 
 
 class FlexTest(unittest.TestCase):
@@ -25,6 +26,30 @@ class FlexTest(unittest.TestCase):
         cls.cube = Five(
             Path(os.environ.get("FLEX_ROOT", "target/direct555")) / "geometry.json"
         )
+
+    def test_projection_recovers_all_three_axes(self):
+        c = self.cube
+        x = np.stack([c.apply(turn) for turn in ("Uw", "Rw", "Fw")])
+        target = HOME[CENTRES] % 3
+        _, frames = np.unique(c.colors[:, :3] % 3, axis=0, return_index=True)
+        choices = aligned_frames(
+            torch.tensor(x[:, CENTRES] % 3),
+            torch.tensor(target),
+            torch.tensor(frames),
+            torch.tensor(c.colors),
+        )
+        self.assertEqual(choices.shape, (3, 2))
+        for root, row in zip(x, choices.tolist(), strict=True):
+            for f in row:
+                rotated = c.colors[f][root[c.frames[f].argsort()]]
+                self.assertTrue(np.array_equal(rotated[CENTRES] % 3 == 1, target == 1))
+        with self.assertRaises(ValueError):
+            aligned_frames(
+                torch.tensor((target[None] + 1) % 3),
+                torch.tensor(target),
+                torch.tensor(frames),
+                torch.tensor(c.colors),
+            )
 
     def test_signed_goal_equals_enumerating_legal_labels(self):
         c = self.cube

@@ -12,6 +12,17 @@ from six_flex import OPEN_ALL, OPEN_TWO, Flexible
 OPTIONS = {"flex-half": ACTIONS["q"], "flex-two": OPEN_TWO, "flex-all": OPEN_ALL}
 
 
+def aligned_frames(axes, target, frames, colors):
+    """Front.prepare already undid each spatial frame, so the pure axis varies."""
+    basis = torch.arange(3, device=axes.device)
+    pure = ((axes[:, :, None] == basis) == (target[:, None] == basis)).all(1)
+    if not bool(pure.any(1).all()):
+        raise ValueError("the projection has no staged centre axis")
+    # Each source axis has exactly two maps to R/L, up to axis signs.
+    options = torch.stack([frames[colors[frames, i] % 3 == 1] for i in range(3)])
+    return options[pure.long().argmax(1)]
+
+
 def configure_bridge(folder, g, mode, config, front, relay):
     if g.n != 6:
         raise ValueError("use six layers")

@@ -47,20 +47,23 @@ class Orbits:
         dev = self.device
         x = full.index_select(1, self.projections[k])
         axes = x.index_select(1, self.ct) % 3
-        if self.bridge is not None and r.route != "reopen":
-            staged = (axes == 1) == (self.axes == 1)
-            eligible = r.frames[r.colors[r.frames, 1] % 3 == 1]
+        partial = self.bridge is not None and r.route != "reopen"
+        if partial:
+            from six_routes import aligned_frames
+
+            eligible = aligned_frames(axes, self.axes, r.frames, r.colors)
         else:
-            staged = axes == self.axes
-            eligible = r.frames
-        if not bool((x[:, 12::25] == self.middle).all() & staged.all()):
+            eligible = r.frames[None].expand(len(x), -1)
+        if not bool((x[:, 12::25] == self.middle).all()) or (
+            not partial and not bool((axes == self.axes).all())
+        ):
             raise ValueError(f"orbit {k} has unstaged centres")
-        # Six axis choices for a single start. For a large pool, allocate
+        # Two or six axis choices for a single start. For a large pool, allocate
         # at least one frame to every source and bound C's label expansion.
         count = len(x)
-        replicas = max(1, min(len(eligible), 2048 // count))
+        replicas = max(1, min(eligible.shape[1], 2048 // count))
         ids = torch.arange(count, device=dev).repeat_interleave(replicas)
-        frames = eligible[torch.arange(len(ids), device=dev) % len(eligible)]
+        frames = eligible[ids, torch.arange(len(ids), device=dev) % eligible.shape[1]]
         base = cost[0]
         offset = cost[ids] - base
         paths = torch.full(
@@ -73,6 +76,10 @@ class Orbits:
         paths[:, -2] = ids.byte()
         paths[:, -1] = frames.byte()
         x, paths = r.reframe(x[ids], paths, frames)
+        if partial and not bool(
+            ((x.index_select(1, self.ct) % 3 == 1) == (self.axes == 1)).all()
+        ):
+            raise ValueError("misaligned projected centre axis")
         local = {"evals": 0}
         stats["orbits"][str(k)] = local
         if self.bridge is not None:
