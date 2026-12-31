@@ -66,6 +66,7 @@ struct Front {
     spent: u64,
     found: usize,
     decided: bool,
+    native_end: Option<usize>,
 }
 
 /// A variant in another frame whose centres are staged by the same sequences
@@ -265,7 +266,7 @@ impl Solver {
         variants: &[Variant],
         p: &Params,
         deadline: Option<std::time::Instant>,
-    ) -> Result<Vec<P2Cand>, String> {
+    ) -> Result<(Vec<P2Cand>, usize), String> {
         // Variants come in groups of six per frame. Only the first frame is searched;
         // every staged sequence is then also tried in its partner of the other two frames.
         let share = std::env::var_os("ANYCUBE_NO_SHARE").is_none();
@@ -351,6 +352,14 @@ impl Solver {
             by_rem: Default::default(),
         };
         let budget = p.joint_nodes.max(0) as u64;
+        // Preserve the deterministic Normal cut even if the caller asks
+        // for an extra cohort. A deadline still uses the original policy.
+        let bonus = if deadline.is_some() || p.far_g > 0 { 0 } else {
+            match p.neural_width { 0 => 0, 1..=512 => 1, _ => 4 }
+        };
+        let expanded = budget.saturating_add(bonus * 10_000_000);
+        let count = p.n2.saturating_add(bonus as usize * 4000);
+        let mut native_end = None;
         let mut found: Vec<P2Cand> = Vec::new();
         let mut spent = 0u64;
         for depth in lower..=24 {
@@ -375,7 +384,7 @@ impl Solver {
             let order = crate::search::mixed_order(jobs.len());
             shared.stop_at.store(usize::MAX, Relaxed);
             let next = AtomicUsize::new(0);
-            let front = Mutex::new(Front { done: vec![None; jobs.len()], at: 0, spent, found: found.len(), decided: false });
+            let front = Mutex::new(Front { done: vec![None; jobs.len()], at: 0, spent, found: found.len(), decided: false, native_end });
             let mut parts: Vec<(usize, Vec<P2Cand>)> = (0..rayon::current_num_threads())
                 .into_par_iter()
                 .flat_map_iter(|_| {
@@ -416,6 +425,10 @@ impl Solver {
                             front.found += ends;
                             front.at += 1;
                             if front.found >= p.n2 || (front.found > 0 && front.spent >= budget) {
+                                let n = front.found;
+                                front.native_end.get_or_insert(n);
+                            }
+                            if front.found >= count || (front.found > 0 && front.spent >= expanded) {
                                 front.decided = true;
                                 shared.stop_at.fetch_min(front.at, Relaxed);
                             }
@@ -433,7 +446,8 @@ impl Solver {
             let upto = if timed_out { usize::MAX } else if front.decided { front.at } else { jobs.len() };
             found.extend(parts.into_iter().filter(|part| part.0 < upto).flat_map(|part| part.1));
             spent = front.spent;
-            if found.len() >= p.n2 || (!found.is_empty() && (spent >= budget || timed_out)) {
+            native_end = front.native_end;
+            if found.len() >= count || (!found.is_empty() && (spent >= expanded || timed_out)) {
                 break;
             }
             if max_depth.is_some_and(|m| depth >= m) {
@@ -449,7 +463,8 @@ impl Solver {
                 found.len()
             );
         }
-        Ok(found)
+        let cut = if bonus == 0 { found.len() } else { native_end.unwrap_or(found.len()) };
+        Ok((found, cut))
     }
 }
 

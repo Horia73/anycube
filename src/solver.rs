@@ -269,8 +269,11 @@ impl Solver {
         let debug = std::env::var_os("ANYCUBE_DEBUG").is_some();
         let t_start = std::time::Instant::now();
         let limit = std::time::Duration::from_millis(p.time_limit_ms);
+        let mut bonus = Vec::new();
         let mut found: Vec<P2Cand> = if p.joint {
-            self.joint_endpoints(&variants, p, (p.time_limit_ms > 0).then(|| t_start + limit.mul_f64(0.4)))?
+            let (mut original, cut) = self.joint_endpoints(&variants, p, (p.time_limit_ms > 0).then(|| t_start + limit.mul_f64(0.4)))?;
+            bonus = original.split_off(cut);
+            original
         } else {
         // Phase 1: enumerate solutions by increasing length.
         let mut cands: Vec<P1Cand> = Vec::new();
@@ -428,7 +431,35 @@ impl Solver {
         // two-phase search then starts with a short first phase.
         let original = reds.len();
         let neural_extra = p.neural_width > 0 && p.far_g == 0;
-        let far_k = if neural_extra { if p.neural_width > 512 { k } else { 3000 } } else { p.far_k };
+        if neural_extra && !bonus.is_empty() && through.is_none() {
+            let (root, path) = &reds[0];
+            let limit = found[*root].len12 + path.len() as u8 + 1;
+            let start = found.len();
+            bonus.sort_by_key(|c| c.value);
+            found.extend(bonus.into_iter().take(p.k3).take_while(|c| c.value <= limit));
+            let mut more: Vec<_> = found[start..].par_iter().enumerate().flat_map_iter(|(j, c)| {
+                let mut path = [0u8; 64];
+                let mut out = Vec::new();
+                let last = c.moves.last().copied().unwrap_or(255);
+                let sg = sigma_of(&c.cube);
+                let mask = ct3_mask(&c.cube);
+                let par = ct3_parity(&c.cube);
+                for len in c.value..=limit.min(c.len12 + cap) {
+                    self.dfs3(&sg, mask, par, (len - c.len12) as usize, last, 0, &mut path, start + j, &mut out, 64);
+                }
+                out
+            }).collect();
+            more.sort_by_key(|(i, m)| found[*i].len12 as usize + m.len());
+            if debug {
+                eprintln!("debug: {} extra endpoints yielded {} reductions up to length {}", found.len() - start, more.len(), limit);
+            }
+            reds.extend(more.into_iter().take(p.neural_width.saturating_mul(4)));
+        }
+        let far_k = match (neural_extra, p.neural_width) {
+            (false, _) => p.far_k,
+            (true, 1..=512) => 3000,
+            _ => k,
+        };
         if let (Some(first), true) = (first_len, through.is_none() && (p.far_g > 0 || neural_extra) && (p.time_limit_ms == 0 || t_start.elapsed() < limit.mul_f64(0.5))) {
             let level = first + p.extra3 + 1;
             let jobs: Vec<(usize, &P2Cand, u8)> = found[..k.min(far_k)]
@@ -473,7 +504,7 @@ impl Solver {
             len123: usize,
             c3: C3,
         }
-        let mut seen = std::collections::HashSet::new();
+        let mut seen = std::collections::HashMap::new();
         let mut items = Vec::new();
         for (ri, (i, moves3)) in reds.iter().enumerate() {
             let c2 = &found[*i];
@@ -481,8 +512,10 @@ impl Solver {
             reduced.apply_seq(moves3);
             let home = reduced.with_home_centres().ok_or("centres are not solved after phase 3")?;
             let c3 = C3::from_cube(&home).ok_or("dedges are not paired after phase 3")?;
-            if seen.insert(c3) {
-                items.push(Item { red: ri, len123: c2.len12 as usize + moves3.len(), c3 });
+            let len123 = c2.len12 as usize + moves3.len();
+            if seen.get(&c3).is_none_or(|&old| len123 < old) {
+                seen.insert(c3, len123);
+                items.push(Item { red: ri, len123, c3 });
             }
         }
         if std::env::var_os("ANYCUBE_DEBUG").is_some() {

@@ -301,26 +301,7 @@ mod big {
                     let cube = Cube::from_facelets(&g.to_string(f))?;
                     let mut p = if mode == Mode::Fast { Params::fast() } else { Params::default() };
                     p.neural_width = width;
-                    let mut sol = s4().solve(&cube, &p)?;
-                    // A second frame changes the order in which the joint
-                    // centre search exhausts its node budget.
-                    if width > 0 && sol.moves.len() >= 40 {
-                        let tries = if mode == Mode::Deep { 3 } else { 1 };
-                        let other = Params {
-                            n2: 4000, k3: 4000, joint_nodes: 18_000_000,
-                            deeper333: vec![(12, 42), (13, 10)], ..Params::default()
-                        };
-                        for turns in g.holds().iter().skip(1).take(tries) {
-                            let held = Cube::from_facelets(&g.to_string(&g.held(f, turns)))?;
-                            if let Ok(mut alt) = s4().solve(&held, &other) {
-                                if alt.moves.len() < sol.moves.len() {
-                                    let map = g.frame_moves(turns);
-                                    alt.moves.iter_mut().for_each(|m| *m = map[*m as usize] as u8);
-                                    sol = alt;
-                                }
-                            }
-                        }
-                    }
+                    let sol = s4().solve(&cube, &p)?;
                     let l = sol.lens;
                     let parts = vec![("centres and edge parity", l[0] + l[1]), ("edge pairing", l[2]), ("3x3x3", l[3])];
                     (sol.moves.iter().map(|&m| m as usize).collect(), parts, false)
