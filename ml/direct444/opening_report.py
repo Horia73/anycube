@@ -84,6 +84,16 @@ def check_run(cube, ref, path, states):
     return rows, modes, traced
 
 
+def agreement_modes(modes):
+    """Keep the original policy and one entry per opening checkpoint."""
+    for k in modes:
+        if k == "restarts":
+            continue
+        _, depth, rule = CONFIG[k]
+        if k == "base" or (depth == 15 and rule == "late"):
+            yield k
+
+
 @torch.inference_mode()
 def agreement(cube, ref, modes):
     """Measure top-one agreement on canonical steps from held-out positions."""
@@ -96,9 +106,7 @@ def agreement(cube, ref, modes):
     bank = Bank(cube, paths, "cpu")
     old = PairNet.load(cube, Path("teacher.npz"), "cpu")
     bank.mine(old)
-    for k in modes:
-        if k != "base" and (CONFIG[k][1] != 15 or k == "free"):
-            continue
+    for k in agreement_modes(modes):
         if k == "base":
             choices = bank.bad
         else:

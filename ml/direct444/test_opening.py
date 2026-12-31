@@ -10,7 +10,7 @@ from opening import Bank, Opening, Stream, objective
 from opening_bench import Guide, Observer, digest, existing, limits
 from opening_data import facelets, key_orbits, packed, paired_data, split, subsets
 from opening_fresh import separated
-from opening_report import combine_holds, prefixes
+from opening_report import agreement_modes, combine_holds, prefixes
 from pair_model import PairNet
 from pair_quota import wing_parity
 from pair_search import Paths
@@ -224,6 +224,18 @@ class OpeningTests(unittest.TestCase):
             paired_data(c, rows, rows[::-1], SOLVED[None], 2)
         with self.assertRaises(ValueError):
             paired_data(c, rows, rows, self.states, 2)
+
+    def test_agreement_skips_reused_models_and_aggregate(self):
+        modes = [
+            "base",
+            "full",
+            "extended",
+            "free",
+            "synthetic",
+            "synthetic25",
+            "restarts",
+        ]
+        self.assertEqual(list(agreement_modes(modes)), ["base", "full", "synthetic"])
 
     def test_hold_measurements(self):
         rows: list[dict] = [{}]
