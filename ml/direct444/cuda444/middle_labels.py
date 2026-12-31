@@ -30,24 +30,28 @@ def first_last(rows):
 
 
 class Index:
-    def __init__(self, cube):
+    def __init__(self, cube, deep=False):
+        self.width = 4 if deep else 3
+        self.reverse = self.width + 4
+        power = 30 if deep else 27
         self.cube = cube
         self.module = cp.RawModule(
-            code=Path(__file__).with_suffix(".cu").read_text(), options=("--std=c++17",)
+            code=Path(__file__).with_suffix(".cu").read_text(),
+            options=("--std=c++17", f"-DPOWER={power}"),
         )
         weights = np.random.default_rng(411081).integers(
             1, 2**64 - 1, (24, 24), dtype=np.uint64
         )
         self.rnd = cp.asarray(np.triu(weights) + np.triu(weights, 1).T)
-        self.front, self.offsets, transform = transformations(cube, 3)
+        self.front, self.offsets, transform = transformations(cube, self.width)
         self.left, _, long = transformations(cube, 4)
-        __, llast = first_last(self.left)
+        _, llast = first_last(self.left)
         first, last = first_last(self.front)
         use = ((last >= 18) & (last < 27)) | (last == 27)
         self.right = self.front[use]
-        full = np.where(self.right[:, 2] == 27, 27, self.right[:, 0]).astype(B)
+        full = np.where(self.right[:, -1] == 27, 27, self.right[:, 0]).astype(B)
         n = len(self.left) * len(self.right)
-        self.heads = cp.full(1 << 27, 0xFFFFFFFF, cp.uint32)
+        self.heads = cp.full(1 << power, 0xFFFFFFFF, cp.uint32)
         self.nodes = cp.empty((n, 2), cp.uint32)
         counts = cp.zeros(4096, cp.uint32)
         run(
@@ -66,7 +70,7 @@ class Index:
             counts,
         )
         self.entries = int(counts.sum())
-        if self.entries != 66052237:
+        if self.entries != (1_053_628_813 if deep else 66_052_237):
             raise RuntimeError(f"suffix coverage mismatch {self.entries}")
         self.first = cp.asarray(first)
         self.last = cp.asarray(last)
@@ -75,7 +79,7 @@ class Index:
         self.tab = cp.empty((len(self.front), 768), U)
         run(self.module, "masks", self.tab.size, len(self.front), self.inv, self.tab)
         self.hits = cp.empty((1 << 20, 4), U)
-        self.count = cp.empty(1, U)
+        self.count = cp.empty(1, cp.uint64)
         sync()
 
     def decode(self, roots, hits):
@@ -88,54 +92,61 @@ class Index:
         return i[ok], paths[ok]
 
     def query(self, roots, extra):
-        if not 0 <= extra <= 6:
+        if not 0 <= extra <= 2 * self.width:
             raise ValueError("unsupported radius")
-        left = max(0, extra - 3)
+        left = max(0, extra - self.width)
         right = extra - left
         l0, r0 = int(self.offsets[left]), int(self.offsets[right])
         nl, nr = int(self.offsets[left + 1]) - l0, int(self.offsets[right + 1]) - r0
         pairs, msk = coordinates(self.cube, roots)
         pairs, msk = cp.asarray(pairs), cp.asarray(msk)
-        batch = (1 << 29) // (nl * nr)
+        chunk = min(nl, (1 << 29) // nr)
+        batch = (1 << 29) // (chunk * nr)
         found: dict[int, list[int]] = {}
         proposed = 0
-        for start in range(0, len(roots), batch):
-            n = min(len(roots) - start, batch)
-            self.count.fill(0)
-            run(
-                self.module,
-                "search",
-                n * nl * nr,
-                n,
-                nl,
-                nr,
-                l0,
-                r0,
-                self.last,
-                self.first,
-                self.inv,
-                self.tab,
-                self.rnd,
-                pairs[start:],
-                msk[start:],
-                self.heads,
-                self.nodes,
-                self.count,
-                len(self.hits),
-                self.hits,
-            )
-            count = int(self.count[0])
-            if count > len(self.hits):
-                raise OverflowError("unverified match overflow")
-            if not count:
-                continue
-            proposed += count
-            ids, paths = self.decode(roots[start : start + n], self.hits[:count].get())
-            for j, p in zip(ids, paths):
-                key = int(j) + start
-                w = p[p != 36].tolist()
-                if key not in found or (len(w), w) < (len(found[key]), found[key]):
-                    found[key] = w
+        # A four-by-four join exceeds 32 bits. Tile the first factor
+        # and the batch so every kernel indexes at most 2**29 candidates.
+        for offset in range(0, nl, chunk):
+            length = min(chunk, nl - offset)
+            for start in range(0, len(roots), batch):
+                n = min(len(roots) - start, batch)
+                self.count.fill(0)
+                run(
+                    self.module,
+                    "search",
+                    n * length * nr,
+                    n,
+                    length,
+                    nr,
+                    l0 + offset,
+                    r0,
+                    self.last,
+                    self.first,
+                    self.inv,
+                    self.tab,
+                    self.rnd,
+                    pairs[start:],
+                    msk[start:],
+                    self.heads,
+                    self.nodes,
+                    self.count,
+                    len(self.hits),
+                    self.hits,
+                )
+                count = int(self.count[0])
+                if count > len(self.hits):
+                    raise OverflowError("unverified match overflow")
+                if not count:
+                    continue
+                proposed += count
+                ids, paths = self.decode(
+                    roots[start : start + n], self.hits[:count].get()
+                )
+                for j, p in zip(ids, paths):
+                    key = int(j) + start
+                    w = p[p != 36].tolist()
+                    if key not in found or (len(w), w) < (len(found[key]), found[key]):
+                        found[key] = w
         return found, proposed
 
 
@@ -145,22 +156,22 @@ def label(index, roots, upper, radius):
     answers = list(upper)
     proved = np.zeros(len(roots), bool)
     stats = []
-    for depth in range(7, radius + 1):
+    for depth in range(index.reverse, radius + 1):
         start = sync()
         pending = np.flatnonzero(~proved)
         if not len(pending):
             break
-        found, hits = index.query(roots[pending], depth - 7)
+        found, hits = index.query(roots[pending], depth - index.reverse)
         for k, w in found.items():
             i = pending[k]
-            if len(w) > depth or (depth > 7 and len(w) < depth):
+            if len(w) > depth or (depth > index.reverse and len(w) < depth):
                 raise RuntimeError("contradictory depth")
             if len(w) < len(answers[i]):
                 answers[i] = w
         for i in pending:
             if (
                 len(answers[i]) <= depth
-                and depth == 7
+                and depth == index.reverse
                 and np.searchsorted(pending, i) not in found
             ):
                 raise RuntimeError("missing known reduction")
@@ -184,7 +195,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", type=Path, default=Path("train.tsv"))
     parser.add_argument("--geometry", type=Path, default=Path("geometry.json"))
-    parser.add_argument("--radius", type=int, default=13, choices=range(7, 14))
+    parser.add_argument("--radius", type=int, default=13, choices=range(7, 17))
     parser.add_argument("--out", type=Path, default=Path("answers.jsonl"))
     parser.add_argument("--stats", type=Path, default=Path("timing.json"))
     args = parser.parse_args()
@@ -192,7 +203,7 @@ def main():
     cube = Cube(args.geometry)
     roots, q, upper = load(cube, args.source)
     read = time.perf_counter()
-    tab = Index(cube)
+    tab = Index(cube, deep=args.radius > 13)
     ready = sync()
     print("index", tab.entries, ready - read, flush=True)
     words, proved, stats = label(tab, roots, upper, args.radius)

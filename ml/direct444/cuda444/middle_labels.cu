@@ -6,7 +6,7 @@ using b = unsigned char;
 #define D __device__ __forceinline__
 #define K extern "C" __global__ void
 #define ID (blockIdx.x * blockDim.x + threadIdx.x)
-#define MASK ((1u << 27) - 1)
+#define MASK ((1u << POWER) - 1)
 
 D ul hash_state(ul h, u m) {
     // At fixed opposing axes, a legal relabelling may exchange the two
@@ -25,7 +25,7 @@ K suffix(u nl, u nr, const b *left, const b *right,
     u i=ID;
     if (i>=nl*nr) return;
     u j=i/nl, k=i%nl;
-    // The last three moves are placed on the right, with shorter
+    // The last full block of moves are placed on the right, with shorter
     // suffixes represented once using an empty left part.
     if (k && (first[j]>=27 || !allowed(last[k],first[j]))) return;
     const b *a=left+48*k, *z=right+48*j;
@@ -65,7 +65,7 @@ D u centers(const u *tab, u mask) {
 
 K search(u n, u nl, u nr, u l0, u r0, const b *last, const b *first,
          const b *inv, const u *tab, const ul *rnd, const b *pairs, const u *centres,
-         const u *heads, const uint2 *nodes, u *count, u cap, uint4 *hits) {
+         const u *heads, const uint2 *nodes, ul *count, u cap, uint4 *hits) {
     u i=ID;
     if(i>=n*nl*nr) return;
     u j=i/(nl*nr), l=i/nr%nl+l0, r=i%nr+r0;
@@ -84,7 +84,7 @@ K search(u n, u nl, u nr, u l0, u r0, const b *last, const b *first,
     while (entry != ~0u) {
         uint2 v=nodes[entry];
         if(v.y==(u)(h>>32)) {
-            u slot=atomicAdd(count,1u);
+            ul slot=atomicAdd(count,1ull);
             if(slot<cap) hits[slot]=make_uint4(j,l,r,entry);
         }
         entry=v.x;
