@@ -18,14 +18,14 @@ from pair_search import Paths
 MODES = ("control", "adapt", "long", "split", "hybrid")
 
 
-def settings(modes, width, outer, through):
+def settings(modes, width, outer, through, folder=Path("."), middle="middle.npz"):
     return {
         "modes": list(modes),
         "width": width,
         "outer": outer,
         "through": through,
         "weights": {
-            name: checksum(name + ".npz")
+            name: checksum(folder / (middle if name == "middle" else name + ".npz"))
             for name in ("teacher", "full", "middle", "outer")
         },
     }
@@ -41,7 +41,7 @@ def guide(path):
 
 
 class Experiment:
-    def __init__(self, cube, modes):
+    def __init__(self, cube, modes, middle="middle.npz"):
         from cuda444.look import Lookup
         from cuda444.pair_bench import Bridge
         from cuda444.stage import sync
@@ -49,7 +49,7 @@ class Experiment:
         self.sync = sync
         self.cube = cube
         self.opening = guide("full.npz")
-        self.middle = guide("middle.npz")
+        self.middle = guide(middle)
         net = PairNet.load(cube, Path("teacher.npz"), "cuda")
         self.split = Paths(cube, net, Collector("cuda"), "cuda")
         if any(m in ("control", "adapt", "long") for m in modes):
@@ -136,6 +136,7 @@ def main():
     parser.add_argument("--width", type=int, default=32768)
     parser.add_argument("--outer", type=int, default=131072)
     parser.add_argument("--through", type=int, default=29)
+    parser.add_argument("--middle", type=Path, default=Path("middle.npz"))
     parser.add_argument("--input", type=Path, default=Path("inputs.npy"))
     parser.add_argument("--count", type=int)
     parser.add_argument("--out", type=Path, default=Path("answers.jsonl"))
@@ -149,7 +150,7 @@ def main():
         or (args.count is not None and args.count < 1)
     ):
         parser.error("invalid modes or search limits")
-    cfg = settings(modes, args.width, args.outer, args.through)
+    cfg = settings(modes, args.width, args.outer, args.through, middle=args.middle)
     states = np.load(args.input, allow_pickle=False)[: args.count]
     if not len(states) or states.shape != (len(states), 96) or states.dtype != np.uint8:
         parser.error("invalid positions")
@@ -159,7 +160,7 @@ def main():
     if not torch.cuda.is_available():
         raise SystemExit("use CUDA")
     cube = Cube(Path("geometry.json"))
-    trial = Experiment(cube, modes)
+    trial = Experiment(cube, modes, args.middle)
     warm = cube.apply(
         " ".join(
             cube.names[i] for i in np.random.default_rng(85576).integers(27, size=98)

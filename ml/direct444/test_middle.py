@@ -1,3 +1,4 @@
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -10,8 +11,10 @@ from finish import WINGS
 from middle import Walks, exact, objective, trajectory
 from middle_certified import shortest
 from middle_data import project, shells
+from middle_report import audit, finish_costs, summary
 from middle_search import Collector, MiddleGuide, Roots, convert
 from opening import Opening
+from opening_bench import digest
 from pair_model import PairNet
 from pair_search import Paths
 from test_cube import GEOMETRY
@@ -120,6 +123,70 @@ class MiddleTests(unittest.TestCase):
         flip[p[:2]] = flip[p[:2, ::-1]]
         bad = np.stack([swap, flip, c.apply("Uw"), c.apply("Rw2")])
         self.assertEqual(len(convert(c, bad)[0]), 0)
+
+    def test_downstream_costs(self):
+        state = self.cube.apply("R Uw2")
+        ref = {
+            "case": "1",
+            "q": "5",
+            "before": "3",
+            "moves": "1",
+            "word": "Uw2",
+            "root": "".join("URFDLB"[i] for i in state),
+        }
+        costs = {
+            "case": "1",
+            "q": "5",
+            "before": "3",
+            "after": "1",
+            "old_middle": "U U' Uw2",
+            "old_finish": "R'",
+            "new_finish": "R'",
+            "old_total": "9",
+            "new_total": "7",
+        }
+        self.assertEqual(finish_costs(self.cube, [ref], [costs])["saved"], 2)
+        with self.assertRaises(ValueError):
+            finish_costs(self.cube, [ref], [dict(costs, new_finish="U")])
+
+    def test_audit(self):
+        state = self.cube.apply("R Uw2")
+        row = {"case": 1, "facelets": "".join("URFDLB"[i] for i in state), "native": 2}
+        config = {"modes": ["split"], "through": 29}
+        item = {
+            "word": "Uw2 R'",
+            "moves": 2,
+            "seconds": 0.4,
+            "depth": 27,
+            "first": 1,
+            "grouped": 5,
+            "reductions": 3,
+        }
+        result = {"case": 1, "id": digest(state), "settings": config, "split": item}
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "file.jsonl"
+
+            def read_one():
+                path.write_text(json.dumps(result) + "\n")
+                rows = [row.copy()]
+                audit(self.cube, rows, state[None], path, config, {"split": "split"})
+                return summary(rows, ["split"], [("native", "split")])
+
+            self.assertEqual(read_one()["split"]["parts"], [0, 1, 1])
+            for key, bad in (
+                ("word", "Uw2 U"),
+                ("first", 2),
+                ("moves", 3),
+                ("seconds", -0.1),
+            ):
+                result["split"] = dict(item, **{key: bad})
+                with self.assertRaises(ValueError):
+                    read_one()
+            result["split"] = dict(item, word=None, moves=None)
+            self.assertEqual(read_one()["split"]["solved"], 0)
+            result["id"] = "incorrect"
+            with self.assertRaises(ValueError):
+                read_one()
 
     def test_collect_and_finish(self):
         c = self.cube
