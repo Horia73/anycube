@@ -1,5 +1,8 @@
 # Direct 4×4×4 search
 
+[Looped Transformer pilot and complete solution audit](../../bench/direct444-loop.md) ·
+[Local desktop modes](LOCAL.md)
+
 [Offline CPU solver for Windows, Linux and macOS](portable/README.md) ·
 [Full FP32 ONNX models](portable/ONNX.md) ·
 [Portable solver measurements](../../bench/direct444-portable.md)
