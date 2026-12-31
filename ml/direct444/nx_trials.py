@@ -186,14 +186,20 @@ def four_rows(folder, files, exe):
     return rows, lifts
 
 
-def larger(folder, name, file, exe):
-    n, part, opts, width, keep = TRIALS[name]
+def larger(folder, name, file, exe, *, spec=None, panel=None):
+    """Replay a fixed, fully enumerated trial, optionally on an independent panel."""
+    n, part, opts, width, keep = TRIALS[name] if spec is None else spec
     g = Geometry(n)
     home = folder / "nx"
     sub = home / part
     adapted = part.startswith("lot")
     shift = 16 if part == "lot1" else 0
-    if adapted:
+    if panel is not None:
+        if part != "wide":
+            raise ValueError("an independent panel needs its full and staged roots")
+        xs = roots(n, *panel)
+        path = home / "inputs" / f"full{n}.npy"
+    elif adapted:
         xs = roots(n, 32, 78316700 + n)[shift : shift + (16 if n == 6 else 32)]
         path = sub / f"blind{n}.npy"
     elif part == "confirm":
@@ -246,7 +252,13 @@ def larger(folder, name, file, exe):
             sec,
         )
         item.update(
-            panel="self" if adapted else "confirm" if part == "confirm" else "main",
+            panel="transfer"
+            if panel is not None
+            else "self"
+            if adapted
+            else "confirm"
+            if part == "confirm"
+            else "main",
             late=None,
             reductions=None,
         )

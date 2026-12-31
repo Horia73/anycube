@@ -186,6 +186,12 @@ def main():
     parser.add_argument("--width", type=int, default=32768)
     parser.add_argument("--keep", type=int, default=1024)
     parser.add_argument("--count", type=int)
+    parser.add_argument(
+        "--first",
+        type=int,
+        default=0,
+        help="first root index within the selected prefix",
+    )
     parser.add_argument("--audit", action="store_true")
     parser.add_argument("--rescue", action="store_true")
     parser.add_argument("--variant", default="")
@@ -277,7 +283,9 @@ def main():
             from nx_orbits import prepare
 
             solver = prepare(folder, g, front, relay, args.nx, config)
-        for i, root in enumerate(roots):
+        if not 0 <= args.first < len(roots):
+            raise ValueError("first root outside selected inputs")
+        for i, root in enumerate(roots[args.first :], args.first):
             if current < len(existing):
                 row = json.loads(existing[current])
                 validate(row, config, g, i, root)
