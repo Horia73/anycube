@@ -24,6 +24,8 @@ OPENING = {
     "open8": (8, False, 0.0),
     "anchor": (4, True, 0.35),
     "open0": (0, False, 0.0),
+    "open-wave": (4, True, 0.70),
+    "open-short": (1, True, 0.70),
 }
 FRONTS = {
     "walk": ("walk",),
@@ -38,6 +40,8 @@ FRONTS = {
     "axes-sym": ("axes", "sym"),
     "first": ("axes", "first"),
     "first-sym": ("axes", "first", "sym"),
+    "first-l": ("axes", "first", "sym"),
+    "first-back": ("axes", "first", "sym"),
     "first-deep": ("axes", "first", "deep", "sym"),
     "waves": ("axes", "sym"),
     "waves-deep": ("axes", "deep", "sym"),
@@ -296,7 +300,12 @@ def build(folder, g, common, mode):
         if mode in OPENING:
             from five_open import build as free
 
-            return free(folder, common, *OPENING[mode])
+            opened = free(folder, common, *OPENING[mode])
+            if mode in ("open-wave", "open-short"):
+                from six_waves import OpenWaves
+
+                return OpenWaves(opened, OPENING[mode][0])
+            return opened
         if mode.startswith("mobile"):
             from five_mobile import build as moving
 
@@ -326,7 +335,11 @@ def build(folder, g, common, mode):
     if "sym" in options:
         from six_order import build as symmetric
 
-        if mode.startswith("waves"):
+        if mode in ("first-l", "first-back"):
+            from six_return import Return
+
+            front = symmetric(folder, g, common, Return).front
+        elif mode.startswith("waves"):
             from six_waves import WaveFront
 
             front = symmetric(folder, g, common, WaveFront).front
@@ -342,7 +355,10 @@ def build(folder, g, common, mode):
     if "first" in options:
         from six_first import configure as merge_opening
 
+        initial = front.models["l"]
         merge_opening(front, folder)
+        if mode in ("first-l", "first-back"):
+            front.install(initial, 4 if mode == "first-back" else 0)
     if "deep" in options or mode in ("walk", "parity", "fixed"):
         from six_deep import configure as deeper
 

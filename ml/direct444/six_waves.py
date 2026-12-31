@@ -168,3 +168,29 @@ class WaveFive(Search):
         if result is None:
             stats["failed"] = key
         return result
+
+
+class OpenWaves(WaveFive):
+    """Reinsert real A exits at their own price in an unrestricted D search."""
+
+    def __init__(self, base, steps):
+        super().__init__(base, base.models, "joint")
+        self.steps = steps
+        self.actions["d"] = list(range(36))
+        self.allowed["d"] = self.idx.valid
+
+    def transition(
+        self, source, key, width, keep, extra, cap, stats, price=0.55, handoff=0.0
+    ):
+        if key == "d":
+            from five_open import rewind
+
+            source = rewind(self.idx, source, self.steps, anchor=True)
+        count = stats["evals"]
+        result = super().transition(
+            source, key, width, keep, extra, cap, stats, price, handoff
+        )
+        if key == "d":
+            # The mixture evaluates both networks on the current rows.
+            stats["evals"] += stats["evals"] - count
+        return result

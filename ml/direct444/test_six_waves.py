@@ -6,6 +6,7 @@ import torch
 from n_front import FullIndex
 from n_geometry import Geometry
 from n_model import SIGN
+from six_return import rewind
 from six_waves import entries, waves
 
 
@@ -60,6 +61,21 @@ def starts(g, root, paths):
 
 
 class WaveTests(unittest.TestCase):
+    def test_six_rewind(self):
+        g, e = fixture(6, [2])
+        root = g.apply("3Uw Rw'")
+        paths = [[36, 21, 4, 0], [36, 21, 4, 1], [18], []]
+        source = starts(g, root, paths)
+        x, p, trace, cost = rewind(e, source, 2)
+        self.assertEqual(cost.tolist(), [0, 2])
+        for i, k in enumerate(cost.tolist()):
+            ids = trace[i, :k].tolist()
+            self.assertEqual(ids, paths[int(trace[i, -1])][:k])
+            y = g.apply(g.word(ids), root)
+            self.assertTrue(np.array_equal(x[i].numpy(), y))
+            self.assertEqual(int(p[i]), g.sign(y, 1) + 2 * g.sign(y, 2))
+            self.assertTrue((trace[i, k:-1] == 54).all())
+
     def test_shorter_path_precedes_ready_goal(self):
         for size in (5, 6):
             turn = 18 if size == 5 else 36
