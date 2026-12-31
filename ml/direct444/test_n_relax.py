@@ -9,6 +9,8 @@ from n_generic import steps
 from n_geometry import Geometry
 from n_joint import Backwards, Together
 from n_model import Inner
+from n_palette import Palette, coverage
+from n_relax import configure
 from n_staged import stage
 
 
@@ -16,6 +18,42 @@ class RelaxTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         torch.set_num_threads(1)
+
+    def test_delayed_palettes(self):
+        g = Geometry(6)
+        p = Palette(g, "cpu", "factor")
+        root = g.apply("3Fw 3Uw' R2 Lw B")
+        source = (torch.tensor(root)[None], torch.tensor([3]))
+        first = colour_choices(source, p.roots(None))
+        stats: dict = {}
+        second = p.choose(first, stats)
+        self.assertEqual(stats["palette"], [3, 3, 0])
+        self.assertEqual(coverage(second[0].numpy(), g.colors), [6, 3, 3])
+        # Both specialists before U/D use only R/L membership.
+        self.assertTrue(
+            torch.equal(
+                second[0] % 3 == 1, (first[0] % 3 == 1).repeat_interleave(2, dim=0)
+            )
+        )
+        self.assertTrue((second[1] == 3).all())
+        last, _ = colour_choices(
+            second, same_axes(torch.tensor(g.colors, dtype=torch.uint8))
+        )
+        self.assertEqual(
+            set(map(bytes, last.numpy())),
+            set(map(bytes, g.colors.astype("u1")[:, root])),
+        )
+        for y in last.numpy():
+            for k in (1, 2):
+                self.assertEqual(g.sign(y, k), g.sign(root, k))
+            g.verify(y, "B' Lw' R2 3Uw 3Fw'")
+        obs = Palette(g, "cpu", "observe")
+        self.assertIs(obs.choose(second, stats), second)
+        for opts in ["factor", "axes,expand,observe"]:
+            with self.assertRaises(ValueError):
+                configure(None, g, opts, {}, None)
+        with self.assertRaises(ValueError):
+            configure(None, Geometry(7), "axes,factor", {}, None)
 
     @torch.inference_mode()
     def test_loose_goal(self):

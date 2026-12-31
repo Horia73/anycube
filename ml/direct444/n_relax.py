@@ -7,7 +7,8 @@ from n_generic import Generic
 from n_geometry import Geometry
 from n_joint import Together
 
-OPTIONS = {"axes", "delay", "joint", "contacts", "bands", "pool"}
+PALETTES = {"observe", "expand", "factor"}
+OPTIONS = {"axes", "delay", "joint", "contacts", "bands", "pool"} | PALETTES
 
 
 def configure(folder, g, options, config, front):
@@ -18,6 +19,9 @@ def configure(folder, g, options, config, front):
         raise ValueError(f"unknown or duplicate options {options}")
     config["variant"] = options
     n = g.n
+    mode = PALETTES.intersection(chosen)
+    if mode and (n != 6 or len(mode) != 1 or "axes" not in chosen):
+        raise ValueError("choose a single palette probe with axes on size 6")
     use_joint = "joint" in chosen and n % 2 == 0
     use_contacts = "contacts" in chosen and n >= 7
     use_bands = "bands" in chosen and n >= 9
@@ -31,6 +35,10 @@ def configure(folder, g, options, config, front):
     if front is None:
         return
     front.free_axes = "axes" in chosen
+    if mode:
+        from n_palette import Palette
+
+        front.palette = Palette(g, front.idx.device, mode.pop())
     if isinstance(front, Generic):
         front.delay_sign = "delay" in chosen
         front.joint = use_joint

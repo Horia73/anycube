@@ -86,6 +86,7 @@ class Front(Relay):
         self.restarts = restarts
         self.rescue = rescue
         self.free_axes = False
+        self.palette = None
         dev = relay.idx.device
         self.g = g
         self.idx = FullIndex(g, dev)
@@ -138,8 +139,13 @@ class Front(Relay):
         x, paths = self.reframe(x, paths, frames)
         source = (x, torch.full_like(frames, p), paths, torch.zeros_like(frames))
         if self.free_axes and self.g.n % 2 == 0:
-            source = colour_choices(source, self.colors[self.frames])
+            choices = self.colors[self.frames]
+            if self.palette is not None:
+                choices = self.palette.roots(choices)
+            source = colour_choices(source, choices)
         for key in self.keys:
+            if key == "u" and self.palette is not None:
+                source = self.palette.choose(source, stats)
             if self.free_axes and key in ("r", "t"):
                 source = colour_choices(source, same_axes(self.colors))
             before = source
