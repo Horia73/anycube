@@ -200,7 +200,7 @@ class Relay:
                 cost.expand(len(x)),
             )
         stats = {"evals": 0, "word": None, "moves": None}
-        for key in ACTIONS:
+        for key in self.actions:
             if key == "c" and labels:
                 source = self.labels(source, labels, stats)
             source = self.transition(
@@ -283,6 +283,8 @@ def run(args):
         config["handoff"] = args.handoff
     if args.outer:
         config["outer"] = True
+    if args.join:
+        config.update(join=args.join, joint=digest("joint.npz"))
     if args.labels or args.shared:
         config.update(labels=args.labels, shared=args.shared)
     if args.frames or args.price != 0.55:
@@ -309,6 +311,10 @@ def run(args):
     else:
         final = Net5.load(cube, args.model, "cuda").bfloat16()
     solver = Relay(index, models, final)
+    if args.join:
+        from five_join import install
+
+        install(solver, args.join, "joint.npz")
     torch.cuda.synchronize()
     print(
         torch.cuda.get_device_name(),
@@ -348,7 +354,7 @@ def run(args):
                 i,
                 stats["moves"],
                 round(stats["seconds"], 3),
-                *[stats.get(k) for k in ACTIONS],
+                *[stats.get(k) for k in solver.actions],
                 flush=True,
             )
 
@@ -368,6 +374,7 @@ def main():
     parser.add_argument("--outer", action="store_true")
     parser.add_argument("--refine", action="store_true")
     parser.add_argument("--frames", action="store_true")
+    parser.add_argument("--join", choices=("j", "g", "jg"))
     parser.add_argument("--price", type=float, default=0.55)
     parser.add_argument("--handoff", type=float, default=0.0)
     parser.add_argument("--audit", action="store_true")
