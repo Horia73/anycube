@@ -24,6 +24,10 @@ READ = np.concatenate((WINGS5[:7], WINGS5[12:19], MID[:8])).T.ravel()
 
 
 class Table:
+    bits_per_move = 4
+    actions = E
+    half_size = 8
+
     def __init__(self, cube, device, radius=7, branches=3):
         if not 1 <= radius <= 7 or not 1 <= branches <= 8:
             raise ValueError("use radius 1..7 and branches 1..8")
@@ -86,12 +90,13 @@ class Table:
         # The last turn of a minimal reduction is wide: every narrow turn
         # preserves the paired goal and can instead start the final search.
         dev = self.device
-        home = np.r_[(HOME[CENTRES] < 3), 0:8, 0:8].astype(np.uint8)
+        wing = np.arange(self.half_size)
+        home = np.r_[(HOME[CENTRES] < 3), wing, wing].astype(np.uint8)
         x = torch.tensor(home[None], device=dev)
         word = torch.zeros(1, device=dev, dtype=torch.int32)
         keys = [self.pack(x)]
         codes = [word]
-        last = torch.tensor(np.flatnonzero(np.array(E) >= 18), device=dev)
+        last = torch.tensor(np.flatnonzero(np.array(self.actions) >= 18), device=dev)
         parent = torch.zeros_like(last)
         for depth in range(1, self.radius + 1):
             if depth > 1:
@@ -102,7 +107,7 @@ class Table:
                 keys.append(self.pack(y))
                 if depth < self.radius:
                     nxt.append(y)
-            word = (word[parent] << 4) + last.int() + 1
+            word = (word[parent] << self.bits_per_move) + last.int() + 1
             codes.append(word)
             if nxt:
                 x = torch.cat(nxt)
@@ -131,10 +136,10 @@ class Table:
         return mask, hit[src], self.codes[matches[src, col]]
 
     def replay(self, x, codes, idx):
-        # Reverse words were appended in base 16. The least significant
-        # nibble thus gives the first move of the forward suffix.
-        shifts = 4 * torch.arange(self.radius, device=x.device, dtype=torch.int32)
-        moves = self.undo[(codes[:, None] >> shifts & 15).long()]
+        # The least significant digit gives the first forward move.
+        bits = self.bits_per_move
+        shifts = bits * torch.arange(self.radius, device=x.device, dtype=torch.int32)
+        moves = self.undo[(codes[:, None] >> shifts & ((1 << bits) - 1)).long()]
         for m in moves.T:
             x = torch.where(
                 (m < 36)[:, None], x.gather(1, idx.moves[m.clamp_max(35)]), x
@@ -168,7 +173,8 @@ class Meet(FramedRelay):
         stats["evals"] += len(x)
         logp = logits.log_softmax(1)
         undo = logp.gather(1, idx.inv[last, None]).flatten()
-        back = (undo + math.log(len(E))).clamp_min(0).masked_fill(last == 36, 0)
+        count = len(self.choices)
+        back = (undo + math.log(count)).clamp_min(0).masked_fill(last == 36, 0)
         penalty = (0.60 * debt + 0.35 * back)[:, None] - logp[:, self.choices]
         valid = self.legal[last]
         if step:
@@ -184,7 +190,7 @@ class Meet(FramedRelay):
         best = best[scores.isfinite()]
         if not len(best):
             return None
-        parent, moves = best // len(E), self.choices[best % len(E)]
+        parent, moves = best // count, self.choices[best % count]
         y = x[parent[:, None], idx.moves[moves]]
         keys = idx.hash(y)
         ordered, at = keys.sort(stable=True)
