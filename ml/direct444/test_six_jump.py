@@ -1,6 +1,10 @@
 """Physical witnesses for the deferred 6x6 orbit."""
 
+import tempfile
 import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 import numpy as np
 import torch
@@ -9,7 +13,7 @@ from n_geometry import Geometry
 from n_joint import Together
 from n_model import ACTIONS, SIGN
 from six_axes_joint import JointAxes
-from six_jump import Deferred
+from six_jump import Deferred, ProjectedWalks, configure
 
 
 class JumpTests(unittest.TestCase):
@@ -76,6 +80,54 @@ class JumpTests(unittest.TestCase):
                 model.done(self.x, self.signs), model.done(altered, self.signs & 2)
             )
         )
+
+    @torch.inference_mode()
+    def test_projected_reverse_labels(self):
+        g, n = self.g, 24
+        walks = ProjectedWalks(g, "cpu")
+        x, parity, moves, depth = walks.draw(n, torch.Generator().manual_seed(7))
+        self.assertEqual(len(walks.sites), 48)
+        self.assertEqual(parity.unique().tolist(), [0, 2])
+        self.assertTrue(
+            torch.equal(depth, torch.arange(1, walks.length + 1).repeat_interleave(n))
+        )
+        self.assertTrue((x[:, walks.mask] == walks.home[walks.mask]).all())
+        expected = torch.cat((walks.home.expand(n, -1), x[:-n]))
+        actual = x.gather(1, walks.moves[moves])
+        self.assertTrue(
+            torch.equal(torch.where(walks.mask, walks.home, actual), expected)
+        )
+        prev = torch.cat((torch.zeros_like(parity[:n]), parity[:-n]))
+        self.assertTrue(torch.equal(prev, parity ^ (torch.tensor(SIGN)[moves] & 2)))
+        self.assertTrue(
+            torch.equal(parity, torch.tensor([2 * g.sign(y, 2) for y in x.numpy()]))
+        )
+        self.assertFalse(Deferred(g, self.model, "cpu").done(x[:n], parity[:n]).any())
+
+    def test_trained_engine_keeps_parent_and_t_model(self):
+        parent = SimpleNamespace(
+            g=self.g,
+            bridge=None,
+            relay=SimpleNamespace(),
+            front=SimpleNamespace(
+                keys="laut",
+                idx=SimpleNamespace(device="cpu"),
+                models={"u": self.model, "t": object()},
+                actions={"t": ACTIONS["q"]},
+            ),
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            archive: dict = {}
+            self.model.export(archive)
+            np.savez(Path(tmp) / "jump6.npz", **archive)
+            with patch("six_jump.make_search"), patch("six_jump.Orbits") as solver:
+                configure(parent, Path(tmp), trained=True)
+                front = solver.call_args.args[2]
+                self.assertIsNot(front.idx, parent.front.idx)
+                self.assertIs(parent.front.models["u"], self.model)
+                self.assertIs(front.models["t"], parent.front.models["t"])
+                self.assertTrue(front.models["u"].masked)
+                self.assertIsInstance(front.models["u"].model, JointAxes)
 
 
 if __name__ == "__main__":
