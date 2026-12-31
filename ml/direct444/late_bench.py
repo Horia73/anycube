@@ -10,7 +10,7 @@ from cube import Cube
 from finish import Beam
 from learn import Net
 from middle_bench import guide
-from middle_search import Collector, MiddleGuide, Roots
+from middle_search import Collector, MiddleGuide, Roots, convert
 from opening_bench import checksum, digest, existing
 from pair_model import PairNet
 from pair_quota import inspect_word
@@ -24,6 +24,9 @@ MODES = {
     "deep": ("mixed", 29, False),
     "loose": ("free", 29, False),
     "race": ("mixed", 29, True),
+    "retire": ("mixed", 29, True),
+    "diverse": ("mixed", 29, True),
+    "adapt": ("mixed", 29, True),
     "quick": ("mixed", 25, True),
     "both": ("free", 29, True),
     "initial": ("teacher", 25, True),
@@ -43,6 +46,31 @@ class Observe(Collector):
     def collect(self, x, paths):
         if 1 <= paths.shape[1] <= 31:
             super().collect(x, paths)
+
+
+class Retire(Collector):
+    """Continue expanding parity failures and any candidates over the collection cap."""
+
+    def __init__(self, cube, device, cap=8192):
+        super().__init__(device, cap)
+        self.cube = cube
+
+    def collect(self, x, paths):
+        depth = paths.shape[1]
+        if not 1 <= depth <= 31:
+            return None
+        grouped = self.grouped(x)
+        ids = grouped.nonzero().flatten()[: self.cap]
+        if not len(ids):
+            return None
+        legal, _ = convert(self.cube, x[ids].cpu().numpy())
+        ids = ids[torch.as_tensor(legal, device=x.device)]
+        if not len(ids):
+            return None
+        self.layers.append((depth, x[ids], paths[ids]))
+        done = torch.zeros_like(grouped)
+        done[ids] = True
+        return done
 
 
 def audit(cube, state, result):
@@ -65,6 +93,8 @@ def audit(cube, state, result):
 
 def settings(folder, modes, width, outer, seconds, hold):
     files = {MODES[m][0] for m in modes} | {"full"}
+    if "adapt" in modes:
+        files.add("new")
     if any(MODES[m][2] for m in modes):
         files.add("outer")
     return {
@@ -89,6 +119,8 @@ class Experiment:
         self.sync = sync
         self.cfg = cfg
         self.start = guide("full.npz")
+        if "adapt" in cfg["modes"]:
+            self.adapt = guide("new.npz")
         self.lookup = Bridge(cube, 1)
         self.paths = {
             k: Paths(
@@ -106,15 +138,19 @@ class Experiment:
         before = self.lookup.overflows
         start = self.sync()
         stop = start + cfg["seconds"]
-        visitor = Observe("cuda") if hybrid else None
+        visitor: Collector | None = Observe("cuda") if hybrid else None
+        if mode == "retire":
+            visitor = Retire(self.cube, "cuda")
+        opening = self.adapt if mode == "adapt" else self.start
         word, stats = self.paths[net].solve(
             state,
             mode="late",
             width=8192 if warm else cfg["width"],
             limit=76,
             deadline=stop,
-            opening=MiddleGuide(self.start, None, through) if through else None,
+            opening=MiddleGuide(opening, None, through) if through else None,
             collect=visitor.collect if visitor else None,
+            diverse=mode == "diverse",
             hold=cfg["hold"],
             lanes=mode.startswith("reserve") or mode == "require",
             minimum=int(mode == "require"),

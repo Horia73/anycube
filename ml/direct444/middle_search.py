@@ -52,11 +52,14 @@ class Collector:
     def __call__(self, z, y, budget):
         return []
 
-    def collect(self, x, paths):
-        depth = paths.shape[1]
+    def grouped(self, x):
         c = x.index_select(1, self.ct).reshape(-1, 6, 4)
         paired = (x.index_select(1, self.w0) == x.index_select(1, self.w1)).all(1)
-        grouped = (c == c[:, :, :1]).all((1, 2)) & paired
+        return (c == c[:, :, :1]).all((1, 2)) & paired
+
+    def collect(self, x, paths):
+        depth = paths.shape[1]
+        grouped = self.grouped(x)
         ids = grouped.nonzero().flatten()[: self.cap]
         if len(ids):
             self.layers.append((depth, x[ids], paths[ids]))

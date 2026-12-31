@@ -38,6 +38,22 @@ def reserve(scores, lanes, width):
     return result
 
 
+def spread(codes, width):
+    """Prefer up to 1/128 of the beam per two-turn start, then backfill by score."""
+    at = torch.arange(len(codes), device=codes.device)
+    if len(codes) <= width:
+        return at
+    order = codes.argsort(stable=True)
+    ordered = codes[order]
+    first = torch.ones_like(ordered, dtype=torch.bool)
+    first[1:] = ordered[1:] != ordered[:-1]
+    rank = at - at.masked_fill(~first, 0).cummax(0).values
+    extra = torch.zeros_like(at)
+    extra[order] = (rank >= max(1, width // 128)).long()
+    # Keep the original ranking within the selection for tie resolution.
+    return extra.argsort(stable=True)[:width].sort().values
+
+
 class Paths:
     def __init__(self, cube, model, lookup, device):
         self.cube = cube
@@ -73,6 +89,7 @@ class Paths:
         collect=None,
         lanes=False,
         minimum=0,
+        diverse=False,
     ):
         if mode not in ("paired", "late", "forward"):
             raise ValueError("invalid search mode")
@@ -183,7 +200,12 @@ class Paths:
             ordered, at = keys.sort(stable=True)
             take = visited[ordered & (slots - 1)] != ordered
             take[1:] &= ordered[1:] != ordered[:-1]
-            keep = at[take].sort().values[:width]
+            survivors = at[take].sort().values
+            if diverse and 6 <= depth + 1 <= 16:
+                first = paths[parent[survivors], :2].long()
+                keep = survivors[spread(first[:, 0] * 27 + first[:, 1], width)]
+            else:
+                keep = survivors[:width]
             if not len(keep):
                 break
             a, b = aa[keep], bb[keep]
