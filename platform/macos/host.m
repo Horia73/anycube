@@ -167,14 +167,27 @@ initiatedByFrame:(WKFrameInfo *)frame type:(WKMediaCaptureType)type
         styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable
         backing:NSBackingStoreBuffered defer:NO];
     self.window.releasedWhenClosed = NO;
-    self.window.title = @"anycube";
+    self.window.title = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleDisplayName"] ?: @"anycube";
     self.window.minSize = NSMakeSize(360, 520);
     [self.window center];
     [self focus];
 
     NSTask *server = [NSTask new];
     server.executableURL = [NSBundle.mainBundle.executableURL.URLByDeletingLastPathComponent URLByAppendingPathComponent:@"anycube-server"];
-    server.arguments = @[@"app", @"--no-window", @"--with-parent", @"--desktop-session"];
+    // The local hybrid bundle has its own identifier and weights. Only
+    // release bundles participate in the regular desktop update channel.
+    if ([NSBundle.mainBundle.bundleIdentifier isEqualToString:@"local.anycube.hybrid"]) {
+        server.arguments = @[@"app", @"--no-window", @"--with-parent"];
+        NSString *tables = [NSBundle.mainBundle objectForInfoDictionaryKey:@"AnyCubeTables"];
+        BOOL directory = NO;
+        if (tables.length && [NSFileManager.defaultManager fileExistsAtPath:tables isDirectory:&directory] && directory) {
+            NSMutableDictionary *env = [NSProcessInfo.processInfo.environment mutableCopy];
+            if (!env[@"ANYCUBE_TABLES"] && !env[@"CUBE444_TABLES"]) env[@"ANYCUBE_TABLES"] = tables;
+            server.environment = env;
+        }
+    } else {
+        server.arguments = @[@"app", @"--no-window", @"--with-parent", @"--desktop-session"];
+    }
     NSPipe *pipe = [NSPipe pipe];
     server.standardOutput = pipe;
     __weak AnycubeHost *host = self;
