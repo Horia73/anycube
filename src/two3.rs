@@ -27,6 +27,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::sync::Mutex;
 use std::time::Instant;
 
+#[cfg(not(target_arch = "wasm32"))]
+mod probe;
+
 /// How far the first phase goes: every way of fewer than `depth` moves in
 /// all six variants, and those of exactly `depth` moves in the first
 /// `variants` of them.
