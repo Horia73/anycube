@@ -27,6 +27,7 @@ MODES = {
     "retire": ("mixed", 29, True),
     "diverse": ("mixed", 29, True),
     "adapt": ("mixed", 29, True),
+    "rank": ("mixed", 29, True),
     "quick": ("mixed", 25, True),
     "both": ("free", 29, True),
     "initial": ("teacher", 25, True),
@@ -95,6 +96,8 @@ def settings(folder, modes, width, outer, seconds, hold):
     files = {MODES[m][0] for m in modes} | {"full"}
     if "adapt" in modes:
         files.add("new")
+    if "rank" in modes:
+        files.update(("new", "rank18"))
     if any(MODES[m][2] for m in modes):
         files.add("outer")
     return {
@@ -121,6 +124,10 @@ class Experiment:
         self.start = guide("full.npz")
         if "adapt" in cfg["modes"]:
             self.adapt = guide("new.npz")
+        if "rank" in cfg["modes"]:
+            from prefix_rank import Ranker
+
+            self.ranker = Ranker.load(cube, Path("."), "cuda")
         self.lookup = Bridge(cube, 1)
         self.paths = {
             k: Paths(
@@ -142,13 +149,16 @@ class Experiment:
         if mode == "retire":
             visitor = Retire(self.cube, "cuda")
         opening = self.adapt if mode == "adapt" else self.start
+        guidance = MiddleGuide(opening, None, through) if through else None
+        if mode == "rank":
+            guidance = self.ranker.wrap(guidance, strength=0.65)
         word, stats = self.paths[net].solve(
             state,
             mode="late",
             width=8192 if warm else cfg["width"],
             limit=76,
             deadline=stop,
-            opening=MiddleGuide(opening, None, through) if through else None,
+            opening=guidance,
             collect=visitor.collect if visitor else None,
             diverse=mode == "diverse",
             hold=cfg["hold"],
