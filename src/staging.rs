@@ -141,11 +141,18 @@ impl SolverN {
         variants: usize,
         observe: impl FnMut(usize, &Step, &mut [Cand]),
     ) -> Result<Vec<Vec<usize>>, String> {
-        self.stage_expanded(g, f, own, p, |pool, step, pass, floor| {
-            if variants > 0 {
-                recut::extend(g, pool, step, pass, floor, variants);
-            }
-        }, observe)
+        self.stage_expanded(
+            g,
+            f,
+            own,
+            p,
+            |pool, step, pass, floor| {
+                if variants > 0 {
+                    recut::extend(g, pool, step, pass, floor, variants);
+                }
+            },
+            observe,
+        )
     }
 
     fn stage_expanded(

@@ -12,6 +12,7 @@ from late_bench import settings
 from n_geometry import Geometry
 from n_report import read, table
 from n_uniform import facelets
+from nx_hybrid import prepare_roots
 from nx_inputs import COUNTS, SEED, roots
 from nx_matched import OPTIONS, split_records
 from nx_pairs import pairs
@@ -130,11 +131,22 @@ def trials():
             yield key + str(n), (n, "wide", flags, w, k)
 
 
-def references(folder, n, exe):
+def references(folder, n, exe, *, panel=None):
     inputs = folder / "nx/inputs"
     g = Geometry(n)
-    xs = roots(n, *PANELS[n]) if n in PANELS else roots(n, COUNTS[n], SEED + n)
+    if panel is None:
+        panel = PANELS.get(n)
+    xs = roots(n, *panel) if panel is not None else roots(n, COUNTS[n], SEED + n)
     checked(inputs / f"full{n}.npy", xs)
+    if n in (12, 20):
+        edits = folder / "nx/splice"
+        prefixes = prepare_roots(g, xs, (edits / f"{n}.tsv").read_text().splitlines())
+        checked(edits / f"staged{n}.npy", np.stack([item[2] for item in prefixes]))
+        print(
+            "splice prefix",
+            n,
+            round(mean(len(item[0].split()) for item in prefixes), 4),
+        )
     rows = []
     for i, x in enumerate(xs):
         word, seconds = native(inputs, n, i)
@@ -235,6 +247,48 @@ def check_order(folder, files, partial):
                 raise ValueError("unmatched same-device controls")
 
 
+def confirmation(folder, exe, partial):
+    """Keep the original four as the pilot. Use the same frozen weights and flags."""
+    data = folder / "repeat"
+    files = {f.stem: f for f in (data / "records").glob("*.jsonl")}
+    expected = {key + str(n) for n in (13, 23) for key in OPTIONS}
+    if set(files) - expected or (not partial and set(files) != expected):
+        raise ValueError(f"unmatched confirmation files {set(files) ^ expected}")
+    check_order(data, files, partial)
+    rows = []
+    for n in (13, 23):
+        panel = 4, 16283106 + n
+        if partial and (
+            "compact" + str(n) not in files
+            or not (data / f"nx/inputs/native{n}/3.word").exists()
+        ):
+            continue
+        xs = np.vstack([roots(n, *PANELS[n]), roots(n, *panel)])
+        if len(set(map(bytes, xs))) != 8:
+            raise ValueError("overlapping transfer panels")
+        rows.extend(references(data, n, exe, panel=panel))
+        for key in OPTIONS:
+            name = key + str(n)
+            if key in ("random", "geometry"):
+                for trial in read(files[name]):
+                    check_controls(trial)
+            rows.extend(
+                larger(
+                    data,
+                    name,
+                    files[name],
+                    exe,
+                    spec=dict(trials())[name],
+                    panel=panel,
+                    models=folder / "nx",
+                )
+            )
+    for row in rows:
+        row["panel"] = "repeat"
+        row["case"] += 4
+    return rows
+
+
 def collect(folder, exe, out, paired, partial=False):
     files = {f.stem: f for f in (folder / "records").glob("*.jsonl")}
     expected = {
@@ -264,7 +318,15 @@ def collect(folder, exe, out, paired, partial=False):
                     folder, name, files[name], exe, spec=spec, panel=PANELS.get(spec[0])
                 )
             )
-    comparisons = compare(rows, partial)
+    extra = confirmation(folder, exe, partial)
+    rows.extend(extra)
+    comparisons = [dict(panel="all", **d) for d in compare(rows, partial)]
+    if extra:
+        first = [r for r in rows if r["n"] in (13, 23) and r["panel"] == "transfer"]
+        print("First panel")
+        comparisons.extend(dict(panel="transfer", **d) for d in compare(first, partial))
+        print("Independent second panel")
+        comparisons.extend(dict(panel="repeat", **d) for d in compare(extra, partial))
     table(out, rows)
     if comparisons:
         table(paired, comparisons)

@@ -186,11 +186,13 @@ def four_rows(folder, files, exe):
     return rows, lifts
 
 
-def larger(folder, name, file, exe, *, spec=None, panel=None):
+def larger(folder, name, file, exe, *, spec=None, panel=None, models=None):
     """Replay a fixed, fully enumerated trial, optionally on an independent panel."""
     n, part, opts, width, keep = TRIALS[name] if spec is None else spec
     g = Geometry(n)
     home = folder / "nx"
+    if models is None:
+        models = home
     sub = home / part
     adapted = part.startswith("lot")
     shift = 16 if part == "lot1" else 0
@@ -212,12 +214,12 @@ def larger(folder, name, file, exe, *, spec=None, panel=None):
     checked(path, xs)
     starts = [("", 0.0, x) for x in xs]
     if n < 7:
-        cfg = configuration(home, n, path, opts, width, keep, "cuda")
+        cfg = configuration(models, n, path, opts, width, keep, "cuda")
     else:
         if n > 7:
             starts = prepare_roots(g, xs, (sub / f"{n}.tsv").read_text().splitlines())
         cfg, initial = config_for(
-            home,
+            models,
             g,
             False,
             "full" if n == 7 else "hybrid",
@@ -225,7 +227,7 @@ def larger(folder, name, file, exe, *, spec=None, panel=None):
             sub,
         )
         cfg.update(width=width, keep=keep)
-        prepare(home, g, None, None, opts, cfg)
+        prepare(models, g, None, None, opts, cfg)
         if not np.array_equal(initial, np.stack([r[-1] for r in starts])):
             raise ValueError("wrong stage")
     rows, pairs = [], []
