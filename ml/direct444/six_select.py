@@ -79,6 +79,7 @@ RELAYS = {
     "handoff-adapt": "csdpe",
 }
 TRAINED = {5: "mix", 6: "adapt"}
+JUMPS = {"jump": "axes-sym", "jump-adapt": "adapt", "jump-fit": "adapt"}
 MODES = {
     5: (
         "ranked",
@@ -99,6 +100,7 @@ MODES = {
     ),
     6: (
         "ranked",
+        *JUMPS,
         *RELAYS,
         *FRONTS,
         "plain",
@@ -344,6 +346,13 @@ class FinalSix(Orbits):
 
 
 def build(folder, g, common, mode):
+    if mode in JUMPS:
+        from six_jump import configure as jump
+
+        parent = build(folder, g, common, JUMPS[mode])
+        if mode == "jump-fit":
+            return jump(parent, folder, trained=True)
+        return jump(parent, folder)
     if mode in RELAYS:
         from nx_relay import configure as relay
 
@@ -466,6 +475,14 @@ def build(folder, g, common, mode):
 def configuration(folder, n, path, mode, width, keep, device, student=None):
     if mode not in MODES[n] or not 1 <= keep <= min(width, 65535):
         raise ValueError("bad mode or search size")
+    if mode in JUMPS:
+        parent = JUMPS[mode]
+        cfg = configuration(folder, n, path, parent, width, keep, device, student)
+        cfg.update(mode=mode, parent=parent)
+        cfg["models"]["bridge-d.npz"] = digest(folder / "bridge-d.npz")
+        if mode == "jump-fit":
+            cfg["models"]["jump6.npz"] = digest(folder / "jump6.npz")
+        return cfg
     if mode in RELAYS:
         parent = TRAINED[n] if mode.endswith("-adapt") else RANK[n]
         cfg = configuration(folder, n, path, parent, width, keep, device, student)
