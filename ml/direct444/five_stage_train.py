@@ -62,14 +62,18 @@ class Samples:
 
 
 def train(cube, key, args, archive):
-    start = time.monotonic()
     torch.manual_seed(9431 + ord(key))
     width = 768 if key in "pez" else 512
     net = Stage(cube, key, width, 4 if key == "z" else 3).cuda().train()
     source = Samples(cube, key, "cuda")
+    optimize(net, source, key, args, archive, 150)
+
+
+def optimize(net, source, key, args, archive, stickers):
+    start = time.monotonic()
     gen = torch.Generator(device="cuda").manual_seed(751925 + ord(key))
     b = args.batch
-    live = [torch.empty((b, 150), device="cuda", dtype=torch.uint8)]
+    live = [torch.empty((b, stickers), device="cuda", dtype=torch.uint8)]
     live.extend(torch.empty(b, device="cuda", dtype=torch.long) for _ in range(3))
     rate = torch.tensor(0.001, device="cuda")
     opt = torch.optim.AdamW(net.parameters(), lr=rate, fused=True, capturable=True)

@@ -32,6 +32,7 @@ class Relay:
         self.idx = index
         self.models = models
         self.final = final
+        self.actions = ACTIONS
         dev = index.device
         cube = index.cube
         _, frames = np.unique(cube.colors[:, :3] % 3, axis=0, return_index=True)
@@ -79,11 +80,14 @@ class Relay:
         ids = torch.arange(len(x), device=x.device).repeat_interleave(choices)
         return x[ids], torch.cat(selected), paths[ids], cost[ids]
 
-    def transition(self, source, key, width, keep, extra, cap, stats, price=0.55):
+    def transition(
+        self, source, key, width, keep, extra, cap, stats, price=0.55, handoff=0.0
+    ):
         idx = self.idx
         dev = idx.device
         x, parity, paths, cost = source
-        last = torch.full_like(cost, 36)
+        pad = len(idx.moves)
+        last = torch.full_like(cost, pad)
         debt = torch.zeros(len(x), device=dev)
         slots = 1 << (width * 64 - 1).bit_length()
         visited = torch.zeros(slots, device=dev, dtype=torch.long)
@@ -106,12 +110,23 @@ class Relay:
                 break
             value, logits = model(x, parity)
             stats["evals"] += len(x)
+            if handoff and key in ("p", "e"):
+                # The next scorer is only advisory outside its subgroup.
+                # Do not relax the goal or discard the current policy.
+                following = self.models["e"] if key == "p" else self.final.model
+                estimate, policy = following(x, parity)
+                stats["evals"] += len(x)
+                blend = handoff * torch.sigmoid((7.0 - value) * 0.85)
+                value = value + blend * (estimate - (16 if key == "p" else 18))
+                support = 14 if key == "p" else 18
+                bias = (policy.log_softmax(1) + math.log(support)).clamp(-2, 2)
+                logits = logits + 0.35 * blend[:, None] * bias
             logp = logits.log_softmax(1)
             back = (
                 logp.gather(1, idx.inv[last, None]).flatten()
-                + math.log(len(ACTIONS[key]))
+                + math.log(len(self.actions[key]))
             ).clamp_min(0)
-            back.masked_fill_(last == 36, 0)
+            back.masked_fill_(last == pad, 0)
             penalty = (0.60 * debt + 0.35 * back)[:, None] - logp
             score = (
                 ((value + price * cost)[:, None] + 0.26 * penalty)
@@ -122,7 +137,7 @@ class Relay:
             best = best[scores.isfinite()]
             if not len(best):
                 break
-            parent, m = best // 36, best % 36
+            parent, m = best // pad, best % pad
             children = x[parent[:, None], idx.moves[m]]
             keys = idx.hash(children)
             if key == "c":
@@ -166,6 +181,7 @@ class Relay:
         frames=False,
         price=0.55,
         refine=False,
+        handoff=0.0,
     ):
         dev = self.idx.device
         source = (
@@ -187,7 +203,9 @@ class Relay:
         for key in ACTIONS:
             if key == "c" and labels:
                 source = self.labels(source, labels, stats)
-            source = self.transition(source, key, width, keep, extra, cap, stats, price)
+            source = self.transition(
+                source, key, width, keep, extra, cap, stats, price, handoff
+            )
             if source is None:
                 return stats
         x, _, paths, cost = source
@@ -259,6 +277,10 @@ def run(args):
     }
     if args.refine:
         config["refine"] = True
+    if args.handoff:
+        if not args.outer or not 0 < args.handoff <= 1:
+            raise ValueError("handoff requires outer scorer and weight in (0,1]")
+        config["handoff"] = args.handoff
     if args.outer:
         config["outer"] = True
     if args.labels or args.shared:
@@ -310,6 +332,7 @@ def run(args):
                 args.frames,
                 args.price,
                 args.refine,
+                args.handoff,
             )
             torch.cuda.synchronize()
             stats["seconds"] = time.monotonic() - t
@@ -346,6 +369,7 @@ def main():
     parser.add_argument("--refine", action="store_true")
     parser.add_argument("--frames", action="store_true")
     parser.add_argument("--price", type=float, default=0.55)
+    parser.add_argument("--handoff", type=float, default=0.0)
     parser.add_argument("--audit", action="store_true")
     args = parser.parse_args()
     if min(args.width, args.keep, args.cap, args.attempts) < 1 or args.extra < 0:

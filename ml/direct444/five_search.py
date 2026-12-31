@@ -68,10 +68,18 @@ class Index:
             order = lengths + costs[hits]
         for row in hits[order.argsort()].tolist():
             suffix = self.decode(int(self.codes[i[row]]))
-            word = self.cube.word([m for m in paths[row].tolist() if m != 36] + suffix)
+            # With several reduced roots, the first column identifies the
+            # originating row, even when its value is also a turn or padding.
+            seq = paths[row].tolist()
+            origin = seq.pop(0) if root.ndim == 2 else None
+            start = root if origin is None else root[origin]
+            if torch.is_tensor(start):
+                start = start.cpu().numpy()
+            word = self.cube.word([m for m in seq if m != 36] + suffix)
             # A matching hash never constitutes proof of a solution.
-            if np.array_equal(self.cube.apply(word, root), HOME):
-                return word, len(suffix)
+            if np.array_equal(self.cube.apply(word, start), HOME):
+                offset = 0 if origin is None else int(costs[row])
+                return word, len(suffix), origin, offset + len(word.split())
         return None
 
     def progress(self, x):
@@ -124,11 +132,11 @@ class Index:
                 stats["depth"] = depth
             hit = self.lookup(root, hashes, paths, costs)
             if hit is not None:
-                word, gap = hit
-                if stats["moves"] is None or len(word.split()) < stats["moves"]:
-                    stats.update(
-                        word=word, gap=gap, moves=len(word.split()), depth=depth
-                    )
+                word, gap, origin, total = hit
+                if stats["moves"] is None or total < stats["moves"]:
+                    stats.update(word=word, gap=gap, moves=total, depth=depth)
+                    if origin is not None:
+                        stats["origin"] = origin
                 if not refine or costs is None:
                     break
             # A different prefix can be shorter even if it takes more
