@@ -118,8 +118,8 @@ def evaluate(g, cases, raw, config, roots, sample, mode):
                 "restarts": row.get("restarts", 0),
                 "variant": config["variant"],
                 "scramble": x,
-                "native_word": native,
                 "solution": word,
+                "native_word": native,
             }
         )
     return result
