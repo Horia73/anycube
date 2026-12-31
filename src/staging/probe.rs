@@ -55,7 +55,7 @@ fn capture(p: Staging, file: &str, ahead: bool) {
         let mut forks = 0;
         let mut reported = Vec::new();
         let paths = solver
-            .stage_observed(&g, &f, false, &p, |pass, step, pool| {
+            .stage_observed(&g, &f, false, &p, 0, |pass, step, pool| {
                 let Step::Faces(layers, depths) = step else {
                     return;
                 };

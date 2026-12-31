@@ -109,6 +109,8 @@ pub fn is_staged(g: &Geometry, f: &[u8]) -> bool {
     axes.iter().all(Option::is_some) && (0..3).all(|k| axes[k] == axes[k + 3]) && axes[0] != axes[1] && axes[1] != axes[2] && axes[0] != axes[2]
 }
 
+mod recut;
+
 impl SolverN {
     /// The staging of a whole cube as given (`stage_centres`): an odd cube
     /// onto the faces of the centres' own colours.
@@ -126,7 +128,7 @@ impl SolverN {
     /// axis may end on any pair of faces, and the cube is held accordingly
     /// afterwards.
     pub(crate) fn stage_centres(&self, g: &Geometry, f: &[u8], own: bool, p: &Staging) -> Result<Vec<Vec<usize>>, String> {
-        self.stage_observed(g, f, own, p, |_, _, _| {})
+        self.stage_observed(g, f, own, p, 0, |_, _, _| {})
     }
 
     fn stage_observed(
@@ -135,6 +137,7 @@ impl SolverN {
         f: &[u8],
         own: bool,
         p: &Staging,
+        variants: usize,
         mut observe: impl FnMut(usize, &Step, &mut [Cand]),
     ) -> Result<Vec<Vec<usize>>, String> {
         let n = g.n;
@@ -179,8 +182,13 @@ impl SolverN {
             } else {
                 &steps[..]
             };
+            let floor = cands.iter().map(|c| c.moves.len()).max().unwrap_or(0);
             for (number, step) in steps.iter().enumerate() {
-                cands = self.advance(g, cands, step, pass, p)?;
+                let count = cands.len();
+                if number != 0 && variants > 0 {
+                    recut::extend(g, &mut cands, step, pass, floor, variants);
+                }
+                cands = self.advance(g, cands, step, pass, p, count * p.fan)?;
                 if let Some(next) = steps.get(number + 1) {
                     observe(pass, next, &mut cands);
                 }
@@ -198,7 +206,7 @@ impl SolverN {
     }
 
     /// One step for all the cubes carried: the continuations shortest in total.
-    fn advance(&self, g: &Geometry, cands: Vec<Cand>, step: &Step, pass: usize, p: &Staging) -> Result<Vec<Cand>, String> {
+    fn advance(&self, g: &Geometry, cands: Vec<Cand>, step: &Step, pass: usize, p: &Staging, cap: usize) -> Result<Vec<Cand>, String> {
         let stage5 = &self.six.outer.stage;
         let least = cands.iter().map(|c| c.moves.len()).min().unwrap_or(0);
         // Evenly from all the solutions of an exact search, so that they differ from the first move on.
@@ -234,7 +242,7 @@ impl SolverN {
             }
             Step::Rows6(layers, depths) => {
                 let subs: Vec<_> = cands.iter().map(|c| (g.sub_facelets(&c.f, layers), c.moves.len() - least)).collect();
-                let found = self.six.s6.rows(pass, &subs, p.beam, p.fan * cands.len(), p.more);
+                let found = self.six.s6.rows(pass, &subs, p.beam, cap, p.more);
                 (found, &depths[..])
             }
             Step::Rows7(layers, depths) => {
@@ -250,7 +258,6 @@ impl SolverN {
                 let found = [(1, 0), (10, 1), (50, 2)]
                     .iter()
                     .map(|&(times, salt)| {
-                        let cap = p.fan * cands.len();
                         if pass == 1 && *depths == [1, 2, 3] {
                             self.s7.finish_rows(stage5, &subs, p.beam * times, cap, salt, p.more)
                         } else {
