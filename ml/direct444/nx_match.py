@@ -148,7 +148,8 @@ def pattern_tables():
     masks = np.array([i for i in range(256) if i.bit_count() == 4])
     rank[masks] = np.arange(70)
     patterns = masks[:, None] >> np.arange(8) & 1
-    ids, offsets, tables, cache = [], [], [], {}
+    ids, offsets, cache = [], [], {}
+    tables: list[tuple] = []
     for k in range(6):
         distinct, rows = np.unique(moves[:, k], axis=0, return_inverse=True)
         signature = distinct.tobytes()

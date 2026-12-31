@@ -208,7 +208,7 @@ def benchmark(front, root, width, keep, count):
     paths = torch.empty((1, 0), device=dev, dtype=torch.long)
     zero = torch.zeros(1, dtype=torch.long, device=dev)
     source = (x, paths, zero, zero)
-    stats = {"evals": 0, "steps": [], "prefix": None}
+    stats: dict = {"evals": 0, "steps": [], "prefix": None}
     if dev == "cuda":
         torch.cuda.synchronize()
     start = time.monotonic()

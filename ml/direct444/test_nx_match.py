@@ -27,7 +27,7 @@ class MatchTest(unittest.TestCase):
         g = cls.g = Geometry(9)
         with tempfile.TemporaryDirectory() as folder:
             filename = Path(folder) / "base.npz"
-            archive = {}
+            archive: dict = {}
             Band(g, "9", 16, 1).export(archive)
             np.savez(filename, **archive)
             cls.base = Rows(9, "cpu", filename)

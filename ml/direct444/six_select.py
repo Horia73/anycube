@@ -69,8 +69,10 @@ DUAL = {
     for n, base in ((5, "waves"), (6, "axes-sym"))
 }
 MEET = {n: {"meet-" + k: k for k in (*DUAL[n].values(), *DUAL[n])} for n in (5, 6)}
+RANK = {5: "waves", 6: "axes-sym"}
 MODES = {
     5: (
+        "ranked",
         "base",
         "waves",
         "pool",
@@ -86,6 +88,7 @@ MODES = {
         *MEET[5],
     ),
     6: (
+        "ranked",
         *FRONTS,
         "plain",
         "pool",
@@ -330,6 +333,14 @@ class FinalSix(Orbits):
 
 
 def build(folder, g, common, mode):
+    if mode == "ranked":
+        from copy import copy
+
+        from nx_rank_fit import configure as rank
+
+        engine = build(folder, g, copy(common), RANK[g.n])
+        rank(engine if g.n == 5 else engine.relay, folder)
+        return engine
     if mode in MEET[g.n]:
         from six_meet import Meet
 
@@ -435,6 +446,12 @@ def build(folder, g, common, mode):
 def configuration(folder, n, path, mode, width, keep, device, student=None):
     if mode not in MODES[n] or not 1 <= keep <= min(width, 65535):
         raise ValueError("bad mode or search size")
+    if mode == "ranked":
+        cfg = configuration(folder, n, path, RANK[n], width, keep, device)
+        cfg.update(mode=mode, parent=RANK[n])
+        for name in ("bridge-s.npz", "rank5.npz"):
+            cfg["models"][name] = digest(folder / name)
+        return cfg
     if mode in MEET[n]:
         parent = MEET[n][mode]
         cfg = configuration(folder, n, path, parent, width, keep, device, student)
