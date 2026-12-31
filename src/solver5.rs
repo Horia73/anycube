@@ -450,7 +450,7 @@ impl Solver5 {
         // shortest results of phase C can all be alike and offer none; then
         // phase C is asked for more.
         let mut c_keep = p.c_keep;
-        let after_p = loop {
+        let (after_p, after_c) = loop {
             let found = self.edges.phase_c(&starts_of(&from, 1), p.labellings, &limits(c_keep, 10, 0.4));
             let mut after_c = extend(&from, 1, found);
             if let Some(Study::AfterC(pool)) = &mut study {
@@ -462,13 +462,13 @@ impl Solver5 {
             let after_p = extend(&after_c, 2, found);
             lap("phase P", after_p.len(), shortest(&after_p));
             if !after_p.is_empty() || after_c.is_empty() || c_keep >= p.c_keep * 512 {
-                break after_p;
+                break (after_p, after_c);
             }
             c_keep *= 8;
         };
         // Phase E.
         let found = self.edges.phase_e(&starts_of(&after_p, 1), &limits(p.e_keep, 2, 0.9));
-        let reduced = extend(&after_p, 1, found);
+        let mut reduced = extend(&after_p, 1, found);
         lap("phase E", reduced.len(), shortest(&reduced));
         if !finish {
             #[cfg(not(target_arch = "wasm32"))]
@@ -487,6 +487,26 @@ impl Solver5 {
             };
         }
         // The 3x3x3 that is left.
+        // Keep the entire default candidate set intact. In neural modes,
+        // widen the final two edge steps before deciding which extra
+        // reductions merit an expensive finish.
+        let baseline = reduced.len();
+        if p.neural_width > 0 && baseline > 0 {
+            let wide = if p.neural_width > 512 { 4 } else { 2 };
+            let target = (p.p_keep * wide).min(6000);
+            let extra_p;
+            let source = if target > p.p_keep {
+                let found = self.edges.phase_p_with_entries(&starts_of(&after_c, 2), &limits(target, 10, 0.7), p.p_entry);
+                extra_p = extend(&after_c, 2, found);
+                &extra_p
+            } else {
+                &after_p
+            };
+            let cutoff = reduced.iter().map(|x| cubes[x.root].1 + x.moves.len()).min().unwrap() + 2;
+            let cap = p.e_keep + 300 * wide;
+            let more = self.edges.phase_e_within(&starts_of(source, 1), &limits(cap, 6, 0.9), cutoff);
+            reduced.extend(extend(source, 1, more));
+        }
         // A quick solve of every one, then the full effort on the most promising.
         let left: Vec<(usize, C3)> = reduced
             .par_iter()
@@ -496,9 +516,8 @@ impl Solver5 {
                 (cubes[x.root].1 + x.moves.len(), C3 { cp: cube.c4.cp, co: cube.c4.co, ep: cube.mid.ep, eo: cube.mid.eo })
             })
             .collect();
-        let found = self.two.finish_with_room(&self.edges.t3, &left, QUICK, &p.steps(), None, p.deep_room);
-        #[cfg(not(target_arch = "wasm32"))]
-        let found = crate::neural::refine(&self.edges.t3, &self.two, &left, found, p.neural_width);
+        let found = self.two.finish_with_room(&self.edges.t3, &left[..baseline], QUICK, &p.steps(), None, p.deep_room);
+
         if trace {
             let mut by: std::collections::BTreeMap<(usize, usize), usize> = std::collections::BTreeMap::new();
             for (k, sol) in found.iter().enumerate() {
@@ -507,9 +526,13 @@ impl Solver5 {
             let roots: std::collections::BTreeSet<usize> = reduced.iter().map(|x| x.root).collect();
             eprintln!("  reductions from {} cubes; (moves before the 3x3x3, 3x3x3) -> count: {:?}", roots.len(), by);
         }
-        let best = (0..reduced.len())
+        let best = (0..baseline)
             .min_by_key(|&k| (left[k].0 + found[k].len(), k))
             .map(|k| (left[k].0 + found[k].len(), &reduced[k], found[k].clone()));
+        #[cfg(not(target_arch = "wasm32"))]
+        let best = crate::neural::improve(&self.edges.t3, &self.two, &left, &found, p.neural_width)
+            .map(|(k, moves)| (left[k].0 + moves.len(), &reduced[k], moves))
+            .or(best);
         let Some((_, x, sol3)) = best else {
             // A step cut short by the clock left the next one nothing to work with.
             return match p.time_ms {
@@ -526,7 +549,7 @@ impl Solver5 {
             pool.record(x);
         }
         if let Some(Study::Alternatives(alts)) = study {
-            let mut order: Vec<_> = (0..reduced.len()).collect();
+            let mut order: Vec<_> = (0..baseline).collect();
             order.sort_by_key(|&k| (left[k].0 + found[k].len(), left[k].0));
             alts.extend(order.into_iter().take(8).map(|k| assemble(&reduced[k], &found[k])));
         }

@@ -43,9 +43,11 @@ fn endings(t: &T3) -> &'static Endings {
 }
 
 /// Load the model and construct the short lookup once per worker.
-pub fn prepare(t: &T3) -> Result<(), &'static str> {
+pub fn prepare(t: &T3, width: usize) -> Result<(), &'static str> {
     model()?;
-    endings(t);
+    if width > 512 {
+        endings(t);
+    }
     Ok(())
 }
 
@@ -68,7 +70,6 @@ struct Proposal {
 struct Beam<'a> {
     t: &'a T3,
     net: &'a Net,
-    close: &'a Endings,
     roots: &'a [(usize, C3)],
     order: Vec<usize>,
     width: usize,
@@ -76,7 +77,6 @@ struct Beam<'a> {
     winner: Option<(usize, Vec<u8>)>,
     evals: usize,
     work: Workspace,
-    probes: Vec<(f32, C3, Path, bool)>,
 }
 
 impl Beam<'_> {
@@ -103,55 +103,64 @@ impl Beam<'_> {
         }
     }
 
-    // Change the first moves in either direction and try a fresh two-phase
-    // search. This lets a reduction reach different domino subgroups.
-    fn finish_probes(&mut self, two: &Two3) {
-        self.probes.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let count = if self.width <= 512 { 72 } else { 320 };
-        let mut per_root = vec![0; self.roots.len()];
-        let mut probes = Vec::new();
-        for &(_, c, p, inverse) in &self.probes {
-            if per_root[p.root] < 8 {
-                per_root[p.root] += 1;
-                probes.push((c, p, inverse));
-                if probes.len() >= count {
-                    break;
-                }
+    // Score each distinct reduction once, in both directions. The normal
+    // search already focused on the best native totals. Spend the new
+    // probes on promising untried roots, with a few deeper attempts first.
+    fn rank(&mut self, two: &Two3, native: usize) {
+        let mut seen = HashSet::new();
+        self.order.retain(|&i| seen.insert(self.roots[i].1));
+        let mut ranked = Vec::new();
+        for group in self.order.chunks(1024) {
+            let cubes: Vec<_> = group
+                .iter()
+                .flat_map(|&i| {
+                    let x = self.roots[i].1;
+                    [x, x.inverse()]
+                })
+                .collect();
+            let scores = self.net.score(&cubes, &mut self.work);
+            self.evals += cubes.len();
+            for (&i, rows) in group.iter().zip(scores.chunks_exact(38)) {
+                let (paid, x) = self.roots[i];
+                let d = two.domino_distance(self.t, &x, 10).unwrap_or(11);
+                let score = paid as f32 + 0.5 * (rows[0] + rows[19]) + 0.25 * f32::from(d);
+                ranked.push((score, i));
             }
+        }
+        ranked.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let deep = self.width > 512;
+        let mut count = 0;
+        let mut probes = Vec::new();
+        for (r, &(_, i)) in ranked.iter().enumerate() {
+            let depth = if r < if deep { 32 } else { 6 } {
+                13
+            } else if i >= native && count < if deep { 256 } else { 56 } {
+                count += 1;
+                12
+            } else {
+                continue;
+            };
+            probes.push((i, depth));
         }
         let best = probes
             .par_iter()
-            .enumerate()
-            .filter_map(|(i, &(c, p, inverse))| {
-                let (prefix, x) = self.roots[p.root];
-                let room = self.best.checked_sub(prefix + p.len + 1)?;
-                let depth = if self.width <= 512 { 11 } else { 12 };
-                let tail = two.solve_within(
+            .filter_map(|&(i, depth)| {
+                let (paid, x) = self.roots[i];
+                let room = self.best.checked_sub(paid + 1)?;
+                let moves = two.solve_within(
                     self.t,
-                    &c,
+                    &x,
                     Effort {
-                        depth: room.min(depth),
+                        depth: depth.min(room),
                         variants: 6,
                     },
                     room,
                 )?;
-                let mut turns = p.moves[..p.len].to_vec();
-                turns.extend(tail);
-                if inverse {
-                    turns = inv_seq(&turns);
-                }
-                if turns
-                    .iter()
-                    .fold(x, |x, &m| x.mul(&self.t.moves[m as usize]))
-                    != C3::identity()
-                {
-                    return None;
-                }
-                Some((prefix + turns.len(), i, p.root, turns))
+                Some((paid + moves.len(), i, moves))
             })
             .min_by_key(|r| (r.0, r.1));
-        if let Some((total, _, root, moves)) = best {
-            self.winner = Some((root, moves));
+        if let Some((total, i, moves)) = best {
+            self.winner = Some((i, moves));
             self.best = total;
         }
     }
@@ -185,7 +194,7 @@ impl Beam<'_> {
                 }
             }
             for (&x, &path) in states.iter().zip(&paths) {
-                if let Some(&code) = self.close.get(&x) {
+                if let Some(&code) = endings(self.t).get(&x) {
                     self.accept(path, code, inverse);
                 }
             }
@@ -208,10 +217,6 @@ impl Beam<'_> {
                     let p = paths[parent];
                     if p.len >= MAX_PATH {
                         continue;
-                    }
-                    if (1..=6).contains(&p.len) {
-                        let rating = depth as f32 + row[0] + 0.06 * p.history;
-                        self.probes.push((rating, states[parent], p, inverse));
                     }
                     let logits = &row[1..];
                     let max = logits.iter().copied().fold(f32::NEG_INFINITY, f32::max);
@@ -261,19 +266,6 @@ impl Beam<'_> {
     }
 }
 
-pub(crate) fn refine(
-    t: &T3,
-    two: &Two3,
-    roots: &[(usize, C3)],
-    mut found: Vec<Vec<u8>>,
-    width: usize,
-) -> Vec<Vec<u8>> {
-    if let Some((k, moves)) = improve(t, two, roots, &found, width) {
-        found[k] = moves;
-    }
-    found
-}
-
 /// Try both directions, replacing a native finish only for a strict improvement.
 /// Extra roots at the end of the list may have no native finish of their own.
 pub(crate) fn improve(
@@ -302,7 +294,6 @@ pub(crate) fn improve(
     let mut beam = Beam {
         t,
         net,
-        close: endings(t),
         roots,
         order,
         width: width.min(4096),
@@ -310,11 +301,12 @@ pub(crate) fn improve(
         winner: None,
         evals: 0,
         work: Workspace::default(),
-        probes: Vec::new(),
     };
-    beam.search(true);
-    beam.search(false);
-    beam.finish_probes(two);
+    beam.rank(two, native.len());
+    if width > 512 {
+        beam.search(true);
+        beam.search(false);
+    }
     if std::env::var_os("ANYCUBE_NEURAL_TRACE").is_some() {
         eprintln!(
             "neural roots={} width={} evals={} before={} after={} ms={:.2}",

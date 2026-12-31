@@ -350,7 +350,7 @@ impl<'a> Chain<'a> {
     /// Solves the 3x3x3 each reduced cube has become: a quick solve of every
     /// one, then the full effort on the most promising. Returns the partial
     /// that is shortest with its 3x3x3, and the 3x3x3 moves.
-    fn finish<'b>(&self, reduced: &'b [Partial], p: &Params5) -> Option<(&'b Partial, Vec<u8>)> {
+    fn finish<'b>(&self, reduced: &'b [Partial], baseline: usize, p: &Params5) -> Option<(&'b Partial, Vec<u8>)> {
         let left: Vec<(usize, C3)> = reduced
             .par_iter()
             .map(|x| {
@@ -360,11 +360,14 @@ impl<'a> Chain<'a> {
             })
             .collect();
         let s5 = &self.s.s5;
-        let found = s5.two.finish(&s5.edges.t3, &left, crate::solver5::QUICK, &p.steps(), None);
+        let found = s5.two.finish(&s5.edges.t3, &left[..baseline], crate::solver5::QUICK, &p.steps(), None);
         #[cfg(not(target_arch = "wasm32"))]
-        let found = crate::neural::refine(&s5.edges.t3, &s5.two, &left, found, p.neural_width);
-        let k = (0..reduced.len()).min_by_key(|&k| (left[k].0 + found[k].len(), k))?;
-        let best = (left[k].0 + found[k].len(), &reduced[k], found[k].clone());
+        let extra = crate::neural::improve(&s5.edges.t3, &s5.two, &left, &found, p.neural_width);
+        #[cfg(target_arch = "wasm32")]
+        let extra = None;
+        let k = (0..baseline).min_by_key(|&k| (left[k].0 + found[k].len(), k))?;
+        let (k, tail) = extra.unwrap_or_else(|| (k, found[k].clone()));
+        let best = (left[k].0 + tail.len(), &reduced[k], tail);
         let to_orig = &self.s.frames[best.1.frame].to_orig;
         Some((best.1, best.2.iter().map(|&m| to_orig[m as usize]).collect()))
     }
@@ -621,9 +624,19 @@ impl Solver7 {
         // Step 4: the outer cube, from every reduction at once.
         let cands: Vec<(Vec<u8>, usize)> = inner.iter().map(|x| (g.sub_facelets(&x.2, &OUTER5), x.0.len())).collect();
         let chain = Chain::new(self, &cands)?;
-        let reduced = chain.edges(&p.outer);
+        let mut reduced = chain.edges(&p.outer);
+        let baseline = reduced.len();
+        if baseline > 0 && p.outer.neural_width > 0 {
+            let wide = if p.outer.neural_width > 512 { 4 } else { 2 };
+            reduced.extend(chain.edges(&Params5 {
+                c_keep: p.outer.c_keep * wide,
+                p_keep: p.outer.p_keep * wide,
+                e_keep: p.outer.e_keep + 300 * wide,
+                ..p.outer.clone()
+            }));
+        }
         lap("outer", reduced.len(), reduced.iter().map(|x| chain.total(x)).min().unwrap_or(0));
-        let (x, last) = chain.finish(&reduced, &p.outer).ok_or("no reduction of the outer cube found")?;
+        let (x, last) = chain.finish(&reduced, baseline, &p.outer).ok_or("no reduction of the outer cube found")?;
         let (before, lens, _) = &inner[x.cand];
         let moves: Vec<u8> = before.iter().chain(x.moves.iter()).chain(last.iter()).copied().collect();
         lap("solved", 1, moves.len());

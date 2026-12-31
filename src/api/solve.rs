@@ -285,7 +285,7 @@ mod big {
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<Answer, String> {
             let width = mode.neural_width();
             if width > 0 {
-                crate::neural::prepare(super::t3())?;
+                crate::neural::prepare(super::t3(), width)?;
             }
             if mode == Mode::Shorter {
                 use crate::lift::Search;
