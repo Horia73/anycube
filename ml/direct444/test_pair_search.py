@@ -9,7 +9,7 @@ from cube import ALLOWED, SOLVED, Cube
 from cuda444.g2geom import CT
 from pair_model import PairNet, PairWalks, Relative
 from pair_quota import Q, Quota, distances, wing_parity
-from pair_report import summary, verified
+from pair_report import check_retries, summary, verified
 from pair_search import Paths, eligible
 from test_cube import GEOMETRY, rust_verify
 
@@ -199,6 +199,29 @@ class PairTests(unittest.TestCase):
         self.assertEqual(
             (result["solved"], result["timeouts"], result["solved_mean"]), (0, 1, None)
         )
+        retry_record = dict(record, paired=miss)
+        prior = verified(c, ref, [retry_record], "test")
+        retry = {
+            "case": 1,
+            "hold": 7,
+            "word": w,
+            "seconds": 0.1,
+            "id": record["id"],
+            "depth": 2,
+            "gap": 1,
+        }
+        rerun, info = check_retries(c, [retry_record], prior, [retry])
+        self.assertEqual(
+            (prior[0]["paired"], rerun[0]["retry"], info["solved"]), (None, 3, 1)
+        )
+        for attempts in (
+            [],
+            [dict(retry, word="F2")],
+            [dict(retry, hold=4)],
+            [retry, retry],
+        ):
+            with self.assertRaises(ValueError):
+                check_retries(c, [retry_record], prior, attempts)
         sweep = dict(
             record, settings=dict(settings, modes=["q1", "q2"]), q1=hit, q2=miss
         )

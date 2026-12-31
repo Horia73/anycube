@@ -138,6 +138,60 @@ def summary(rows, modes):
     }
 
 
+def check_retries(cube, results, rows, extra):
+    """Preserve first-pass misses, recording each new hold separately."""
+    missed = [item["case"] for item in rows if item["paired"] is None]
+    holds = (7, 13, 19, 4, 16)
+    out = [item.copy() for item in rows]
+    for item in out:
+        item["attempts"] = 0
+        item["retry_seconds"] = 0.0
+        item["retry_word"] = None
+        item["retry"] = None
+    index = 0
+    for case in missed:
+        orig = results[case - 1]
+        item = out[case - 1]
+        start = np.array(["URFDLB".index(v) for v in item["facelets"]], np.uint8)
+        for hold in holds:
+            if index >= len(extra):
+                raise ValueError("missing retry")
+            row = extra[index]
+            index += 1
+            if row["case"] != case or row["id"] != orig["id"] or row["hold"] != hold:
+                raise ValueError("retry does not match input or hold")
+            t = row["seconds"]
+            if not math.isfinite(t) or t < 0:
+                raise ValueError("invalid retry time")
+            item["attempts"] += 1
+            item["retry_seconds"] += round(t, 6)
+            word = row["word"]
+            if word is None:
+                continue
+            end = cube.apply(word, start)
+            if not np.any((SOLVED[cube.frames] == end).all(1)):
+                raise ValueError("bad retry solution")
+            n = len(word.split())
+            if n > orig["settings"]["limit"] or n != row["depth"] + row["gap"]:
+                raise ValueError("incorrect retry length")
+            item["retry_word"] = word
+            item["retry"] = n
+            break
+    if index != len(extra):
+        raise ValueError("unexpected additional retry")
+    lengths = [r["paired"] if r["paired"] is not None else r["retry"] for r in out]
+    counts = [v for v in lengths if v is not None]
+    return out, {
+        "missed": missed,
+        "additional_attempts": len(extra),
+        "solved": len(counts),
+        "mean_solved": sum(counts) / len(counts) if counts else None,
+        "mean_s": float(
+            np.mean([r["paired_seconds"] + r["retry_seconds"] for r in out])
+        ),
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--geometry", type=Path, default=Path("geometry.json"))
@@ -145,6 +199,7 @@ def main():
     parser.add_argument("--reference", type=Path, required=True)
     parser.add_argument("--rows", type=Path, default=Path("answers.jsonl"))
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--retries", type=Path)
     parser.add_argument("--rust", type=Path, required=True)
     args = parser.parse_args()
     with args.reference.open() as f:
@@ -154,6 +209,11 @@ def main():
     model = hashlib.sha256(args.model.read_bytes()).hexdigest()
     rows = verified(cube, ref, results, model)
     modes = results[0]["settings"]["modes"]
+    report = summary(rows, modes)
+    if args.retries is not None:
+        extra = [json.loads(line) for line in args.retries.read_text().splitlines()]
+        rows, report["retries"] = check_retries(cube, results, rows, extra)
+        modes = [*modes, "retry"]
     with args.out.open("w") as f:
         w = csv.DictWriter(
             f, fieldnames=list(rows[0]), delimiter="\t", lineterminator="\n"
@@ -161,7 +221,7 @@ def main():
         w.writeheader()
         w.writerows(rows)
     args.rust.write_text("".join(rust_rows(cube, rows, ["native", "single", *modes])))
-    print(json.dumps(summary(rows, modes), indent=2, allow_nan=False))
+    print(json.dumps(report, indent=2, allow_nan=False))
 
 
 if __name__ == "__main__":
