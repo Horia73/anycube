@@ -57,8 +57,7 @@ def main():
         starts, prefixes, words, roots, states = zip(
             *targets(args.folder, n), strict=True
         )
-        if n < 8:
-            np.save(args.out / f"full{n}.npy", np.stack(roots), allow_pickle=False)
+        np.save(args.out / f"full{n}.npy", np.stack(roots), allow_pickle=False)
         np.save(args.out / f"cut{n}.npy", np.stack(states), allow_pickle=False)
         with (args.out / f"reference{n}.tsv").open("w") as f:
             for a, b, c in zip(starts, prefixes, words, strict=True):

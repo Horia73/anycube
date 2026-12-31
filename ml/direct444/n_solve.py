@@ -12,6 +12,7 @@ from five import CENTRES, HOME
 from five_bench import digest
 from five_solve import load_solver
 from n_front import Front
+from n_generic import Generic
 from n_geometry import Geometry
 
 
@@ -169,6 +170,7 @@ def main():
     parser.add_argument("--keep", type=int, default=1024)
     parser.add_argument("--count", type=int)
     parser.add_argument("--audit", action="store_true")
+    parser.add_argument("--rescue", action="store_true")
     parser.add_argument("--device", default="cuda", choices=("cuda", "cpu"))
     args = parser.parse_args()
     folder = args.folder
@@ -205,10 +207,21 @@ def main():
             "device": args.device,
         }
         model = folder / f"model{n}.npz"
-        if full:
+        if args.rescue:
+            if not full or n not in (6, 7):
+                raise ValueError("rescue mode requires full6 or full7")
+            config["rescue"] = True
+        if full and n >= 8:
+            for file_name in ("model6.npz", "model7.npz", "bands.npz"):
+                config["models"][file_name] = digest(folder / file_name)
+        elif full:
             config["models"][model.name] = digest(model)
         if relay is not None:
-            front = Front(g, relay, model) if full else None
+            front: Front | Generic | None = None
+            if full and n >= 8:
+                front = Generic(g, relay, folder)
+            elif full:
+                front = Front(g, relay, model, args.rescue)
             solver = Orbits(g, relay, front)
         for i, root in enumerate(roots):
             if current < len(existing):

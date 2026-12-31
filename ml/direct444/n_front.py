@@ -36,7 +36,8 @@ class Projected:
 
 
 class Front(Relay):
-    def __init__(self, g, relay, file):
+    def __init__(self, g, relay, file, rescue=False):
+        self.rescue = rescue
         dev = relay.idx.device
         self.g = g
         self.idx = FullIndex(g, dev)
@@ -89,7 +90,11 @@ class Front(Relay):
         x, paths = self.reframe(x, paths, frames)
         source = (x, torch.full_like(frames, p), paths, torch.zeros_like(frames))
         for key in self.keys:
+            before = source
             source = self.transition(source, key, width, keep, 5, cap, stats, 0.88)
+            if source is None and self.rescue:
+                stats.setdefault("retried", []).append(key)
+                source = self.transition(before, key, width, keep, 5, cap, stats, 0.12)
             if source is None:
                 stats["failed"] = key
                 return None
