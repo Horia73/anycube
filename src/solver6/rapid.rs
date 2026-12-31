@@ -6,6 +6,22 @@ use crate::stage6::Wide;
 use rayon::prelude::*;
 use std::sync::OnceLock;
 
+// Select one wing of every pair. A Gray-code step changes one of the
+// first eleven choices and toggles the last one to keep even parity.
+fn even_wings(ep: &[u8; 24]) -> impl Iterator<Item = u32> {
+    let mut flips = [0; 12];
+    for (pos, &wing) in ep.iter().enumerate() {
+        flips[wing as usize % 12] |= 1u32 << pos;
+    }
+    let mut wings = chosen(ep, 0);
+    (0u32..2048).map(move |i| {
+        if i != 0 {
+            wings ^= flips[i.trailing_zeros() as usize] ^ flips[11];
+        }
+        wings
+    })
+}
+
 const DEPTH: usize = 5;
 const BITS: usize = 17;
 struct Entry {
@@ -223,11 +239,7 @@ impl Solver6 {
         let (a, b) = (mask(OBL_A), mask(OBL_B));
         let ep = self.inner_cube(f).ep;
         let mut roots = Vec::new();
-        for label in 0..4096u16 {
-            if label.count_ones() & 1 != 0 {
-                continue;
-            }
-            let wings = chosen(&ep, label);
+        for wings in even_wings(&ep) {
             let h = self.inner.bound2(&Node2 { wings, a, b }, false);
             if h <= max_len {
                 roots.push((h, wings));
@@ -357,7 +369,10 @@ impl Solver6 {
                     .enumerate()
                     .map(move |(j, (turns, _))| {
                         let x = g.held(f, turns);
-                        let b = self.inner.split_bound(&self.inner_cube(&x).ep);
+                        let b = even_wings(&self.inner_cube(&x).ep)
+                            .map(|w| self.inner.split[self.inner.rk.rank(w)])
+                            .min()
+                            .unwrap() as usize;
                         (st.len() + b, j, st, x)
                     })
             })
@@ -518,6 +533,21 @@ mod tests {
             parity: 0,
             a: 0x336699,
             b: 0x336699,
+        }
+    }
+
+    #[test]
+    fn even_wing_sets_match_direct_enumeration() {
+        for k in 0..24 {
+            let ep = std::array::from_fn(|i| ((i * 7 + k) % 24) as u8);
+            let mut direct: Vec<_> = (0u16..4096)
+                .filter(|m| m.count_ones() % 2 == 0)
+                .map(|m| chosen(&ep, m))
+                .collect();
+            let mut faster: Vec<_> = even_wings(&ep).collect();
+            direct.sort_unstable();
+            faster.sort_unstable();
+            assert_eq!(direct, faster);
         }
     }
 
