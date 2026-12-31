@@ -5,6 +5,8 @@ directory, on an Apple M1 Pro. Moves are counted in [OBTM](https://www.worldcube
 block turn metric of the WCA regulations: a face turned together with any
 number of layers under it is one move. [How the metrics differ](https://www.speedsolving.com/wiki/index.php/Metric).
 
+[Local hybrid search on Apple Silicon](mac-hybrid.md) compares Rapid and Normal on the same long scrambles and includes a control for candidate ranking.
+
 ## Against other solvers
 
 Moves, lower is better:

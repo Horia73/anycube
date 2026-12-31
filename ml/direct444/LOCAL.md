@@ -76,7 +76,9 @@ The native worker replays the final moves on the original stickers.
 * On 5×5 more pairings are generated from the same centre search.
 * On 6×6 two different beams stage the centres, split the wings and join
   verified reverse suffixes. A local edit search adds compatible projected
-  5×5 positions. The solver compares complete continuation costs. It can
+  5×5 positions. An inner prefix of at most 14 moves also triggers a
+  direct search, up to three physical moves from solved and four from
+  the input. The solver compares complete continuation costs. It can
   lose to Normal on individual cubes because it uses a different early
   search. Normal is the fallback if the search finds no exit.
 * On 7×7 the second search breaks ties differently from the first stage
