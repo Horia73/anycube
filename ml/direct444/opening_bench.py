@@ -18,6 +18,9 @@ from pair_search import Paths
 # transition. Neither score constrains the goal or changes a legal move.
 CONFIG = {
     "base": (None, 0, "late"),
+    "synthetic": ("synthetic.npz", 15, "late"),
+    "synthetic25": ("synthetic.npz", 25, "late"),
+    "large25": ("large.npz", 25, "late"),
     "small": ("small.npz", 15, "late"),
     "medium": ("medium.npz", 15, "late"),
     "large": ("large.npz", 15, "late"),

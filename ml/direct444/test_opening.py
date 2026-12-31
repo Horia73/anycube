@@ -132,6 +132,18 @@ class OpeningTests(unittest.TestCase):
             for state, par in zip(x[part], p[part]):
                 self.assertEqual(wing_parity(state.numpy()), int(par))
 
+    def test_synthetic_prefixes_never_switch_trajectories(self):
+        gen = Stream(self.cube, "cpu", None)
+        x, p, q, w, m, bad = gen.draw_prefixes(16, 9784)
+        self.assertTrue(torch.equal(m, bad))
+        after = x.gather(1, gen.perm[m])
+        self.assertTrue((after[:16] == gen.solved).all())
+        self.assertTrue(torch.equal(after[16:], x[:-16]))
+        self.assertTrue((w == torch.arange(1, 29).repeat_interleave(16)).all())
+        self.assertTrue((q == (w - 12).clamp(min=0)).all())
+        for state, par in zip(x, p):
+            self.assertEqual(wing_parity(state.numpy()), int(par))
+
     @torch.inference_mode()
     def test_features_export_and_preferences(self):
         c = self.cube

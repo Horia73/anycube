@@ -32,7 +32,7 @@ def separated(cube, rows, others):
     return states
 
 
-def audit(cube, rows, results, folder):
+def audit(cube, rows, results, folder, wide=None):
     modes = ["direct", "extended"]
     if not results or results[0]["settings"] != settings(modes, 32768, 76, 5.0, None):
         raise ValueError("unexpected settings")
@@ -55,9 +55,25 @@ def audit(cube, rows, results, folder):
         checksum("teacher.npz"),
         rules={m: CONFIG[m][2] for m in modes},
     )
+    if wide is not None:
+        if not wide or wide[0]["settings"] != settings(["wide"], 32768, 76, 5.0, None):
+            raise ValueError("unexpected wide settings")
+        extra = verified(
+            cube,
+            reference,
+            wide,
+            checksum("teacher.npz"),
+            rules={"wide": CONFIG["wide"][2]},
+        )
+        for dst, src in zip(data, extra):
+            dst.update(src)
+        modes.append("wide")
     info = summary(data, modes)
     contrasts = {}
-    for x, y in (("native", "extended"), ("direct", "extended")):
+    pairs = [("native", "extended"), ("direct", "extended")]
+    if wide is not None:
+        pairs += [("native", "wide"), ("extended", "wide"), ("direct", "wide")]
+    for x, y in pairs:
         paired = [r for r in data if r[x] is not None and r[y] is not None]
         if paired:
             contrasts[x + "-" + y] = {
@@ -96,15 +112,24 @@ def main():
         ],
     )
     parser.add_argument("--answers", type=Path)
+    parser.add_argument("--wide", type=Path)
     parser.add_argument("--inputs", type=Path, default=Path("blind.npy"))
     parser.add_argument("--out", type=Path, default=Path("evidence"))
     args = parser.parse_args()
+    if args.wide and not args.answers:
+        parser.error("--wide also requires --answers")
     cube = Cube(Path("geometry.json"))
     rows = read_tsv(args.source)
     states = separated(cube, rows, [r for f in args.excluded for r in read_tsv(f)])
     if args.answers:
         np.testing.assert_array_equal(np.load(args.inputs, allow_pickle=False), states)
-        audit(cube, rows, read(args.answers), args.out)
+        audit(
+            cube,
+            rows,
+            read(args.answers),
+            args.out,
+            read(args.wide) if args.wide else None,
+        )
     else:
         np.save(args.inputs, states)
         print(len(states), "fresh inputs")

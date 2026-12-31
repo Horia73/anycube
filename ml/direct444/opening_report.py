@@ -97,7 +97,7 @@ def agreement(cube, ref, modes):
     old = PairNet.load(cube, Path("teacher.npz"), "cpu")
     bank.mine(old)
     for k in modes:
-        if k not in ("base", "small", "medium", "large", "shorter", "longer", "full"):
+        if k != "base" and (CONFIG[k][1] != 15 or k == "free"):
             continue
         if k == "base":
             choices = bank.bad
@@ -162,6 +162,11 @@ def run(cube, ref, paths, out):
         ("base", "full"),
         ("base", "extended"),
         ("direct", "free"),
+        ("synthetic", "small"),
+        ("synthetic", "large"),
+        ("synthetic25", "large25"),
+        ("large", "large25"),
+        ("large25", "extended"),
         ("small", "medium"),
         ("medium", "large"),
         ("small", "large"),

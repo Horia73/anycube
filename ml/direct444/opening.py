@@ -180,10 +180,6 @@ class Stream(Walks):
     def draw_prefixes(self, n, seed):
         gen = torch.Generator(device=self.device).manual_seed(seed)
         rand = torch.randint(1512, (28, n), generator=gen, device=self.device)
-        idx = torch.arange(n, device=self.device)
-        take = torch.randint(
-            len(self.bank.ends), (n,), generator=gen, device=self.device
-        )
         # Twelve turns back from a reduction. The embedding is unchanged
         # by any legal outer finish on the far side of that reduction.
         x = self.solved.expand(n, -1)
@@ -192,9 +188,13 @@ class Stream(Walks):
         examples = []
         tail = torch.full_like(last, 12)
         for i, pick in enumerate(rand.unbind()):
-            if i == 12:
+            if i == 12 and self.bank is not None:
                 # Half of the openings use a real solved suffix. The other
                 # half continue the generated route through the middle.
+                idx = torch.arange(n, device=self.device)
+                take = torch.randint(
+                    len(self.bank.ends), (n,), generator=gen, device=self.device
+                )
                 x = torch.where((idx % 2 == 0)[:, None], self.bank.ends[take], x)
                 tail = torch.where(idx % 2 == 0, self.bank.tail[take], tail)
                 last = torch.where(idx % 2 == 0, 27, last)
@@ -246,14 +246,16 @@ def train(args):
     start = time.monotonic()
     torch.manual_seed(args.seed)
     cube = Cube(args.geometry)
-    bank, valid = [
-        Bank(cube, np.load(p, allow_pickle=False), "cuda")
-        for p in (args.train, args.valid)
-    ]
+    valid = Bank(cube, np.load(args.valid, allow_pickle=False), "cuda")
+    bank = (
+        None
+        if args.synthetic
+        else Bank(cube, np.load(args.train, allow_pickle=False), "cuda")
+    )
     old = PairNet.load(cube, args.teacher, "cuda")
-    hard = bank.mine(old)
+    hard = bank.mine(old) if bank is not None else []
     valid.mine(old)
-    if not len(hard):
+    if bank is not None and not len(hard):
         raise ValueError("no mismatched moves for replay")
     del old
     source = Stream(cube, "cuda", bank)
@@ -275,7 +277,7 @@ def train(args):
         opt.step()
 
     graph = torch.cuda.CUDAGraph()
-    replay = b // 32
+    replay = b // 32 if bank is not None else 0
     chunk = 14
     size = math.ceil(chunk * (b - replay) / 28)
     print(
@@ -283,7 +285,8 @@ def train(args):
             {
                 "gpu": torch.cuda.get_device_name(),
                 "parameters": sum(v.numel() for v in net.parameters()),
-                "replay": len(bank.x),
+                "replay": len(bank.x) if bank is not None else 0,
+                "synthetic": args.synthetic,
                 "disagreements": len(hard),
                 "valid_moves": len(valid.x),
                 "valid_disagreements": int((valid.move != valid.bad).sum()),
@@ -301,11 +304,13 @@ def train(args):
             features = source.draw_prefixes(size, args.seed + step)
             order = torch.randperm(len(features[0]), device="cuda")
         sel = order[offset * (b - replay) : (offset + 1) * (b - replay)]
-        examples = bank.examples(
-            hard[torch.randint(len(hard), (replay,), device="cuda")]
-        )
-        for batch, items, extra in zip(live, features, examples):
-            batch[:replay].copy_(extra)
+        if bank is not None:
+            examples = bank.examples(
+                hard[torch.randint(len(hard), (replay,), device="cuda")]
+            )
+            for batch, extra in zip(live, examples):
+                batch[:replay].copy_(extra)
+        for batch, items in zip(live, features):
             batch[replay:].copy_(items[sel])
         rate.fill_(
             0.0016
@@ -358,6 +363,9 @@ def main():
     )
     parser.add_argument(
         "--snapshot", type=Path, help="also save the fixed 32,768-step model"
+    )
+    parser.add_argument(
+        "--synthetic", action="store_true", help="disable both real suffixes and replay"
     )
     args = parser.parse_args()
     if (
