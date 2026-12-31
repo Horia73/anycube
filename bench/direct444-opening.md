@@ -161,6 +161,59 @@ The change from the old unrestricted solver to the gradual handoff saved
 PCIe lease. Each nonempty solution in both sets passed Python sticker
 replay and a second check using Rust.
 
+## Where the direct search spends moves
+
+For each solution let Q be the index of its last wide quarter turn and W
+the index of its last wide turn of any kind. Count from one and use zero
+for a missing index. The three lengths below sum to the full length.
+These boundaries are read from the completed solution. The direct
+solver chooses moves on the full cube throughout.
+
+| Sample | Solver | Through Q | After Q through W | After W | Total |
+|---|---|---:|---:|---:|---:|
+| Development, 128 | Direct, width 131,072 | 12.383 | 17.250 | 14.219 | 43.852 |
+| Development, 128 | Native AnyCube | 12.305 | 11.305 | 16.672 | 40.281 |
+| Development, 128 | H200 hybrid | 14.031 | 12.547 | 11.781 | 38.359 |
+| Fresh, 64 | Direct, width 131,072 | 11.344 | 15.891 | 16.547 | 43.781 |
+| Fresh, 64 | Native AnyCube | 12.047 | 11.531 | 16.812 | 40.391 |
+
+On 60 of 64 fresh positions the direct solver spent more turns between
+Q and W than native AnyCube. The mean excess there was 4.359 moves
+(paired 95% interval 3.484 to 5.344). Earlier and later moves together
+offset 0.969 of that excess. This points to a useful training target
+for positions between Q and W, though the positions reached at Q
+and W depend on the entire search. Improving one part may extend another.
+
+The wide solver used no wide quarter turn after move 18 in 124 of 128
+development cases and all 64 fresh cases. Four development solutions used
+two. The allowance of three is a ceiling. It can affect the search even
+when the winning route leaves it unused.
+
+Recompute the means from the files inside the archive with Python.
+
+```python
+import csv
+from statistics import mean
+
+def split_word(word):
+    moves = word.split()
+    q = w = 0
+    for i, turn in enumerate(moves, 1):
+        if "w" in turn:
+            w = i
+            if "2" not in turn:
+                q = i
+    return q, w - q, len(moves) - w
+
+for sample in ("answers", "fresh"):
+    with open(f"evidence/{sample}.tsv") as file:
+        rows = list(csv.DictReader(file, delimiter="\t"))
+    for mode in ("wide", "native", "single"):
+        if mode in rows[0]:
+            parts = [split_word(row[mode + "_word"]) for row in rows]
+            print(sample, mode, [mean(column) for column in zip(*parts)])
+```
+
 ## How many examples come from one position?
 
 Of 4,072 checked examples, 128 are reserved for validation. A cap of 42
