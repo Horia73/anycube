@@ -1,7 +1,7 @@
 """Independent enumeration of interleaved early edits."""
 
 import unittest
-from itertools import combinations, product
+from itertools import combinations, combinations_with_replacement, product
 
 import numpy as np
 from cube import SOLVED, Cube
@@ -9,12 +9,16 @@ from finish import unpack
 from four_edits import (
     ID,
     apply,
+    decode,
     examine,
     factors,
     matches,
     neighbours,
     orbit,
     prefix,
+    splice_table,
+    splice_word,
+    splices,
     substitutions,
     words,
 )
@@ -133,6 +137,69 @@ class EditsTests(unittest.TestCase):
             for i in range(24):
                 rotated = c.colors[i].argsort().astype(np.uint8)[home[c.frames[i]]]
                 self.assertEqual(orbit(c, rotated, nearby), (key, gap))
+
+    def test_equal_budget_and_insertions(self):
+        c = self.cube
+        text = "R Rw U Uw F U' B"
+        state = self.scramble(text)
+        normal = examine(c, state, text, 2, "all")
+        equal = examine(c, state, text, 2, "all", True)
+        rows = equal["candidates"]
+        self.assertTrue(any(len(r["prefix"]) == 4 for r in rows))
+        self.assertEqual(
+            len(normal["candidates"]), sum(len(r["prefix"]) < 4 for r in rows)
+        )
+        for n in (1, 2):
+            candidates = examine(c, state, text, 2, "delete", True, n)
+            self.assertTrue(candidates["candidates"])
+            for candidate in candidates["candidates"]:
+                self.assertEqual(len(candidate["insertions"]), n)
+                self.assertLessEqual(len(candidate["prefix"]), 4)
+                moved = splice_word(
+                    self.ids(text)[:4], candidate["edits"], candidate["insertions"]
+                )
+                self.assertEqual(prefix(moved), candidate["prefix"])
+
+    def test_insertion_meet_and_replay(self):
+        c = self.cube
+        text = "R Rw U"
+        state = self.scramble(text)
+        original = self.ids(text)[:2]
+        options = substitutions(original, "delete")
+        table = splice_table(c, original, options)
+        source = apply(c, ID, original)
+        for n in (1, 2):
+            for r, joined in splices(c, original, options, 2, n):
+                actual = set(map(tuple, joined.tolist()))
+                self.assertEqual(len(actual), len(joined))
+                for label in joined[:: max(1, len(joined) // 50)]:
+                    a, b = decode(label, options, n)
+                    plain = apply(c, ID, splice_word(original, a, b))
+                    x = source
+                    for event in label:
+                        x = x[table[event]]
+                    np.testing.assert_array_equal(x, plain)
+                candidates = []
+                records = []
+                for drops in combinations(range(2), r):
+                    for gaps in combinations_with_replacement(range(2), n):
+                        for turns in product(range(36), repeat=n):
+                            log = []
+                            moves = []
+                            for i, m in enumerate(original):
+                                for gap, turn in zip(gaps, turns, strict=True):
+                                    if gap == i:
+                                        log.append(72 * i + turn)
+                                        moves.append(turn)
+                                if i in drops:
+                                    log.append(72 * i + 36)
+                                else:
+                                    moves.append(m)
+                            records.append(tuple(log))
+                            candidates.append(apply(c, state, moves))
+                valid, _ = convert(c, np.stack(candidates))
+                self.assertTrue({records[i] for i in valid}.issubset(actual))
+                self.assertTrue(actual.issubset(set(records)))
 
     def test_invalid_reference(self):
         with self.assertRaises(ValueError):
