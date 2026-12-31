@@ -21,6 +21,8 @@ from test_cube import GEOMETRY
 
 
 class TeacherTest(unittest.TestCase):
+    cube: Cube
+
     @classmethod
     def setUpClass(cls):
         cls.cube = Cube(GEOMETRY)
