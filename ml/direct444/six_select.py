@@ -39,11 +39,15 @@ FRONTS = {
     "first": ("axes", "first"),
     "first-sym": ("axes", "first", "sym"),
     "first-deep": ("axes", "first", "deep", "sym"),
+    "waves": ("axes", "sym"),
+    "waves-deep": ("axes", "deep", "sym"),
+    "waves-first": ("axes", "first", "sym"),
     "deep-sym": ("deep", "sym"),
 }
 MODES = {
     5: (
         "base",
+        "waves",
         "pool",
         "look",
         "overlap",
@@ -309,6 +313,10 @@ def build(folder, g, common, mode):
         model = make_search(folder, common, "joint")
         if mode == "base":
             return model
+        if mode == "waves":
+            from six_waves import WaveFive
+
+            return WaveFive(model, model.models, model.route)
         model.models["s"] = make_search(folder, common, "split").models["s"]
         r = Rerank(folder, model, mode)
         if mode == "overlap":
@@ -318,7 +326,12 @@ def build(folder, g, common, mode):
     if "sym" in options:
         from six_order import build as symmetric
 
-        front = symmetric(folder, g, common).front
+        if mode.startswith("waves"):
+            from six_waves import WaveFront
+
+            front = symmetric(folder, g, common, WaveFront).front
+        else:
+            front = symmetric(folder, g, common).front
     else:
         front = Pool(g, common, folder / "model6.npz", restarts=4)
         configure(folder, g, "axes,joint,factor", {"models": {}}, front)
@@ -357,9 +370,9 @@ def configuration(folder, n, path, mode, width, keep, device):
         names.append("mobile.npz")
     elif mode in SHIFT:
         names.append("shift.npz")
-    elif mode in FRONTS:
+    elif n == 6 and mode in FRONTS:
         names.extend(k + "6.npz" for k in FRONTS[mode] if k != "sym")
-    elif mode != "base":
+    elif mode not in ("base", "waves"):
         names.append("bridge-s.npz")
     if mode in ("look", "overlap"):
         names.append("forecast.npz")

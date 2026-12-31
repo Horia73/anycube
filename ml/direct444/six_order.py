@@ -107,11 +107,11 @@ class Reduced(Front):
         )
 
 
-def build(folder, g, common):
+def build(folder, g, common, factory=Reduced):
     """Reproduce the factor control with orbit-aware duplicate rejection."""
     if g.n != 6:
         raise ValueError("use six layers")
-    front = Reduced(g, common, folder / "model6.npz", restarts=4)
+    front = factory(g, common, folder / "model6.npz", restarts=4)
     configure(folder, g, "axes,joint,factor", {"models": {}}, front)
     front.idx = OrbitIndex(g, common.idx.device)
     return Orbits(g, common, front)
