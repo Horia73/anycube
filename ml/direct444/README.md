@@ -10,6 +10,8 @@ reaches 43.82 moves without native training trajectories. The
 a [standalone six-model solver](FIVE.md), independent word checks and
 two 64-position comparisons. A separate [transfer study](../../bench/endpoint-transfer.md)
 measures candidate selection and earlier wing decisions up to size 20.
+[Full neural solves through 20×20](../../bench/neural-n.md) and the
+[standalone multi-size solver](N.md) extend the staged search to nested layers.
 See also the [research plan](../../bench/cube-research.md).
 
 The [5×5×5 transfer pilot](../../bench/hybrid555.md) combines the frozen
