@@ -65,6 +65,10 @@ guide averaged 43.8515625 turns on the 128 development positions.
 The [phase and suffix comparison](../../bench/direct444-polish.md)
 exports 10,624 exact phase-three decisions, measures downstream costs
 and checks two native restarts on each direct path.
+The [G2 search](../../bench/direct444-teacher.md) supplies 3,528 exact
+reduction distances. The [middle specialist study](../../bench/direct444-middle.md)
+compares training on those paths with training on native solutions, then
+tests both guides with a direct beam and a shared outer-turn solver.
 The [Mac port plan](../../bench/direct444-mac-plan.md) measures the
 outer finish with known reductions and compares it with a complete
 unassisted Mac run. It includes a per-request quality and latency check.
