@@ -50,10 +50,11 @@ class PairNet(nn.Module):
     targets: Tensor
     eye: Tensor
 
-    def __init__(self, cube, width=1024, blocks=4):
+    def __init__(self, cube, width=1024, blocks=4, *, cross=False):
         super().__init__()
         self.width = width
         self.blocks = blocks
+        self.cross = cross
         self.rot = Relations(cube)
         self.register_buffer("ct", torch.tensor(CT), persistent=False)
         # Relations compares to a rotated SOLVED at each source site.
@@ -64,7 +65,7 @@ class PairNet(nn.Module):
         )
         self.register_buffer("eye", torch.eye(24), persistent=False)
         self.body = nn.Sequential(
-            nn.Linear(56 * 24 + 496, width, bias=False),
+            nn.Linear(56 * 24 + 496 + (768 if cross else 0), width, bias=False),
             nn.BatchNorm1d(width),
             nn.ReLU(),
             *(Block(width) for _ in range(blocks)),
@@ -77,9 +78,13 @@ class PairNet(nn.Module):
         agreement = r.index_select(1, i) == r.index_select(1, j)
         target = y.index_select(1, self.targets).view(-1, 24, 24)
         centres = z.index_select(1, self.ct)[:, :, None] == target
-        return torch.cat(
-            (self.eye[r.long()].flatten(1), centres.flatten(1), agreement), 1
-        )
+        inputs = [self.eye[r.long()].flatten(1), centres.flatten(1), agreement]
+        if self.cross:
+            # For each centre and each uniquely identifiable piece, can
+            # one rotation take both to matching slots in the other state?
+            aligned = centres.gather(2, r[:, None, :].long().expand(-1, 24, -1))
+            inputs.append(aligned.flatten(1))
+        return torch.cat(inputs, 1)
 
     def forward(self, z: Tensor, y: Tensor) -> tuple[Tensor, Tensor]:
         logits = self.body(self.features(z, y)).float()
@@ -92,6 +97,7 @@ class PairNet(nn.Module):
                 out,
                 width=self.width,
                 blocks=self.blocks,
+                cross=self.cross,
                 **{k: v.detach().cpu().numpy() for k, v in self.state_dict().items()},
             )
         tmp.replace(file)
@@ -102,7 +108,7 @@ class PairNet(nn.Module):
             width, blocks = int(data["width"]), int(data["blocks"])
             if not (1 <= width <= 4096 and 0 <= blocks <= 16):
                 raise ValueError("invalid pair network")
-            model = cls(cube, width, blocks)
+            model = cls(cube, width, blocks, cross=bool(data.get("cross", False)))
             model.load_state_dict(
                 {k: torch.from_numpy(data[k]) for k in model.state_dict()}
             )
@@ -167,7 +173,7 @@ def train(args):
     cube = Cube(args.geometry)
     torch.manual_seed(args.seed)
     data = PairWalks(cube, "cuda")
-    model = PairNet(cube, args.width, args.blocks).cuda()
+    model = PairNet(cube, args.width, args.blocks, cross=args.cross).cuda()
     validation = data.batch(512, 36, args.seed + 10000003)
     rate = torch.tensor(0.001, device="cuda")
     opt = torch.optim.AdamW(model.parameters(), lr=rate, fused=True, capturable=True)
@@ -179,11 +185,22 @@ def train(args):
     graph = torch.cuda.CUDAGraph()
     amp = torch.cuda.is_bf16_supported()
 
+    # Optional counterexamples keep attractive corner/wing matches
+    # from hiding unrelated centres. Their target is a ranking penalty,
+    # not a lower bound. No turn is labelled for these examples.
+    affected = b // 8 if args.cross else 0
+
     def update():
         opt.zero_grad(set_to_none=True)
         with torch.autocast(device_type="cuda", dtype=torch.bfloat16, enabled=amp):
             value, logits = model(z, y)
-            loss = ((value - d) / 8).square().mean() + 0.25 * F.cross_entropy(logits, m)
+            loss = (
+                (value[affected:] - d[affected:]) / 8
+            ).square().mean() + 0.25 * F.cross_entropy(logits[affected:], m[affected:])
+            if affected:
+                loss = (
+                    loss + 0.075 * ((22 - value[:affected]).relu() / 8).square().mean()
+                )
         loss.backward()
         opt.step()
 
@@ -191,6 +208,7 @@ def train(args):
         json.dumps(
             {
                 "gpu": torch.cuda.get_device_name(),
+                "cross": args.cross,
                 "params": sum(p.numel() for p in model.parameters()),
                 "seed": args.seed,
                 "steps": args.steps,
@@ -212,6 +230,8 @@ def train(args):
         y.copy_(goals[sel % size])
         d.copy_(ds[sel])
         m.copy_(ms[sel])
+        if affected:
+            z[:affected, data.ct] = z[affected : 2 * affected, data.ct]
         rate.fill_(
             0.00125
             * min(1.0, step / 256)
@@ -256,6 +276,7 @@ def train(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--cross", action="store_true")
     parser.add_argument("--geometry", type=Path, default=Path("geometry.json"))
     parser.add_argument("--out", type=Path, default=Path("pair.npz"))
     for name, value in {

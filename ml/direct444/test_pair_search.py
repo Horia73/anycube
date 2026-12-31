@@ -1,3 +1,4 @@
+import hashlib
 import tempfile
 import unittest
 from pathlib import Path
@@ -8,6 +9,7 @@ from cube import ALLOWED, SOLVED, Cube
 from cuda444.g2geom import CT
 from pair_model import PairNet, PairWalks, Relative
 from pair_quota import Q, Quota, distances, wing_parity
+from pair_report import summary, verified
 from pair_search import Paths, eligible
 from test_cube import GEOMETRY, rust_verify
 
@@ -100,12 +102,21 @@ class PairTests(unittest.TestCase):
         moves = m.numpy().reshape(36, 64)
         self.assertTrue(ALLOWED[moves[1:], moves[:-1]].all())
         self.assertTrue((Q[moves[:16, ::4]].sum(0) <= 3).all())
-        model = PairNet(c, 32, 1).eval()
-        with tempfile.TemporaryDirectory() as tmp, torch.inference_mode():
-            path = Path(tmp) / "test.npz"
-            model.export(path)
-            other = PairNet.load(c, path, "cpu")
-            torch.testing.assert_close(model(x[:64], y), other(x[:64], y))
+        for cross in (False, True):
+            model = PairNet(c, 32, 1, cross=cross).eval()
+            with tempfile.TemporaryDirectory() as tmp, torch.inference_mode():
+                path = Path(tmp) / "test.npz"
+                model.export(path)
+                other = PairNet.load(c, path, "cpu")
+                torch.testing.assert_close(model(x[:64], y), other(x[:64], y))
+                if cross:
+                    # All 32 pieces take exactly the same rotation as every
+                    # centre on the correctly matched pair, including at a
+                    # random target with nonuniform centre faces.
+                    z = Relative(c, "cpu").repaint(y, y)
+                    self.assertTrue(model.features(z, y)[:, -768:].all())
+                    z[:, CT] = z[:, CT].roll(1, dims=0)
+                    self.assertFalse(model.features(z, y)[:, -768:].all())
 
     def test_moving_endpoints_and_late_cut(self):
         c = self.cube
@@ -134,3 +145,67 @@ class PairTests(unittest.TestCase):
         self.assertIsNone(word)
         self.assertTrue(eligible([18, 0, 20], 1, 1))
         self.assertFalse(eligible([18, 0, 20], 0, 1))
+
+    def test_strict_report_and_failure_counting(self):
+        c = self.cube
+        x = c.apply("Rw D Fw'")
+        w = "Fw D' Rw'"
+        ref = [
+            {
+                "case": 1,
+                "facelets": "".join("URFDLB"[i] for i in x),
+                "native_word": w,
+                "native": 3,
+                "single_word": w,
+                "single": 3,
+            }
+        ]
+        hit = {
+            "word": w,
+            "moves": 3,
+            "gap": 1,
+            "depth": 2,
+            "seconds": 0.07,
+            "late": 1,
+            "overflows": 0,
+        }
+        settings = {
+            "modes": ["paired", "late"],
+            "model": "test",
+            "cut": 1,
+            "quota": 1,
+            "limit": 5,
+            "extra": 1,
+        }
+        record = {
+            "case": 1,
+            "id": hashlib.sha256(x.tobytes()).hexdigest(),
+            "settings": settings,
+            "paired": hit,
+            "late": hit,
+        }
+        checked = verified(c, ref, [record], "test")
+        self.assertEqual(summary(checked, settings["modes"])["combined"], 3)
+        miss = {
+            "word": None,
+            "moves": None,
+            "seconds": 2,
+            "depth": 2,
+            "overflows": 0,
+            "timeout": True,
+        }
+        rows = verified(c, ref, [dict(record, late=miss)], "test")
+        result = summary(rows, settings["modes"])["modes"]["late"]
+        self.assertEqual(
+            (result["solved"], result["timeouts"], result["solved_mean"]), (0, 1, None)
+        )
+        for bad in (
+            dict(record, id="bad"),
+            dict(record, late=dict(hit, late=0)),
+            dict(record, settings=dict(settings, quota=0)),
+            dict(record, late=dict(hit, gap=0)),
+            dict(record, paired=dict(hit, word="Rw F2 Fw")),
+            dict(record, late=dict(hit, word=None)),
+        ):
+            with self.assertRaises(ValueError):
+                verified(c, ref, [bad], "test")
