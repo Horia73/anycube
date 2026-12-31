@@ -218,6 +218,9 @@ def bounds(folder, data, exe):
         offer(r["size"], r["scramble"], r["native_word"], "native", r["normal"])
         if r["solution"] is not None:
             offer(r["size"], r["scramble"], r["solution"], r["mode"], r["moves"])
+    for r in tsv(folder / "palettes6.tsv"):
+        if r["solution"]:
+            offer(6, r["scramble"], r["solution"], "palette-" + r["mode"], r["moves"])
 
     rows = []
     for n, count in {4: 128, 5: 128, **COUNTS}.items():
