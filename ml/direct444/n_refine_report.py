@@ -211,6 +211,9 @@ def bounds(folder, data, exe):
     ]:
         for r in tsv(folder / f"{file}.tsv"):
             offer(n, r[field], r["word"], file, r["moves"])
+    with (folder / "skeleton5-answers.tsv").open() as stream:
+        for start, word in csv.reader(stream, delimiter="\t"):
+            offer(5, start, word, "skeleton5", len(word.split()))
     for r in data:
         offer(r["size"], r["scramble"], r["native_word"], "native", r["normal"])
         if r["solution"] is not None:
