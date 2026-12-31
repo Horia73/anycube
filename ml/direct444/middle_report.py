@@ -153,6 +153,31 @@ def finish_costs(cube, labels, costs):
     }
 
 
+def combine(rows):
+    """Keep actual words and the chosen source. These runs incur extra work."""
+    data: dict = {}
+    for label, choices in (
+        ("native_split", ("native", "split")),
+        ("three", ("split", "hybrid", "hybrid_exact")),
+        ("all_four", ("native", "split", "hybrid", "hybrid_exact")),
+    ):
+        for r in rows:
+            hit = [m for m in choices if r[m] is not None]
+            which = min(hit, key=r.__getitem__) if hit else None
+            r[label + "_source"] = which
+            r[label] = r[which] if which else None
+            r[label + "_word"] = r[which + "_word"] if which else None
+        ok = [r for r in rows if r[label] is not None]
+        data[label] = {"solved": len(ok)}
+        if ok:
+            data[label]["mean"] = float(np.mean([r[label] for r in ok]))
+        if len(ok) == len(rows):
+            data[label]["vs_native"] = compare(
+                [r["native"] for r in rows], [r[label] for r in rows]
+            )
+    return data
+
+
 def run(folder, out, pilot):
     cube = Cube(folder / "geometry.json")
     dev = read_tsv(folder / "reference.tsv")
@@ -202,11 +227,15 @@ def run(folder, out, pilot):
         ]
     if len(rows) != 64:
         raise ValueError("expected 64 cases")
+    result = summary(rows, arms, pairs)
+    if not pilot:
+        extra = combine(rows)
+        result.update(extra)
+        arms.extend(extra)
     tabulate(out.with_suffix(".tsv"), rows)
     out.with_suffix(".replay").write_text(
         "".join(rust_rows(cube, rows, ["native", *arms]))
     )
-    result = summary(rows, arms, pairs)
     if not pilot:
         result["training_endpoints"] = finish_costs(
             cube,

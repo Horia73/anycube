@@ -11,7 +11,7 @@ from finish import WINGS
 from middle import Walks, exact, objective, trajectory
 from middle_certified import shortest
 from middle_data import project, shells
-from middle_report import audit, finish_costs, summary
+from middle_report import audit, combine, finish_costs, summary
 from middle_search import Collector, MiddleGuide, Roots, convert
 from opening import Opening
 from opening_bench import digest
@@ -123,6 +123,23 @@ class MiddleTests(unittest.TestCase):
         flip[p[:2]] = flip[p[:2, ::-1]]
         bad = np.stack([swap, flip, c.apply("Uw"), c.apply("Rw2")])
         self.assertEqual(len(convert(c, bad)[0]), 0)
+
+    def test_selection_preserves_the_actual_shortest_word(self):
+        row = {
+            "native": 3,
+            "native_word": "R R R",
+            "split": None,
+            "split_word": None,
+            "hybrid": 1,
+            "hybrid_word": "R'",
+            "hybrid_exact": 1,
+            "hybrid_exact_word": "R'",
+        }
+        data = combine([row])
+        self.assertEqual(row["all_four_word"], "R'")
+        self.assertEqual(row["three_source"], "hybrid")
+        self.assertEqual(data["all_four"]["vs_native"]["saved"], 2)
+        self.assertEqual(data["native_split"]["mean"], 3)
 
     def test_downstream_costs(self):
         state = self.cube.apply("R Uw2")
