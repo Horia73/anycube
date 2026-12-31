@@ -16,6 +16,7 @@ from five import CENTRES, HOME, INVERSE, MOVES, Five
 from five_bridge import OPEN, Bridge, Reverse
 from five_stage_train import Samples
 from five_stages import WIDE_Q, E, G, Stage
+from six_anchor import anchored, frozen
 from torch.nn import functional as F
 
 ACTIONS = {"d": OPEN, "p": G, "e": E}
@@ -117,6 +118,7 @@ def adapt(cube, key, args, data, archive):
         model = cls.load(cube, key, base).cuda().train()
     source = (Reverse if key == "d" else Samples)(cube, key, "cuda")
     real = examples(data, key, cube, model, "cuda")
+    reference = frozen(model) if args.anchor else None
     sym = tuple(torch.as_tensor(a, device="cuda") for a in symmetry(cube, key))
     n = len(real[0])
     count = round(args.batch * args.fraction)
@@ -146,6 +148,8 @@ def adapt(cube, key, args, data, archive):
             policy = F.cross_entropy(logits, live[2], reduction="none")
             value = F.smooth_l1_loss(val, live[3].float(), reduction="none")
             loss = ((policy + 0.35 * value) * live[4]).mean()
+            if reference is not None:
+                loss = anchored(reference, live, val, logits, count)
         loss.backward()
         opt.step()
         stats[0] = loss.detach()
@@ -225,6 +229,7 @@ def main():
     parser.add_argument("--folder", type=Path, default=Path("."))
     parser.add_argument("--keys", default="dpe")
     parser.add_argument("--steps", type=int, default=2048)
+    parser.add_argument("--anchor", action="store_true")
     parser.add_argument("--batch", type=int, default=4096)
     parser.add_argument("--fraction", type=float, default=0.125)
     parser.add_argument("--lr", type=float, default=0.00015)

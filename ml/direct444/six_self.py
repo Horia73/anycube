@@ -12,6 +12,7 @@ from five_stages import IDS, WINGS5
 from n_geometry import Geometry
 from n_joint import Backwards, Together
 from n_model import ACTIONS, SIGN
+from six_anchor import anchored, frozen
 from six_axes_joint import JointAxes, Walks
 from torch.nn import functional as F
 
@@ -127,6 +128,7 @@ def weighted_loss(value, logits, moves, remaining, weights):
 
 def adapt(net, samples, walks, k, args):
     start = time.monotonic()
+    reference = frozen(net) if args.anchor else None
     n = args.batch
     live = [torch.empty((n, 216), device="cuda", dtype=torch.uint8)]
     live.extend(torch.empty(n, device="cuda", dtype=torch.long) for _ in range(3))
@@ -142,7 +144,10 @@ def adapt(net, samples, walks, k, args):
         opt.zero_grad(set_to_none=True)
         with torch.autocast(device_type="cuda", dtype=torch.bfloat16):
             val, logits = net(*live[:2])
-            loss = weighted_loss(val, logits, *live[2:])
+            if reference is None:
+                loss = weighted_loss(val, logits, *live[2:])
+            else:
+                loss = anchored(reference, live, val, logits, real)
         loss.backward()
         opt.step()
         correct = (logits.detach().argmax(1) == live[2]).float()
@@ -237,6 +242,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data", type=Path, required=True)
     parser.add_argument("--steps", type=int, default=1536)
+    parser.add_argument("--anchor", action="store_true")
     parser.add_argument("--batch", type=int, default=2048)
     parser.add_argument("--keys", default="ut")
     parser.add_argument("--mix", type=float, default=0.25)
