@@ -33,10 +33,7 @@ def rust_states(exe, g, pairs):
             raise ValueError("Rust could not reconstruct the root from the answer")
 
 
-def run(folder, out, exe):
-    g = Geometry(20)
-    p = folder / "uniform"
-    samples = direct(g, 3, 823649121)
+def native_rows(p, g, samples):
     if (p / "states20.txt").read_text().splitlines() != list(map(facelets, samples)):
         raise ValueError("wrong sample")
     pairs = []
@@ -67,6 +64,14 @@ def run(folder, out, exe):
                 "native_word": word,
             }
         )
+    return rows, pairs
+
+
+def run(folder, out, exe):
+    g = Geometry(20)
+    p = folder / "uniform"
+    samples = direct(g, 3, 823649121)
+    rows, pairs = native_rows(p, g, samples)
     for mode in ("full", "hybrid"):
         config, roots = config_for(folder, g, False, mode, LARGE, inputs=p)
         log = read(p / f"{mode}.jsonl")

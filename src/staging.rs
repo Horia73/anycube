@@ -135,7 +135,7 @@ impl SolverN {
         f: &[u8],
         own: bool,
         p: &Staging,
-        mut observe: impl FnMut(usize, &Step, &[Cand]),
+        mut observe: impl FnMut(usize, &Step, &mut [Cand]),
     ) -> Result<Vec<Vec<usize>>, String> {
         let n = g.n;
         let trace = std::env::var_os("CUBEN_TRACE").is_some();
@@ -182,7 +182,7 @@ impl SolverN {
             for (number, step) in steps.iter().enumerate() {
                 cands = self.advance(g, cands, step, pass, p)?;
                 if let Some(next) = steps.get(number + 1) {
-                    observe(pass, next, &cands);
+                    observe(pass, next, &mut cands);
                 }
                 cands.truncate(p.width);
                 if trace {

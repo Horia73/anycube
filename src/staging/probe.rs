@@ -1,11 +1,11 @@
-//! Measure the next face step at a real beam cut, leaving the search untouched.
+//! Observe real beam cuts and test one-step lookahead in a separate run.
 use super::*;
 use std::io::{BufWriter, Write};
 
 #[test]
 #[ignore = "requires cached tables and target/axis-pools/states20.txt"]
 fn inspect_axis_choices() {
-    capture(Staging::normal(), "pools.tsv")
+    capture(Staging::normal(), "pools.tsv", false)
 }
 
 #[test]
@@ -17,13 +17,29 @@ fn inspect_axis_choices_wide() {
             ..Staging::normal()
         },
         "wide.tsv",
+        false,
     )
 }
 
-fn capture(p: Staging, file: &str) {
+#[test]
+#[ignore = "requires cached tables and target/axis-pools/states20.txt"]
+fn apply_axis_lookahead() {
+    capture(
+        Staging {
+            fan: 64,
+            ..Staging::normal()
+        },
+        "ahead.tsv",
+        true,
+    )
+}
+
+fn capture(p: Staging, file: &str, ahead: bool) {
     let dir = std::path::Path::new("target/axis-pools");
     let starts = std::fs::read_to_string(dir.join("states20.txt")).unwrap();
     let mut output = BufWriter::new(std::fs::File::create(dir.join(file)).unwrap());
+    let mut verified =
+        BufWriter::new(std::fs::File::create(dir.join(format!("staged-{file}"))).unwrap());
     let g = Geometry::new(20);
     let solver = SolverN::load();
     let stage = &solver.six.outer.stage;
@@ -73,14 +89,24 @@ fn capture(p: Staging, file: &str) {
                     )
                     .unwrap();
                 }
-                reported.push(
-                    pool.iter()
-                        .zip(&lengths)
-                        .take(p.width)
-                        .map(|(c, d)| c.moves.len() + d)
-                        .min()
-                        .unwrap(),
-                );
+                if ahead && pool.len() > p.width {
+                    // For a fixed retained width favour the shortest total
+                    // through the next face step. Keep native order on ties.
+                    let mut order: Vec<_> = (0..pool.len()).collect();
+                    order.sort_by_key(|&j| pool[j].moves.len() + lengths[j]);
+                    let reordered: Vec<_> = order.iter().map(|&j| pool[j].clone()).collect();
+                    pool.clone_from_slice(&reordered);
+                    reported.push(pool[0].moves.len() + lengths[order[0]]);
+                } else {
+                    reported.push(
+                        pool.iter()
+                            .zip(&lengths)
+                            .take(p.width)
+                            .map(|(c, d)| c.moves.len() + d)
+                            .min()
+                            .unwrap(),
+                    );
+                }
                 forks += 1;
             })
             .unwrap();
@@ -91,6 +117,21 @@ fn capture(p: Staging, file: &str) {
             g.apply_seq(&mut end, path);
             assert!(is_staged(&g, &end));
         }
+        let word = paths[0]
+            .iter()
+            .map(|&m| g.move_name(m))
+            .collect::<Vec<_>>()
+            .join(" ");
+        writeln!(
+            verified,
+            "{}\t{}\t{}\t{}",
+            i + 1,
+            paths[0].len(),
+            start,
+            word
+        )
+        .unwrap();
+        verified.flush().unwrap();
         output.flush().unwrap();
         eprintln!(
             "input {} reached axis goal in {} moves",

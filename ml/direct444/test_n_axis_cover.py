@@ -4,11 +4,24 @@ import numpy as np
 import torch
 from n_axis_choices import benchmark
 from n_axis_cover import coverage, indices, invisible_pair, paired_results, wrong_axis
+from n_axis_staging import paired_inputs, reached
 from n_band import Band
 from n_geometry import Geometry
 
 
 class CoverTests(unittest.TestCase):
+    def test_paired_handoff(self):
+        g = Geometry(20)
+        self.assertTrue(all(reached(g, g.home[p]) for p in g.frames))
+        root = g.apply("Rw")
+        self.assertFalse(reached(g, root))
+        data = {"pools": 1, "pools_word": "Rw'", "ahead": 1, "ahead_word": "Rw"}
+        start = paired_inputs(g, [root], [data])
+        np.testing.assert_array_equal(start[0], g.home)
+        np.testing.assert_array_equal(start[1], g.apply("Rw2"))
+        with self.assertRaises(ValueError):
+            paired_inputs(g, [root], [{**data, "ahead": 2, "ahead_word": "Rw U"}])
+
     def test_equal_cost_ties_only(self):
         length = np.array([3, 4, 4, 5])
         future = np.array([5, 6, 2, 0])
