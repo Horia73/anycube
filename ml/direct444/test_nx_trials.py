@@ -8,7 +8,7 @@ import numpy as np
 from cube import Cube
 from late_probe import witnesses
 from n_geometry import Geometry
-from nx_pairs import pairs
+from nx_pairs import pairs, portfolio
 from nx_trials import boundaries, checked, checked_four, collect
 from opening_bench import digest
 from pair_quota import inspect_word
@@ -133,3 +133,12 @@ class TestTrials(unittest.TestCase):
                 pairs(a, {0: x, 1: altered}, True)
         with self.assertRaises(ValueError):
             pairs(a, {0: x})
+
+    def test_portfolio_checks_the_companion_solution(self):
+        g = Geometry(5)
+        root = "".join("URFDLB"[v] for v in g.apply("R"))
+        row = {"facelets": root, "word": "R R R", "failed": "", "moves": "3"}
+        other = dict(row, word="R'", moves="1")
+        self.assertEqual(portfolio({0: row}, {0: other}, g)[0], other)
+        with self.assertRaises(ValueError):
+            portfolio({0: row}, {0: dict(other, word="F")}, g)

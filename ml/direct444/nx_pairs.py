@@ -6,6 +6,7 @@ from collections import defaultdict
 from pathlib import Path
 
 import numpy as np
+from n_geometry import Geometry
 from n_report import table
 
 # Each entry has one reference and a list of new runs. A reference can
@@ -28,6 +29,8 @@ CONTRASTS = [
     (20, "confirm", "compact", ("expand",)),
     (20, "all", "compact", ("expand",)),
     (20, "all", "native", ("expand",)),
+    (5, "self", "two5", ("two-relay",)),
+    (6, "self", "pair6", ("two-relay",)),
     *[
         (n, "self", base + str(n), ("relay-adapt",))
         for n in (5, 6)
@@ -74,13 +77,27 @@ def pairs(left, right, check_prefix=False):
     }
 
 
+def portfolio(primary, other, g):
+    """Replace only the student in the previously measured pair of solvers."""
+    pairs(primary, other)
+    chosen = {}
+    for i, a in primary.items():
+        b = other[i]
+        x = np.array(["URFDLB".index(v) for v in b["facelets"]], np.uint8)
+        g.verify(x, b["word"])
+        chosen[i] = min((a, b), key=lambda row: int(row["moves"]))
+    return chosen
+
+
 def compare(folder, path, out, partial=False):
     groups: dict[tuple[int, str, str], dict[int, dict]] = defaultdict(dict)
     for source in (folder / "self.tsv", folder / "nxnext.tsv", path):
         with source.open() as f:
             for r in csv.DictReader(f, delimiter="\t"):
                 if source.name == "self.tsv":
-                    if not r["group"].startswith(("student", "pair", "two", "native")):
+                    if not r["group"].startswith(
+                        ("student", "pair", "two", "native", "finish5", "orig6")
+                    ):
                         continue
                     n, group, name, index = (
                         int(r["size"]),
@@ -100,6 +117,11 @@ def compare(folder, path, out, partial=False):
                     if index in obj:
                         raise ValueError("duplicate key")
                     obj[index] = r
+    for n, companion in ((5, "finish5"), (6, "orig6")):
+        primary = groups[n, "self", "relay-adapt"]
+        other = groups[n, "self", companion]
+        if not partial or (primary and primary.keys() == other.keys()):
+            groups[n, "self", "two-relay"] = portfolio(primary, other, Geometry(n))
     results = []
     for n, group, base, names in CONTRASTS:
         left = groups[n, group, base]
