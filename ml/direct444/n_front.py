@@ -9,6 +9,35 @@ from five_search import Index
 from n_model import ACTIONS, ALL, INVERSE, SIGN, Inner
 
 
+def diversify(eng, source, key, width, keep, cap, stats, rounds):
+    """Re-enter a failed search from several legal continuations per root.
+
+    Every extra turn is written to the returned path and charged to its cost.
+    """
+    initial, signs, paths, costs = source
+    dev = initial.device
+    rng = torch.Generator(device=dev).manual_seed(88736 + ord(key) + len(initial))
+    allowed = torch.tensor(eng.actions[key], device=dev)
+    count = max(4096, len(initial))
+    ids = torch.arange(count, device=dev) % len(initial)
+    for restart in range(rounds):
+        x, p, trace, cost = initial[ids], signs[ids], paths[ids], costs[ids]
+        turns = min(cap - 1, 2 + restart)
+        choices = torch.randint(len(allowed), (turns, count), generator=rng, device=dev)
+        for m in allowed[choices]:
+            x = x.gather(1, eng.idx.moves[m])
+            p = p ^ eng.odd[m]
+            trace.scatter_(1, cost[:, None], m.byte()[:, None])
+            cost = cost + 1
+        stats["restarts"] = restart + 1
+        result = eng.transition(
+            (x, p, trace, cost), key, width, keep, 4, cap - turns, stats, 0.22
+        )
+        if result is not None:
+            return result
+    return None
+
+
 class FullIndex(Index):
     def __init__(self, g, device):
         self.device = device
@@ -36,7 +65,8 @@ class Projected:
 
 
 class Front(Relay):
-    def __init__(self, g, relay, file, rescue=False):
+    def __init__(self, g, relay, file, rescue=False, restarts=0):
+        self.restarts = restarts
         self.rescue = rescue
         dev = relay.idx.device
         self.g = g
@@ -95,6 +125,10 @@ class Front(Relay):
             if source is None and self.rescue:
                 stats.setdefault("retried", []).append(key)
                 source = self.transition(before, key, width, keep, 5, cap, stats, 0.12)
+            if source is None and self.restarts:
+                source = diversify(
+                    self, before, key, width, keep, cap, stats, self.restarts
+                )
             if source is None:
                 stats["failed"] = key
                 return None

@@ -5,7 +5,7 @@ import torch
 from five_relay import Relay
 from five_stages import IDS, WINGS5
 from n_band import ACTIONS, Band
-from n_front import Front, FullIndex
+from n_front import Front, FullIndex, diversify
 from n_geometry import Geometry
 
 
@@ -61,7 +61,8 @@ class Rows(Relay):
 
 
 class Generic:
-    def __init__(self, g, relay, folder):
+    def __init__(self, g, relay, folder, restarts=0):
+        self.restarts = restarts
         n = g.n
         self.g = g
         self.dev = dev = relay.idx.device
@@ -128,6 +129,9 @@ class Generic:
             result = eng.transition(
                 init, key, min(262144, width * 2), keep, 4, cap, local, 0.12
             )
+        if result is None and self.restarts:
+            result = diversify(eng, init, key, width, keep, cap, local, self.restarts)
+            stats.setdefault("restarts", {})[label] = local["restarts"]
         stats["evals"] += local["evals"]
         if result is None:
             stats["failed"] = label

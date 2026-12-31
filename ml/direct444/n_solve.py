@@ -171,6 +171,7 @@ def main():
     parser.add_argument("--count", type=int)
     parser.add_argument("--audit", action="store_true")
     parser.add_argument("--rescue", action="store_true")
+    parser.add_argument("--restarts", type=int, default=0, choices=range(11))
     parser.add_argument("--device", default="cuda", choices=("cuda", "cpu"))
     args = parser.parse_args()
     folder = args.folder
@@ -207,6 +208,10 @@ def main():
             "device": args.device,
         }
         model = folder / f"model{n}.npz"
+        if args.restarts:
+            if not full:
+                raise ValueError("restarts require full inputs")
+            config["restarts"] = args.restarts
         if args.rescue:
             if not full or n not in (6, 7):
                 raise ValueError("rescue mode requires full6 or full7")
@@ -219,9 +224,9 @@ def main():
         if relay is not None:
             front: Front | Generic | None = None
             if full and n >= 8:
-                front = Generic(g, relay, folder)
+                front = Generic(g, relay, folder, args.restarts)
             elif full:
-                front = Front(g, relay, model, args.rescue)
+                front = Front(g, relay, model, args.rescue, args.restarts)
             solver = Orbits(g, relay, front)
         for i, root in enumerate(roots):
             if current < len(existing):

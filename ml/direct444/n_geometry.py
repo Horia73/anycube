@@ -88,6 +88,21 @@ class Geometry:
     def word(self, indices):
         return " ".join(self.names[int(i)] for i in indices)
 
+    def simplify(self, word):
+        """Collect powers within a run of commuting turns on the same axis."""
+        runs: list[dict[int, int]] = []
+        for token in word.split():
+            face, power = divmod(self.names.index(token), 3)
+            if not runs or next(iter(runs[-1])) % 3 != face % 3:
+                runs.append({})
+            block = runs[-1]
+            block[face] = (block.get(face, 0) + power + 1) % 4
+            if block[face] == 0:
+                del block[face]
+            if not block:
+                runs.pop()
+        return self.word(3 * f + p - 1 for run in runs for f, p in run.items())
+
     def apply(self, word, state=None):
         x = self.home if state is None else state
         for move in word.split():

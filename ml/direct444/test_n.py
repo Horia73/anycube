@@ -48,6 +48,9 @@ class NeuralNTest(unittest.TestCase):
                     ].ravel()
                     self.assertTrue(np.all(np.isin(g.perm[mapped][:, both], both)))
             g.verify(g.apply("3Rw Lw2 U'"), "U Lw2 3Rw'")
+            sample = "3Fw 3Bw2 D2 D2 3Fw' 3Bw2 U' R Rw R2 Rw' R"
+            self.assertEqual(g.simplify(sample), "U'")
+            np.testing.assert_array_equal(g.apply(sample), g.apply(g.simplify(sample)))
             with self.assertRaises(ValueError):
                 g.verify(g.home, "3Rw")
 
