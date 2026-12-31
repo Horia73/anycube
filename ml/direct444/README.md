@@ -1,5 +1,6 @@
 # Direct 4×4×4 search
 
+[Sibling cost models, 51M comparison and short finishes](../../bench/direct444-cost.md) ·
 [Looped Transformer pilot and complete solution audit](../../bench/direct444-loop.md) ·
 [Local desktop modes](LOCAL.md)
 
