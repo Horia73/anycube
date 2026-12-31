@@ -30,6 +30,11 @@ serde_json = { version = "1", optional = true }
 # Without libudev: on Linux the ports are found through /sys instead.
 serialport = { version = "4", optional = true, default-features = false }
 
+# The local neural finish uses Accelerate on macOS and the same weights
+# with a portable CPU matrix kernel on other native targets.
+[target.'cfg(not(any(target_os = "macos", target_arch = "wasm32")))'.dependencies]
+matrixmultiply = "0.3"
+
 # The WebAssembly build of the 2x2x2 and 3x3x3 solvers, for pages that solve
 # in the browser. `cargo build` here still builds the solver alone.
 [workspace]
