@@ -320,6 +320,20 @@ impl Solver6 {
         if finals.is_empty() {
             return self.solve(facelets, &Params6::normal());
         }
+        // A short inner prefix also occurs on some nearly solved cubes.
+        // Match physical turns in both directions before expanding a large
+        // projected edge pool. Long random scrambles skip this lookup.
+        if finals[0].0.len() <= 14 {
+            if let Some(moves) = super::short::find(&self.s6.g, facelets) {
+                if self.s6.g.is_solved(&self.apply(facelets, &moves)) {
+                    return Ok(Solution6 {
+                        lens: [0, 0, moves.len(), 0],
+                        outer_lens: [0; 6],
+                        moves,
+                    });
+                }
+            }
+        }
         let outers = finals
             .iter()
             .map(|(moves, _, _, f)| (f.clone(), moves.len()))

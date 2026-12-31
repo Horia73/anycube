@@ -334,6 +334,9 @@ mod big {
                     };
                     let l = sol.lens;
                     let outer = sol.outer_lens;
+                    if width > 0 && l[0] + l[1] + l[3] == 0 {
+                        return Ok((sol.moves.into_iter().map(usize::from).collect(), vec![("direct search", l[2])], false));
+                    }
                     let parts = vec![
                         ("centre staging", l[0]),
                         ("inner cube set-up", l[1]),
