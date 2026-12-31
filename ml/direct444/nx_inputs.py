@@ -27,6 +27,8 @@ COUNTS = {
     32: 2,
 }
 SEED = 89071000
+CONFIRM_SEED = 90331120
+CONFIRM_COUNT = 4
 
 
 def odd(g, count, seed):
@@ -76,11 +78,17 @@ def roots(n, count, seed):
     )
 
 
-def prepare(folder, n, exe):
+def prepare(folder, n, exe, confirm=False):
     g = Geometry(n)
     out = folder / f"native{n}"
     out.mkdir(exist_ok=True, parents=True)
-    states = roots(n, COUNTS[n], SEED + n)
+    if confirm and n != 20:
+        raise ValueError("the independent confirmation panel is size 20")
+    states = (
+        roots(n, CONFIRM_COUNT, CONFIRM_SEED)
+        if confirm
+        else roots(n, COUNTS[n], SEED + n)
+    )
     np.save(folder / f"full{n}.npy", states)
     if n < 7:
         return
@@ -113,8 +121,12 @@ if __name__ == "__main__":
     ap.add_argument("--native", type=Path, required=True)
     ap.add_argument("--sizes", nargs="+", type=int, default=list(COUNTS))
     ap.add_argument("--workers", type=int, default=2)
+    ap.add_argument("--confirm", action="store_true", help="four fresh 20-layer roots")
     args = ap.parse_args()
     with ThreadPoolExecutor(args.workers) as pool:
-        jobs = [pool.submit(prepare, args.folder, n, args.native) for n in args.sizes]
+        jobs = [
+            pool.submit(prepare, args.folder, n, args.native, args.confirm)
+            for n in ([20] if args.confirm else args.sizes)
+        ]
         for job in jobs:
             job.result()

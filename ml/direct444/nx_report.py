@@ -16,7 +16,7 @@ from n_staged import stage
 from n_uniform import facelets
 from n_uniform_report import rust_states
 from nx_hybrid import VARIANT, prepare_roots
-from nx_inputs import COUNTS, SEED, roots
+from nx_inputs import CONFIRM_COUNT, CONFIRM_SEED, COUNTS, SEED, roots
 from nx_orbits import prepare
 from six_select import RANK, configuration
 
@@ -34,7 +34,7 @@ TRIALS = {
     "wave": ("wide", "broad,waves", (20,)),
     "student": ("wide", "broad,student", (20,)),
     "strip": ("inputs", "history,race,rim,strip", (10, 12)),
-    "compact": ("wide", "broad,compact", (12, 15)),
+    "compact": ("wide", "broad,compact", (*LARGE, 28, 32)),
 }
 
 
@@ -108,6 +108,17 @@ def evaluate(folder, n, attempts, partial=False):
             prefixes["wide"] = prepare_roots(
                 g, states, (folder / "wide" / f"{n}.tsv").read_text().splitlines()
             )
+            # The reference pass changes only retrospective cuts, with the
+            # same CPU retention and beam budgets. It supplies no suffixes.
+            if not partial or (folder / "uncut" / f"{n}.tsv").exists():
+                prefixes["uncut"] = prepare_roots(
+                    g, states, (folder / "uncut" / f"{n}.tsv").read_text().splitlines()
+                )
+                durations = [
+                    (part, round(mean(len(p.split()) for p, _, _ in prefixes[part]), 3))
+                    for part in ("uncut", "wide")
+                ]
+                print(n, "native prefix", *durations)
         for part, panel in prefixes.items():
             if not np.array_equal(
                 np.stack([z[2] for z in panel]),
@@ -165,6 +176,68 @@ def evaluate(folder, n, attempts, partial=False):
                     sec,
                 )
             )
+    return rows
+
+
+def confirm(folder, exe):
+    """Four fresh roots, one locked configuration and one reference each."""
+    g = Geometry(20)
+    home = folder / "confirm"
+    states = roots(20, CONFIRM_COUNT, CONFIRM_SEED)
+    if not np.array_equal(states, np.load(home / "full20.npy", allow_pickle=False)):
+        raise ValueError("confirmation input mismatch")
+    previous = roots(20, COUNTS[20], SEED + 20)
+    if set(map(bytes, states)) & set(map(bytes, previous)):
+        raise ValueError("confirmation overlap")
+    cfg, initial = config_for(folder, g, False, "hybrid", VARIANT, folder / "check")
+    prepare(folder, g, None, None, "broad,compact", cfg)
+    starts = prepare_roots(
+        g, states, (folder / "check" / "20.tsv").read_text().splitlines()
+    )
+    trials = read(folder / "check" / "answers.jsonl")
+    rows = []
+    pairs: list[tuple[np.ndarray, str]] = []
+    for i, (root, trial, first, saved) in enumerate(
+        zip(states, trials, starts, initial, strict=True)
+    ):
+        prefix, sec, x = first
+        if not np.array_equal(x, saved):
+            raise ValueError("incorrect confirmation stage")
+        validate(trial, cfg, g, i, x)
+        word, seconds = native(home, 20, i)
+        j = i + COUNTS[20]
+        rows.append(record(g, root, j, "native", word, seconds))
+        rows.append(
+            record(
+                g,
+                root,
+                j,
+                "compact",
+                trial["word"],
+                trial["seconds"],
+                trial["evals"],
+                trial.get("failed") if trial["word"] is None else None,
+                prefix,
+                sec,
+            )
+        )
+        pairs.extend((root, r["word"]) for r in rows[-2:] if r["moves"] is not None)
+    rust_states(exe, g, pairs)
+    for row in rows:
+        row["panel"] = "confirm"
+    for name in ("native", "compact"):
+        sizes = [
+            r["moves"] for r in rows if r["method"] == name and r["moves"] is not None
+        ]
+        print(
+            20,
+            "confirm",
+            name,
+            len(sizes),
+            "/",
+            CONFIRM_COUNT,
+            mean(sizes) if sizes else "-",
+        )
     return rows
 
 
@@ -234,6 +307,10 @@ def collect(folder, exe, out, partial=False):
         total.extend(sorted(rows, key=lambda r: (r["case"], r["method"])))
     if not total:
         raise ValueError("no trials")
+    for row in total:
+        row["panel"] = "main"
+    if not partial or (folder / "check" / "answers.jsonl").exists():
+        total.extend(confirm(folder, exe))
     table(out, total)
     print("verified", sum(r["moves"] is not None for r in total), "of", len(total))
 

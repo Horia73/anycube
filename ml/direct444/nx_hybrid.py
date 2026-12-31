@@ -70,6 +70,11 @@ def batch(folder, output, sizes, exe, settings):
 def solve(folder, exe, text, settings, options, width, keep, device):
     n, root = decode(text)
     g = Geometry(n)
+    if not options:
+        if exe is None:
+            options = "history,race,rim"
+        else:
+            options = "broad,compact" if n >= 12 else "broad"
     if any(np.array_equal(root, c[g.home]) for c in g.colors):
         return {
             "word": "",
@@ -82,11 +87,14 @@ def solve(folder, exe, text, settings, options, width, keep, device):
         }
     if device == "cpu":
         torch.set_num_threads(3)
-    [(prefix, cpu, x)], _ = run_stage(exe, g, [root], settings)
-    config = {"models": {}, "inputs": f"staged{n}"}
+    if exe is None:
+        prefix, cpu, x = "", 0.0, root
+    else:
+        [(prefix, cpu, x)], _ = run_stage(exe, g, [root], settings)
+    config = {"models": {}, "inputs": f"staged{n}" if exe else f"full{n}"}
     relay = load_solver(folder, device)
     front = Generic(g, relay, folder, 4)
-    front.staged = True
+    front.staged = exe is not None
     configure(folder, g, VARIANT, config, front)
     engine = prepare(folder, g, front, relay, options, config)
     if device == "cuda":
@@ -113,7 +121,9 @@ def solve(folder, exe, text, settings, options, width, keep, device):
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--native", type=Path, help="nx_stage binary")
+    engine = ap.add_mutually_exclusive_group()
+    engine.add_argument("--native", type=Path, help="nx_stage binary")
+    engine.add_argument("--direct", action="store_true", help="start from raw facelets")
     ap.add_argument(
         "--limits",
         nargs=3,
@@ -123,7 +133,7 @@ if __name__ == "__main__":
     )
     ap.add_argument("--folder", type=Path, default=Path("."))
     ap.add_argument("--device", default="cuda", choices=("cuda", "cpu"))
-    ap.add_argument("--nx", default="broad")
+    ap.add_argument("--nx", help="override the default search options")
     ap.add_argument("--width", type=int, default=131072)
     ap.add_argument("--keep", type=int, default=4096)
     modes = ap.add_mutually_exclusive_group(required=True)
@@ -132,8 +142,8 @@ if __name__ == "__main__":
     ap.add_argument("--out", type=Path)
     args = ap.parse_args()
     if args.state:
-        if not args.native:
-            ap.error("--native is required for a single solve")
+        if not args.native and not args.direct:
+            ap.error("select either --native with the nx_stage binary or --direct")
         print(
             json.dumps(
                 solve(
@@ -149,6 +159,8 @@ if __name__ == "__main__":
             )
         )
     else:
+        if args.direct:
+            ap.error("use --direct with --state")
         if not args.out:
             ap.error(
                 "specify --out, containing saved stage TSVs if --native is omitted"
