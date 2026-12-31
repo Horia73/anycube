@@ -152,8 +152,8 @@ def audit(home, reference, path, output, exe):
                     "seconds": item["seconds"],
                     "evals": item["evals"],
                     "facelets": facelets(x),
-                    "witness": known,
                     "word": word,
+                    "witness": known,
                 }
             )
     rust_states(exe, g, pairs)
