@@ -426,9 +426,12 @@ impl Solver {
         // One level further out, reductions are ten times as many and one move longer.
         // Keep only those from which the 3x3x3 is close to a domino subgroup: its
         // two-phase search then starts with a short first phase.
-        if let (Some(first), true) = (first_len, through.is_none() && p.far_g > 0 && (p.time_limit_ms == 0 || t_start.elapsed() < limit.mul_f64(0.5))) {
+        let original = reds.len();
+        let neural_extra = p.neural_width > 0 && p.far_g == 0;
+        let far_k = if neural_extra { if p.neural_width > 512 { k } else { 3000 } } else { p.far_k };
+        if let (Some(first), true) = (first_len, through.is_none() && (p.far_g > 0 || neural_extra) && (p.time_limit_ms == 0 || t_start.elapsed() < limit.mul_f64(0.5))) {
             let level = first + p.extra3 + 1;
-            let jobs: Vec<(usize, &P2Cand, u8)> = found[..k.min(p.far_k)]
+            let jobs: Vec<(usize, &P2Cand, u8)> = found[..k.min(far_k)]
                 .iter()
                 .enumerate()
                 .filter(|(_, c)| c.value <= level && level - c.len12 <= cap)
@@ -442,6 +445,9 @@ impl Solver {
                     let last = c.moves.last().copied().unwrap_or(255);
                     self.dfs3(&sigma_of(&c.cube), ct3_mask(&c.cube), ct3_parity(&c.cube), d3 as usize, last, 0, &mut path, i, &mut out, p.far_n);
                     out.retain(|(_, moves3)| {
+                        if neural_extra {
+                            return true;
+                        }
                         let mut reduced = c.cube;
                         reduced.apply_seq(moves3);
                         reduced
@@ -455,7 +461,9 @@ impl Solver {
             if debug {
                 eprintln!("debug: {} far reductions kept at length {}", far.len(), level);
             }
-            reds.extend(far);
+            // The neural ranker chooses which additional roots get a finish.
+            let cap = if neural_extra { p.neural_width.saturating_mul(8) } else { usize::MAX };
+            reds.extend(far.into_iter().take(cap));
         }
 
         let t_123 = t_start.elapsed();
@@ -506,7 +514,8 @@ impl Solver {
         // best. Past its share of the time limit each takes the first solution it finds.
         let reduced: Vec<(usize, C3)> = items.iter().map(|it| (it.len123, it.c3)).collect();
         let deadline = (p.time_limit_ms > 0).then(|| t_start + limit.mul_f64(0.8));
-        let two = self.two.finish_with_room(&self.t3, &reduced, p.first333, &p.deeper333, deadline, p.deep_room);
+        let baseline = if neural_extra { items.partition_point(|it| it.red < original) } else { items.len() };
+        let two = self.two.finish_with_room(&self.t3, &reduced[..baseline], p.first333, &p.deeper333, deadline, p.deep_room);
         let mut best = (usize::MAX, 0usize, Vec::new());
         for (k, sol) in two.iter().enumerate() {
             let total = items[k].len123 + sol.len();
@@ -522,7 +531,7 @@ impl Solver {
         if p.exact_nodes > 0 {
             let opt = Opt3::new(&self.t3, &self.big2);
             let roots: Vec<Root> = items.par_iter().map(|it| opt.prepare(&it.c3)).collect();
-            let mut order: Vec<usize> = (0..items.len()).collect();
+            let mut order: Vec<usize> = (0..baseline).collect();
             order.sort_by_key(|&k| (items[k].len123, two[k].len()));
             let best_total = AtomicUsize::new(best.0);
             let budget = AtomicI64::new(p.exact_nodes);
@@ -594,7 +603,7 @@ impl Solver {
         let shortest_reduction = items.iter().map(|it| it.len123).min().unwrap_or(0);
         let (_, item, moves333) = best;
         if let Some(alts) = alternatives {
-            let mut order: Vec<_> = (0..items.len()).collect();
+            let mut order: Vec<_> = (0..baseline).collect();
             order.sort_by_key(|&k| (items[k].len123 + two[k].len(), items[k].len123));
             alts.extend(order.into_iter().take(8).map(|k| assemble(k, &two[k])));
         }
