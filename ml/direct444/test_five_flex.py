@@ -13,6 +13,7 @@ from five_stages import MID, WINGS5, E, G, Stage, wing_sign
 from five_uniform import sample
 from n_geometry import Geometry
 from n_joint import Together
+from six_counts import check, counts, lower, ratio
 from six_flex import BACKGROUND, Flexible, Walks
 from six_routes import aligned_frames
 
@@ -50,6 +51,18 @@ class FlexTest(unittest.TestCase):
                 torch.tensor(frames),
                 torch.tensor(c.colors),
             )
+
+    def test_virtual_position_counts(self):
+        c = self.cube
+        self.assertEqual(check(c), 432)
+        self.assertEqual(ratio(c, True) / ratio(c, False), 331273800)
+        self.assertEqual(counts(False, 2), [1, 3, 36])
+        self.assertEqual(counts(True, 2), [1, 5, 75])
+        self.assertAlmostEqual(float(lower(c, False)), 6.857519494, places=8)
+        self.assertAlmostEqual(float(lower(c, True)), 12.834019013, places=8)
+        self.assertLess(lower(c, True, 4096), lower(c, True))
+        with self.assertRaises(ValueError):
+            lower(c, True, 0)
 
     def test_signed_goal_equals_enumerating_legal_labels(self):
         c = self.cube
