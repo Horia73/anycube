@@ -136,6 +136,7 @@ def historical(folder, bench, exe, out):
         ("splice", 32),
         ("combined", 32),
         ("expanded", 32),
+        ("unchanged", 32),
     ):
         attempts = by_case(read(folder / (key + ".jsonl")), count)
         for ref, row, r in zip(base[:count], lines[:count], attempts, strict=True):
@@ -148,6 +149,12 @@ def historical(folder, bench, exe, out):
             moves = checked(g, x, r["word"], r["moves"], pairs)
             if "gain" in r and r["gain"] != ref["moves"] - moves:
                 raise ValueError("gain mismatch")
+            if key in ("splice", "unchanged") and (
+                r["extent"] != (2 if key == "splice" else -1)
+                or r["width"] != 1048576
+                or r["keep"] != 32768
+            ):
+                raise ValueError("non-comparable splice settings")
             if count == 32:
                 row[key] = moves
                 if moves < row["moves"]:
@@ -166,6 +173,9 @@ def historical(folder, bench, exe, out):
             key, [r["reference"] for r in lines[:count]], [r["moves"] for r in attempts]
         )
         print("seconds", np.mean([r["seconds"] for r in attempts]))
+    compare(
+        "paired edits", [r["unchanged"] for r in lines], [r["splice"] for r in lines]
+    )
     for k in ("reference", "archive"):
         compare(k, [r[k] for r in lines], [r["moves"] for r in lines])
     rust_states(exe, g, pairs)
@@ -194,6 +204,8 @@ def fresh(folder, exe, out, exclude):
             raise ValueError("incomplete test")
         result = {"case": r["case"], "facelets": facelets(x)}
         for k, v in steps.items():
+            if not np.isfinite(v["seconds"]) or v["seconds"] <= 0:
+                raise ValueError("invalid duration")
             result[k] = checked(g, x, v["word"], v["moves"], pairs)
             result[k + "_seconds"] = v["seconds"]
             result[k + "_word"] = v["word"]
@@ -222,6 +234,98 @@ def fresh(folder, exe, out, exclude):
         t = np.array([r[k + "_seconds"] for r in rows])
         print(k, "time", t.mean(), np.quantile(t, 0.95))
     table(out / "trajectory-fresh.tsv", rows)
+
+
+def proof_group(folder, name, refs, g):
+    edits = read(folder / (name + ".jsonl"))
+    suffix = "-certified" if name == "all-four" else "-proof"
+    with (folder / (name + suffix + ".tsv")).open() as f:
+        proofs = list(csv.DictReader(f, delimiter="\t"))
+    with (folder / (name + ".tsv")).open() as f:
+        inputs = list(csv.reader(f, delimiter="\t"))
+    entries: list[dict] = []
+    for a, b in zip(refs, edits, strict=True):
+        if (
+            a["scramble"] != b["scramble"]
+            or int(a["case"]) != b["case"]
+            or int(a["moves"]) != b["moves"]
+        ):
+            raise ValueError("wrong 4x4 edit reference")
+        for j, c in enumerate(b["candidates"], 1):
+            proof = proofs[len(entries)]
+            limit = b["moves"] - len(c["prefix"]) - 1
+            prefix = g.word(c["prefix"])
+            expected = [str(b["case"]), str(j), str(b["moves"]), a["scramble"], prefix]
+            if (
+                inputs[len(entries)] != expected
+                or int(proof["limit"]) != limit
+                or int(proof["case"]) != b["case"]
+                or int(proof["candidate"]) != j
+                or proof["status"] != "excluded"
+            ):
+                raise ValueError("unverified edit")
+            entries.append(
+                {
+                    "case": b["case"],
+                    "candidate": j,
+                    "prefix": prefix,
+                    "limit": limit,
+                    "status": proof["status"],
+                    "saved_prefix": b["paid"] - len(c["prefix"]),
+                    "original": int(c["gap_capped"] == 0),
+                }
+            )
+    if len(entries) != len(proofs) or len(inputs) != len(entries):
+        raise ValueError("proof count does not match candidates")
+    print(
+        name,
+        len(entries),
+        "roots",
+        len({e["case"] for e in entries}),
+        "combinations",
+        sum(s["probes"] for ed in edits for s in ed["stats"]),
+    )
+    return entries
+
+
+def verify_edits(folder, refs, g, out):
+    all_rows: dict[tuple, dict] = {}
+    for name in (
+        "all-four",
+        "equal-all-four",
+        "insert-free",
+        "insert-one",
+        "insert-axis",
+        "insert-two",
+    ):
+        for record in proof_group(folder, name, refs, g):
+            if record["original"]:
+                continue
+            x = g.apply(record["prefix"], g.apply(refs[record["case"] - 1]["scramble"]))
+            # Restore the colour convention of the centres. Quotient only by a
+            # simultaneous rotation and renaming, preserving outer distance.
+            colors = x[5::16]
+            if not (g.colors == colors).all(1).any():
+                raise ValueError("invalid centre orientation")
+            y = colors.argsort().astype(np.uint8)[x]
+            if not (
+                y.reshape(6, 4, 4)[:, 1:3, 1:3] == np.arange(6)[:, None, None]
+            ).all():
+                raise ValueError("unreduced centre")
+            views = np.take_along_axis(
+                g.colors.argsort(1).astype(np.uint8), y[g.frames], 1
+            )
+            key = record["case"], min(v.tobytes() for v in views)
+            if key not in all_rows or all_rows[key]["limit"] < record["limit"]:
+                all_rows[key] = {"family": name, **record}
+    entries = list(all_rows.values())
+    print(
+        "non-original orbits",
+        len(entries),
+        "shorter",
+        sum(r["saved_prefix"] > 0 for r in entries),
+    )
+    table(out / "trajectory-four-edits.tsv", entries)
 
 
 def four(folder, bench, exe, out):
@@ -259,49 +363,9 @@ def four(folder, bench, exe, out):
                 }
             )
     rust_states(exe, g, pairs)
-    edits = read(folder / "all-four.jsonl")
-    with (folder / "all-four-certified.tsv").open() as f:
-        proofs = list(csv.DictReader(f, delimiter="\t"))
-    entries: list[dict] = []
-    for a, b in zip(refs, edits, strict=True):
-        if (
-            a["scramble"] != b["scramble"]
-            or int(a["case"]) != b["case"]
-            or int(a["moves"]) != b["moves"]
-        ):
-            raise ValueError("wrong 4x4 edit reference")
-        for j, c in enumerate(b["candidates"], 1):
-            proof = proofs[len(entries)]
-            limit = b["moves"] - len(c["prefix"]) - 1
-            if (
-                int(proof["limit"]) != limit
-                or int(proof["case"]) != b["case"]
-                or int(proof["candidate"]) != j
-                or proof["status"] != "excluded"
-            ):
-                raise ValueError("unverified edit")
-            entries.append(
-                {
-                    "case": b["case"],
-                    "candidate": j,
-                    "prefix": g.word(c["prefix"]),
-                    "limit": limit,
-                    "status": proof["status"],
-                }
-            )
-    if len(entries) != len(proofs):
-        raise ValueError("proof count does not match candidates")
+    verify_edits(folder, refs, g, out)
     print("verified dual", len(runs), "wins", sum(r["found"] for r in runs))
-    print(
-        "four edits",
-        len(entries),
-        "roots",
-        len({e["case"] for e in entries}),
-        "combinations",
-        sum(s["probes"] for ed in edits for s in ed["stats"]),
-    )
     table(out / "trajectory-four.tsv", runs)
-    table(out / "trajectory-four-edits.tsv", entries)
 
 
 def main():

@@ -132,7 +132,7 @@ def anchors(g, row, extent=0):
 
 @torch.inference_mode()
 def solve(engine, row, width, keep, extent=1):
-    if not 1 <= keep <= min(width, 65535) or not 0 <= extent <= 10:
+    if not 1 <= keep <= min(width, 65535) or not -1 <= extent <= 10:
         raise ValueError("check beam and extent")
     tic = time.monotonic()
     g = engine.g
@@ -186,7 +186,12 @@ def main():
     parser.add_argument("--width", type=int, default=131072)
     parser.add_argument("--keep", type=int, default=4096)
     parser.add_argument("--count", type=int)
-    parser.add_argument("--extent", type=int, default=1)
+    parser.add_argument(
+        "--extent",
+        type=int,
+        default=1,
+        help="edit prefixes up to this many turns beyond the shortest start, or -1 to replay unchanged starts",
+    )
     parser.add_argument("--device", choices=("cuda", "cpu"), default="cuda")
     args = parser.parse_args()
     torch.set_num_threads(3)
