@@ -99,6 +99,29 @@ class Pipeline(unittest.TestCase):
         with patch("nx_hybrid.run_stage", side_effect=AssertionError):
             row = solve(None, None, facelets(g.home), None, "broad", 1, 1, "cpu")
         self.assertEqual(row["moves"], 0)
+        self.assertEqual(row["raw_moves"], 0)
+
+    def test_simplify_and_replay_across_the_stage_boundary(self):
+        g = Geometry(12)
+        x = g.apply("R U2 F")
+        with (
+            patch(
+                "nx_hybrid.run_stage", return_value=([("R'", 0, g.apply("R'", x))], "")
+            ),
+            patch("nx_hybrid.load_solver"),
+            patch("nx_hybrid.Generic"),
+            patch("nx_hybrid.configure"),
+            patch("nx_hybrid.prepare") as search,
+        ):
+            search.return_value.solve.return_value = {"word": "R' R' R' F' U2 R'"}
+            result = solve(None, "native", facelets(x), (), "broad", 1, 1, "cpu")
+            self.assertEqual(result["prefix"], 1)
+            self.assertEqual(result["raw_moves"], 7)
+            self.assertEqual(result["moves"], 3)
+            self.assertEqual(result["word"], "F' U2 R'")
+            search.return_value.solve.return_value = {"word": "R"}
+            with self.assertRaisesRegex(ValueError, "replay"):
+                solve(None, "native", facelets(x), (), "broad", 1, 1, "cpu")
 
     def test_option_errors_happen_before_loading_models(self):
         for n, mode in ((7, "rim"), (8, "waves,waves"), (20, "pair"), (12, "missing")):

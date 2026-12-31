@@ -79,6 +79,7 @@ def solve(folder, exe, text, settings, options, width, keep, device):
         return {
             "word": "",
             "moves": 0,
+            "raw_moves": 0,
             "prefix": 0,
             "prefix_seconds": 0.0,
             "suffix_seconds": 0.0,
@@ -106,11 +107,13 @@ def solve(folder, exe, text, settings, options, width, keep, device):
     suffix = time.monotonic() - start
     if result["word"] is None:
         raise RuntimeError(f"search exhausted at {result['failed']}")
-    word = " ".join((prefix + " " + result["word"]).split())
+    raw = prefix + " " + result["word"]
+    word = g.simplify(raw)
     g.verify(root, word)
     return {
         "word": word,
         "moves": len(word.split()),
+        "raw_moves": len(raw.split()),
         "prefix": len(prefix.split()),
         "prefix_seconds": cpu,
         "suffix_seconds": suffix,
