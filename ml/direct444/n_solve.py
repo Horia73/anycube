@@ -1,0 +1,251 @@
+"""Lift one learned 5x5 reduction at a time, retaining alternative full cubes."""
+
+import argparse
+import hashlib
+import json
+import time
+from pathlib import Path
+
+import numpy as np
+import torch
+from five import CENTRES, HOME
+from five_bench import digest
+from five_solve import load_solver
+from n_front import Front
+from n_geometry import Geometry
+
+
+class Orbits:
+    def __init__(self, g, relay, front=None):
+        self.g, self.relay, self.front = g, relay, front
+        self.device = relay.idx.device
+        self.pad = len(g.perm)
+        self.moves = torch.tensor(
+            np.vstack((g.perm, np.arange(len(g.home)))), device=self.device
+        )
+        self.ct = torch.tensor(CENTRES, device=self.device)
+        self.axes = torch.tensor(HOME[CENTRES] % 3, device=self.device)
+        self.middle = torch.tensor(HOME[12::25], device=self.device)
+        self.projections = {
+            k: torch.tensor(g.project(k), device=self.device)
+            for k in range(1, (g.n - 1) // 2)
+        }
+
+    def lift(self, x, paths, k):
+        moves = torch.where(
+            paths == 36, self.pad, torch.where(paths < 18, paths, paths + 18 * (k - 1))
+        )
+        for m in moves.T:
+            x = x.gather(1, self.moves[m])
+        return x, moves
+
+    def reduce(self, batch, k, width, keep, stats, cap=40):
+        r = self.relay
+        full, prior, cost = batch
+        dev = self.device
+        x = full.index_select(1, self.projections[k])
+        if not bool(
+            (x[:, 12::25] == self.middle).all()
+            & (x.index_select(1, self.ct) % 3 == self.axes).all()
+        ):
+            raise ValueError(f"orbit {k} has unstaged centres")
+        # Six axis choices for a single start. For a large pool, allocate
+        # at least one frame to every source and bound C's label expansion.
+        count = len(x)
+        replicas = max(1, min(6, 2048 // count))
+        ids = torch.arange(count, device=dev).repeat_interleave(replicas)
+        frames = r.frames[torch.arange(len(ids), device=dev) % 6]
+        base = cost[0]
+        offset = cost[ids] - base
+        paths = torch.full(
+            (len(ids), cap * 3 + int(offset.max()) + 3),
+            36,
+            device=dev,
+            dtype=torch.uint8,
+        )
+        paths[:, -3] = (ids // 256).byte()
+        paths[:, -2] = ids.byte()
+        paths[:, -1] = frames.byte()
+        x, paths = r.reframe(x[ids], paths, frames)
+        source = (x, torch.zeros_like(ids), paths, offset)
+        local = {"evals": 0}
+        stats["orbits"][str(k)] = local
+        source = r.labels(source, 4, local)
+        for key in "cpe":
+            source = r.transition(source, key, width, keep, 5, cap, local, 0.9)
+            if source is None:
+                stats["failed"] = f"{k}{key}"
+                stats["evals"] += local["evals"]
+                return None
+        stats["evals"] += local["evals"]
+        x, _, paths, cost = source
+        ids = 256 * paths[:, -3].long() + paths[:, -2].long()
+        x, paths = r.reframe(
+            x, paths[:, : int(cost.max())], paths[:, -1].long(), undo=True
+        )
+        if k == 1:
+            origin = torch.arange(len(x), device=dev)[:, None]
+            hit = r.idx.solve(
+                r.final,
+                x,
+                width,
+                42,
+                "plain",
+                initial=(x, origin, cost + base),
+                price=0.9,
+                refine=True,
+            )
+            stats["evals"] += hit["evals"]
+            if hit["word"] is None:
+                stats["failed"] = "final"
+                return None
+            row = hit["origin"]
+            end = r.idx.cube.moves(hit["word"])
+            start = prior[ids[row]].tolist()
+            seq = (
+                [m for m in start if m != self.pad]
+                + [m for m in paths[row].tolist() if m != 36]
+                + end
+            )
+            if len(seq) != hit["moves"]:
+                raise ValueError("prefix cost mismatch")
+            stats.update(word=self.g.word(seq), moves=len(seq), tail=len(end))
+            return None
+        # The next projection depends on unobserved pieces. Always lift the
+        # selected turn sequences back onto the full states first.
+        pool = min(keep, 512, len(ids))
+        ids = ids[:pool]
+        full, moves = self.lift(full[ids], paths[:pool].long(), k)
+        if not torch.equal(full.index_select(1, self.projections[k]), x[:pool]):
+            raise ValueError("invalid projection after lifting")
+        return full, torch.cat((prior[ids], moves), 1), cost[:pool] + base
+
+    @torch.inference_mode()
+    def solve(self, root, width, keep):
+        if not 0 < keep <= 65535 or width < 1:
+            raise ValueError("invalid beam or retained pool")
+        stats: dict = {"evals": 0, "word": None, "moves": None, "orbits": {}}
+        if self.front is not None:
+            batch = self.front.prepare(root, width, keep, stats)
+            if batch is None:
+                return stats
+        else:
+            batch = (
+                torch.tensor(root[None], device=self.device),
+                torch.empty((1, 0), dtype=torch.long, device=self.device),
+                torch.zeros(1, dtype=torch.long, device=self.device),
+            )
+        for k in reversed(self.projections):
+            batch = self.reduce(batch, k, width, keep, stats)
+            if batch is None:
+                break
+        if stats["word"] is not None:
+            self.g.verify(root, stats["word"])
+        return stats
+
+
+def validate(row, config, g, i, root):
+    if (
+        row["config"] != config
+        or row["case"] != i
+        or row["id"] != hashlib.sha256(root.tobytes()).hexdigest()
+    ):
+        raise ValueError("config or root mismatch")
+    if row["word"] is None:
+        if row["moves"] is not None or not row.get("failed"):
+            raise ValueError("unaccounted failure")
+    else:
+        if len(row["word"].split()) != row["moves"]:
+            raise ValueError("length mismatch")
+        g.verify(root, row["word"])
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--folder", type=Path, default=Path("."))
+    parser.add_argument("--inputs", nargs="+", required=True)
+    parser.add_argument("--out", type=Path, default=Path("answers.jsonl"))
+    parser.add_argument("--width", type=int, default=32768)
+    parser.add_argument("--keep", type=int, default=1024)
+    parser.add_argument("--count", type=int)
+    parser.add_argument("--audit", action="store_true")
+    parser.add_argument("--device", default="cuda", choices=("cuda", "cpu"))
+    args = parser.parse_args()
+    folder = args.folder
+    if args.device == "cpu":
+        torch.set_num_threads(3)
+    weights = {
+        name: digest(folder / name)
+        for name in ("geometry.json", "stages.npz", "outer.npz")
+    }
+    relay = None if args.audit else load_solver(folder, args.device)
+    existing = args.out.read_text().splitlines() if args.out.exists() else []
+    current = 0
+    for name in args.inputs:
+        if not name.startswith(("full", "cut")):
+            raise ValueError("specify fullN or cutN")
+        full = name.startswith("full")
+        n = int(name[4 if full else 3 :])
+        g = Geometry(n)
+        file = folder / f"{name}.npy"
+        roots = np.load(file, allow_pickle=False)[: args.count]
+        if (
+            roots.ndim != 2
+            or roots.dtype != np.uint8
+            or roots.shape[1] != len(g.home)
+            or not np.all(np.sort(roots, axis=1) == g.home)
+        ):
+            raise ValueError("invalid inputs")
+        config = {
+            "inputs": name,
+            "sha": digest(file),
+            "models": weights.copy(),
+            "width": args.width,
+            "keep": args.keep,
+            "device": args.device,
+        }
+        model = folder / f"model{n}.npz"
+        if full:
+            config["models"][model.name] = digest(model)
+        if relay is not None:
+            front = Front(g, relay, model) if full else None
+            solver = Orbits(g, relay, front)
+        for i, root in enumerate(roots):
+            if current < len(existing):
+                row = json.loads(existing[current])
+                validate(row, config, g, i, root)
+            elif args.audit:
+                raise ValueError("missing cases")
+            else:
+                if args.device == "cuda":
+                    torch.cuda.synchronize()
+                start = time.monotonic()
+                row = solver.solve(root, args.width, args.keep)
+                if args.device == "cuda":
+                    torch.cuda.synchronize()
+                row.update(
+                    config=config,
+                    id=hashlib.sha256(root.tobytes()).hexdigest(),
+                    case=i,
+                    seconds=time.monotonic() - start,
+                )
+                validate(row, config, g, i, root)
+                with args.out.open("a") as out:
+                    print(json.dumps(row), file=out)
+                print(
+                    name,
+                    i,
+                    row["moves"],
+                    round(row["seconds"], 3),
+                    row.get("failed"),
+                    *[row.get(k) for k in "laubqr"],
+                    flush=True,
+                )
+            current += 1
+    if current < len(existing):
+        raise ValueError("unexpected additional cases")
+    print("checked", current, flush=True)
+
+
+if __name__ == "__main__":
+    main()
