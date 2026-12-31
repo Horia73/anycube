@@ -18,9 +18,23 @@ from n_relax import configure
 from n_solve import Orbits, validate
 from six_forecast import STAGES, Forecast, Inputs
 
+SHIFT = {"shift": (4, True), "shift0": (0, True), "solo": (4, False)}
+FRONTS = {
+    "walk": ("walk",),
+    "parity": ("parity",),
+    "fixed": ("fixed",),
+    "factor": (),
+    "sym": ("sym",),
+    "axes": ("axes",),
+    "deep": ("deep",),
+    "both": ("axes", "deep"),
+    "joint-sym": ("axes", "deep", "sym"),
+    "axes-sym": ("axes", "sym"),
+    "deep-sym": ("deep", "sym"),
+}
 MODES = {
-    5: ("base", "pool", "look", "overlap"),
-    6: ("factor", "plain", "pool", "look", "overlap", "align"),
+    5: ("base", "pool", "look", "overlap", *SHIFT),
+    6: (*FRONTS, "plain", "pool", "look", "overlap", "align"),
 }
 
 
@@ -256,6 +270,10 @@ class FinalSix(Orbits):
 
 def build(folder, g, common, mode):
     if g.n == 5:
+        if mode in SHIFT:
+            from five_shift import build as shifted
+
+            return shifted(folder, common, *SHIFT[mode])
         model = make_search(folder, common, "joint")
         if mode == "base":
             return model
@@ -264,9 +282,23 @@ def build(folder, g, common, mode):
         if mode == "overlap":
             r.models["d"] = PairHint(r.models["d"])
         return r
-    front = Pool(g, common, folder / "model6.npz", restarts=4)
-    configure(folder, g, "axes,joint,factor", {"models": {}}, front)
-    if mode == "factor":
+    options = FRONTS.get(mode, ())
+    if "sym" in options:
+        from six_order import build as symmetric
+
+        front = symmetric(folder, g, common).front
+    else:
+        front = Pool(g, common, folder / "model6.npz", restarts=4)
+        configure(folder, g, "axes,joint,factor", {"models": {}}, front)
+    if "axes" in options:
+        from six_axes_joint import configure as merge_axes
+
+        merge_axes(front, folder)
+    if "deep" in options or mode in ("walk", "parity", "fixed"):
+        from six_deep import configure as deeper
+
+        deeper(front, folder, "deep" if "deep" in options else mode)
+    if mode in FRONTS:
         return Orbits(g, common, front)
     if mode in ("align", "overlap"):
         front.models["t"] = Agreement(front.models["t"], g, front.idx.device)
@@ -283,7 +315,11 @@ def configuration(folder, n, path, mode, width, keep, device):
         names += ["model6.npz", "joint6.npz"]
     else:
         names += ["bridge-d.npz"]
-    if mode not in ("factor", "base"):
+    if mode in SHIFT:
+        names.append("shift.npz")
+    elif mode in FRONTS:
+        names.extend(k + "6.npz" for k in FRONTS[mode] if k != "sym")
+    elif mode != "base":
         names.append("bridge-s.npz")
     if mode in ("look", "overlap"):
         names.append("forecast.npz")
