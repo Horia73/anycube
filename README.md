@@ -177,6 +177,12 @@ That opens the interface: a cube of any size up to 50x50x50 to scramble,
 paint, show to a camera or turn by hand, then solve and follow move by move.
 [`app/README.md`](app/README.md) shows the other modes.
 
+With the optional [local hybrid model](ml/direct444/LOCAL.md), the desktop
+interface also offers **Rapid** and **Deep** from 4×4 up. Both keep the
+classical solver available. Rapid spends extra time looking for shorter
+solutions. Its name describes the smaller of the two hybrid budgets.
+[Paired Mac results](bench/mac-hybrid.md) give the measured cost by size.
+
 The first solve of a size builds its lookup tables, once: a moment for
 2x2x2, five seconds for 3x3x3, about three minutes and 4.6 GB for 4x4x4,
 about 8.1 GB for every size together.
