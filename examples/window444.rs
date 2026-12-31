@@ -1,13 +1,15 @@
-//! Try replacing each contiguous block of 10 or 11 turns by a shorter one.
-//! Each input line contains scramble, tab, solution. Output has the same format.
+//! Try replacing each contiguous block of 3 through 12 turns by a shorter one.
+//! Each input line contains scramble or facelets, tab, solution. Same output format.
+//! An optional second argument limits the number of window starts per word.
+//! Use "boundaries" to check only windows straddling the last wide quarter
+//! turn or the last wide turn.
 use anycube::cube::{format_moves, parse_moves, skip_move, tables, Cube};
 use rayon::prelude::*;
 use std::io::{self, BufRead};
 
 type Wings = [u8; 24];
 const EMPTY: u32 = u32::MAX;
-const BITS: usize = 24;
-const COUNTS: [usize; 6] = [1, 28, 595, 12340, 255826, 5303422];
+const COUNTS: [usize; 7] = [1, 28, 595, 12340, 255826, 5303422, 109942624];
 
 fn normalize(mut p: Cube) -> (Wings, usize) {
     // All turns outside the first 27 can be simulated by the opposite
@@ -32,12 +34,12 @@ fn inverse(p: Wings) -> Wings {
 }
 
 #[inline]
-fn slot(p: &Wings, q: &Wings) -> usize {
+fn fingerprint(p: &Wings, q: &Wings) -> u64 {
     let mut k = 0u64;
     for i in 0..12 {
         k = (k << 5) | p[q[i * 5 % 24] as usize] as u64;
     }
-    (k.wrapping_mul(0x9e3779b97f4a7c15) >> (64 - BITS)) as usize
+    k.wrapping_mul(0x9e3779b97f4a7c15)
 }
 
 fn decode(mut code: u32) -> Vec<u8> {
@@ -51,7 +53,7 @@ fn decode(mut code: u32) -> Vec<u8> {
 }
 
 struct Entry {
-    ep: Wings,
+    tag: u32,
     code: u32,
     link: u32,
 }
@@ -62,11 +64,24 @@ struct Index {
     correction: [usize; 27],
     compose: [[usize; 24]; 24],
     width: usize,
+    starts: usize,
+    boundaries: bool,
+}
+
+fn boundary_starts(word: &[u8], width: usize) -> [usize; 2] {
+    [true, false].map(|quarter| {
+        let end = word
+            .iter()
+            .rposition(|&m| m >= 18 && (!quarter || m % 3 != 1))
+            .map_or(0, |i| i + 1);
+        end.saturating_sub(width / 2)
+            .min(word.len().saturating_sub(width))
+    })
 }
 
 impl Index {
     fn new(width: usize) -> Self {
-        assert!((3..=11).contains(&width));
+        assert!((3..=12).contains(&width));
         let t = tables();
         let compose = std::array::from_fn(|i| {
             std::array::from_fn(|j| {
@@ -76,14 +91,19 @@ impl Index {
         let steps: [_; 27] = std::array::from_fn(|i| normalize(Cube::from_moves(&[i as u8])));
         let correction = steps.map(|v| v.1);
         let id = Cube::solved().ep;
-        let mut heads = vec![EMPTY; 1 << BITS];
+        let slots = COUNTS[width / 2].next_power_of_two();
+        let mut heads = vec![EMPTY; slots];
+        // At width 12 the six-turn layer has over 104M words. Keep full
+        // permutations only for parents, which double as the right side.
+        let mut right = Vec::with_capacity(COUNTS[(width - 1) / 2]);
+        right.push(id);
         let mut left = Vec::with_capacity(COUNTS[width / 2]);
         left.push(Entry {
-            ep: id,
+            tag: fingerprint(&id, &id) as u32,
             code: 0,
             link: EMPTY,
         });
-        heads[slot(&id, &id)] = 0;
+        heads[(fingerprint(&id, &id) >> 32) as usize & (slots - 1)] = 0;
         let mut start = 0;
         for &expected in &COUNTS[1..=width / 2] {
             let stop = left.len();
@@ -93,10 +113,14 @@ impl Index {
                     if code != 0 && skip_move((code % 28 - 1) as u8, m as u8) {
                         continue;
                     }
-                    let ep = p.map(|j| left[parent].ep[j as usize]);
-                    let h = slot(&id, &ep);
+                    let ep = p.map(|j| right[parent][j as usize]);
+                    if right.len() < COUNTS[(width - 1) / 2] {
+                        right.push(ep);
+                    }
+                    let signature = fingerprint(&id, &ep);
+                    let h = (signature >> 32) as usize & (slots - 1);
                     left.push(Entry {
-                        ep,
+                        tag: signature as u32,
                         code: code * 28 + m as u32 + 1,
                         link: heads[h],
                     });
@@ -106,10 +130,9 @@ impl Index {
             start = stop;
             assert_eq!(left.len(), expected);
         }
-        let right = left[..COUNTS[(width - 1) / 2]]
-            .iter()
-            .map(|r| inverse(r.ep))
-            .collect();
+        for ep in &mut right {
+            *ep = inverse(*ep);
+        }
         Self {
             heads,
             left,
@@ -117,6 +140,8 @@ impl Index {
             correction,
             compose,
             width,
+            starts: usize::MAX,
+            boundaries: false,
         }
     }
 
@@ -141,16 +166,20 @@ impl Index {
 
     fn shorten(&self, state: &Cube, word: &[u8]) -> Option<Vec<u8>> {
         let mut best: Option<Vec<u8>> = None;
-        for (at, w) in word.windows(self.width).enumerate() {
+        let cuts = boundary_starts(word, self.width);
+        for (at, w) in word.windows(self.width).take(self.starts).enumerate() {
+            if self.boundaries && !cuts.contains(&at) {
+                continue;
+            }
             let (goal, end) = normalize(Cube::from_moves(w));
             for (b, q) in self.right.iter().enumerate() {
-                let mut id = self.heads[slot(&goal, q)];
+                let signature = fingerprint(&goal, q);
+                let mut id = self.heads[(signature >> 32) as usize & (self.heads.len() - 1)];
                 while id != EMPTY {
                     let entry = &self.left[id as usize];
-                    // Equal transformations must agree on every labelled
-                    // wing. The final replay also checks corners and all
-                    // centre colours, including coincidences on this input.
-                    if (0..24).all(|i| entry.ep[i] == goal[q[i] as usize]) {
+                    // Matching tags only nominate candidates. Full replay
+                    // rejects any fingerprint collisions and bad centre colours.
+                    if entry.tag == signature as u32 {
                         let alt = self.replacement(word, at, end, entry.code, self.left[b].code);
                         if best.as_ref().is_none_or(|x| alt.len() < x.len()) {
                             let mut check = *state;
@@ -173,8 +202,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .nth(1)
         .unwrap_or_else(|| "10".into())
         .parse()?;
-    if !(3..=11).contains(&width) {
-        return Err("expected window size 3..11".into());
+    if !(3..=12).contains(&width) {
+        return Err("expected window size 3..12".into());
     }
     let mut cases = Vec::new();
     for line in io::stdin().lock().lines() {
@@ -182,7 +211,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let (s, w) = line
             .split_once('\t')
             .ok_or("expected scramble and solution")?;
-        let state = Cube::from_moves(&parse_moves(s)?);
+        let state = if s.len() == 96 && s.bytes().all(|v| b"URFDLB".contains(&v)) {
+            Cube::from_facelets(s)?
+        } else {
+            Cube::from_moves(&parse_moves(s)?)
+        };
         let word = parse_moves(w)?;
         let mut trial = state;
         trial.apply_seq(&word);
@@ -191,7 +224,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         cases.push((s.to_owned(), state, word));
     }
-    let index = Index::new(width);
+    let mut index = Index::new(width);
+    if let Some(value) = std::env::args().nth(2) {
+        if value == "boundaries" {
+            index.boundaries = true;
+        } else {
+            index.starts = value.parse()?;
+        }
+    }
     cases.par_iter_mut().for_each(|(_, state, word)| {
         while let Some(better) = index.shorten(state, word) {
             assert!(better.len() < word.len());
@@ -248,6 +288,37 @@ mod tests {
             assert!(check.is_solved());
         }
     }
+    #[test]
+    fn cuts_straddle_the_two_wide_milestones() {
+        let word = parse_moves("U R Uw Lw2 B Dw2 R U").unwrap();
+        assert_eq!(boundary_starts(&word, 4), [1, 4]);
+        assert_eq!(boundary_starts(&word, 8), [0, 0]);
+    }
+
+    #[test]
+    fn restrict_the_window_starts() {
+        let mut index = Index::new(4);
+        let word = parse_moves("Uw B R Fw2 Lw B B'").unwrap();
+        let state = Cube::from_moves(&inv_seq(&word));
+        index.starts = 1;
+        assert!(index.shorten(&state, &word).is_none());
+        index.starts = usize::MAX;
+        assert!(index.shorten(&state, &word).unwrap().len() <= 5);
+    }
+
+    #[test]
+    #[ignore = "allocates a two-gigabyte six-turn index"]
+    fn twelve_turn_positive_control() {
+        let mut index = Index::new(12);
+        index.starts = 1;
+        let word = parse_moves("U U Dw2 B Fw' L Rw F Bw2 D2 Lw2 Rw U F").unwrap();
+        let mut state = Cube::from_moves(&inv_seq(&word));
+        let answer = index.shorten(&state, &word).unwrap();
+        assert!(answer.len() < word.len());
+        state.apply_seq(&answer);
+        assert!(state.is_solved());
+    }
+
     #[test]
     fn keep_shortest() {
         let index = Index::new(3);

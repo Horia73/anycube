@@ -77,14 +77,29 @@ def write_tsv(rows, output):
         writer.writerows(rows)
 
 
+def archived(src):
+    old = [src[k + "_word"] for k in ARCHIVE]
+    archive = set(old + src["more"].split(","))
+    archive.discard("")
+    return old, archive
+
+
+def openings(branches, path):
+    with path.open("w") as f:
+        for src in branches:
+            _, archive = archived(src)
+            length = min(len(w.split()) for w in archive)
+            for word in sorted(archive):
+                if len(word.split()) == length:
+                    print(src["facelets"], word, sep="\t", file=f)
+
+
 def audit(cube, branches, rows):
     if len(rows) != len(branches):
         raise ValueError("incomplete results")
     check(cube, [(r["facelets"], r["word"]) for r in rows])
     for src, r in zip(branches, rows):
-        old = [src[k + "_word"] for k in ARCHIVE]
-        archive = set(old + src["more"].split(","))
-        archive.discard("")
+        old, archive = archived(src)
         n = int(r["moves"])
         if (
             r["case"] != src["case"]
@@ -136,11 +151,14 @@ def main():
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--out", type=Path)
     group.add_argument("--audit", type=Path)
+    group.add_argument("--openings", type=Path)
     args = parser.parse_args()
     cube = Cube(args.geometry)
     rows = inputs(cube, args.bench)
     if args.out:
         write_tsv(rows, args.out)
+    elif args.openings:
+        openings(rows, args.openings)
     else:
         audit(cube, rows, read(args.audit))
 
