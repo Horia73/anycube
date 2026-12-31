@@ -1495,6 +1495,11 @@ impl Edges5 {
 
     /// Phase E from many starts; the results are reduced cubes.
     pub fn phase_e(&self, starts: &[Start], limits: &Limits) -> Vec<Found> {
+        self.phase_e_within(starts, limits, usize::MAX)
+    }
+
+    /// As `phase_e`, with a ceiling on prefix length including the cost at entry.
+    pub fn phase_e_within(&self, starts: &[Start], limits: &Limits, cutoff: usize) -> Vec<Found> {
         let nodes: Vec<Node<ENode>> = starts
             .par_iter()
             .enumerate()
@@ -1503,7 +1508,7 @@ impl Edges5 {
                 Some(Node { est: s.cost + self.e_bound(&node), cost: s.cost, start: i, last: s.last, data: node })
             })
             .collect();
-        self.by_total(2, nodes, limits, usize::MAX, |s, n, rem| {
+        self.by_total(2, nodes, limits, cutoff, |s, n, rem| {
             s.dfs_e(&n.data, rem, n.last, 0);
         })
     }
