@@ -461,13 +461,13 @@ impl Solver6 {
             let projected = self
                 .g5
                 .reframe(&g.sub_facelets(&end, &[0, 1, 2, 4, 5]), &[]);
-            if seen.insert(projected.clone()) {
-                let moves = path
-                    .iter()
-                    .map(|&m| self.holds[hold].1[m as usize])
-                    .collect();
-                finals.push((moves, lens, hold, projected));
-            }
+            // Deduplicate only after comparing the prefix costs from both
+            // beams. The edited path can be cheaper for the same projection.
+            let moves = path
+                .iter()
+                .map(|&m| self.holds[hold].1[m as usize])
+                .collect();
+            finals.push((moves, lens, hold, projected));
         }
         lap(
             "finals",

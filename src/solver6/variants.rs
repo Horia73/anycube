@@ -274,7 +274,7 @@ pub fn expand(g: &Geometry, starts: &mut Vec<Exit>, extra: usize) {
         .collect();
     scored.sort_by_key(|x| x.0);
     starts.extend(scored.into_iter().take(extra).map(|x| x.1));
-    starts.sort_by_key(|(_, x)| x.0.len());
+    // Callers map only the new suffix of starts back to the original frame.
 }
 
 #[cfg(test)]
@@ -362,7 +362,7 @@ mod tests {
             expand(&g, &mut starts, 0);
             assert_eq!(starts, vec![original.clone()]);
             expand(&g, &mut starts, 16);
-            assert!(starts.contains(&original));
+            assert_eq!(starts[0], original);
             assert!(starts.iter().any(|e| e.1 .0 == [37]));
             assert!(starts.len() <= 17);
             for (hold, (word, cost, end)) in starts {
