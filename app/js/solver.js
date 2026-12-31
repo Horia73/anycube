@@ -13,6 +13,32 @@ export class SolveError extends Error {
 
 const DEFAULTS = { max_size: 3, browser_sizes: [2, 3], modes: ["fast", "normal"], queue: 0, time_cap_s: 60, repo_url: null, offline: true };
 
+// Store and send the existing wire mode. Family and budget are two views
+// of that one value, including when restoring an older desktop session.
+export function searchSelection(config, size, solvable, requested, switchTo) {
+  const has = (mode) => solvable && config.modes.includes(mode);
+  const neural = config.local && size >= 4 ? ["rapid", "deep"].filter(has) : [];
+  const grouped = neural.length > 0;
+  // The generic native solver uses the same classic budget for both modes.
+  const classic = grouped && size >= 8 ? ["normal"] : ["fast", "normal"];
+  if ((size === 4 || size === 5) && has("shorter")) classic.push("shorter");
+  const hybrid = grouped && (switchTo ? switchTo === "hybrid" : neural.includes(requested));
+  const levels = hybrid ? neural : classic;
+  const quick = requested === "fast" || requested === "rapid";
+  let mode = requested;
+  if (!levels.includes(mode)) {
+    if (hybrid) mode = quick ? neural[0] : neural.at(-1);
+    else mode = switchTo && quick && classic.includes("fast") ? "fast" : "normal";
+  }
+  const labels = grouped
+    ? { fast: "Rapid", normal: "Full", shorter: "Shorter", rapid: "Rapid", deep: "Full" }
+    : { fast: "Fast", normal: "Normal", shorter: "Shorter" };
+  const family = hybrid ? "hybrid" : "classic";
+  const name = hybrid ? "Neural hybrid" : "Classic";
+  const label = grouped ? `${name} · ${labels[mode]}` : `${mode} search`;
+  return { mode, family, grouped, levels, labels, label };
+}
+
 export class Solver {
   constructor() {
     this.config = DEFAULTS;

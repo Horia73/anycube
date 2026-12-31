@@ -10,10 +10,19 @@ and existing Fast, Normal and Shorter options are unchanged.
 
 ## Run
 
-In **AnyCube Hybrid**, select a size, choose **Rapid** or **Deep**, and
-solve a scramble or a sticker position. Rapid spends a smaller search
-budget than Deep. Normal is usually faster than Rapid. There is no timer
-or four-second guarantee. The first request loads or generates the tables.
+In **AnyCube Hybrid**, select a size, then the solver family and effort.
+The desktop stores the same mode identifiers as before, so saved searches
+carry over. The two Full buttons describe effort within the family.
+
+| Solver | Rapid | Full | Shorter |
+|---|---|---|---|
+| Classic | Fast (`fast`), 4–7 | AnyCube Normal (`normal`) | Other turn widths (`shorter`), 4–5 |
+| Neural hybrid | Rapid (`rapid`) | Deep (`deep`) | — |
+
+From 8×8 up the classic engine uses one budget. Both hybrid budgets can
+take longer than Classic Full. Deep explores a different candidate set
+and can return a longer solution than Rapid. There is no timer or
+four-second guarantee. The first request loads or generates the tables.
 The local package includes the model, with the much larger lookup tables
 kept separately. The app can reuse an existing table directory.
 

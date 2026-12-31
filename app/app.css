@@ -1279,11 +1279,15 @@ span.busy i:nth-child(3) { background: var(--f); animation-delay: 0.45s; }
   color: var(--ink-3);
   cursor: pointer;
 }
-.modes.hybrid {
-  flex-wrap: wrap;
-  flex: 3;
+#mode-field {
+  display: contents;
 }
-.modes.hybrid button {
+#mode-field.hybrid {
+  display: grid;
+  flex: 3;
+  gap: 5px;
+}
+#mode-field.hybrid .modes button {
   flex: 1;
   padding-inline: 5px;
   min-height: 32px;

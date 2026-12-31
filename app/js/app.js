@@ -20,7 +20,7 @@ import { FACE_NAMES, PaintEditor } from "./paint.js";
 import { MAX_SPEED, MIN_SPEED, Player } from "./player.js";
 // (`arrange` here is the page's own layout; the scan's is `placed`.)
 import { arrange as placed, assembleScan, reviewStickers } from "./scan-fit.js";
-import { Solver } from "./solver.js";
+import { searchSelection, Solver } from "./solver.js";
 import { ViewCube } from "./view-cube.js";
 
 // Cubes larger than this are entered as scrambles: nobody paints, or shows
@@ -550,6 +550,26 @@ export async function mount(root, options = {}) {
     });
   }
 
+  function setSearch(requested, switchTo) {
+    const n = state.size;
+    const search = searchSelection(solver.config, n, solvable(n), requested, switchTo);
+    state.mode = search.mode;
+    $("mode-field").classList.toggle("hybrid", search.grouped);
+    $("search-family").hidden = !search.grouped;
+    for (const b of $("search-family").children) {
+      b.tabIndex = b.dataset.family === search.family ? 0 : -1;
+      b.setAttribute("aria-checked", String(b.dataset.family === search.family));
+    }
+    for (const b of $("search-budget").children) {
+      const mode = b.dataset.mode;
+      b.hidden = !search.levels.includes(mode);
+      b.disabled = b.hidden || n === 2 || !solvable(n);
+      if (!b.hidden) b.textContent = search.labels[mode];
+      b.tabIndex = mode === search.mode ? 0 : -1;
+      b.setAttribute("aria-checked", String(mode === search.mode));
+    }
+  }
+
   function setSize(n, { keepCamera = false } = {}) {
     if (!keepCamera) scanner.stop();
     if (state.tab === "moves") setTab(state.input);
@@ -567,20 +587,7 @@ export async function mount(root, options = {}) {
     custom.value = onButton ? "" : String(n);
     $("stage-size").textContent = name(n);
     const here = solver.inBrowser(n);
-    // The 2x2x2 has one answer, the shortest; a cube too large to solve has none.
-    const available = (mode) => {
-      if (mode === "fast" || mode === "normal") return true;
-      if (!solvable(n) || !solver.config.modes.includes(mode)) return false;
-      if (mode === "shorter") return n === 4 || n === 5;
-      return n >= 4 && solver.config.local && (mode === "rapid" || mode === "deep");
-    };
-    if (!available(state.mode)) state.mode = "normal";
-    $("mode-field").classList.toggle("hybrid", available("rapid"));
-    for (const b of $("mode-field").children) {
-      b.hidden = !available(b.dataset.mode);
-      b.disabled = b.hidden || n === 2 || !solvable(n);
-      b.setAttribute("aria-checked", String(b.dataset.mode === state.mode));
-    }
+    setSearch(state.mode);
     const half = Math.floor(n / 2);
     const wide = half === 1 ? "" : half === 2 ? ", wide turns as <code>Rw</code>" : `, wide turns as <code>Rw</code> to <code>${half}Rw</code>`;
     $("notation").innerHTML =
@@ -1171,7 +1178,7 @@ export async function mount(root, options = {}) {
       state.painted.set(size, newPaint);
       paint.set(size, newPaint.facelets, newPaint.palette);
     }
-    state.solution = { ...result, moves, label: size === 2 ? "the fewest there are" : `${mode} search` };
+    state.solution = { ...result, moves, label: size === 2 ? "the fewest there are" : searchSelection(solver.config, size, true, mode).label };
     state.scramblePlayback = false;
     state.shows = state.input === "scramble" ? "scramble" : "painted";
     renderMoves();
@@ -1356,10 +1363,22 @@ export async function mount(root, options = {}) {
   for (const b of speedButtons) b.addEventListener("click", () => setSpeed(Number(b.dataset.speed)));
   customSpeed.addEventListener("change", () => setSpeed(customSpeed.valueAsNumber));
 
+  $("mode-field").addEventListener("keydown", (e) => {
+    if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key)) return;
+    const group = e.target.closest(".modes");
+    if (!group) return;
+    const buttons = [...group.children].filter((b) => !b.disabled && !b.hidden);
+    if (!buttons.includes(e.target)) return;
+    e.preventDefault();
+    const step = e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 1;
+    const next = buttons[(buttons.indexOf(e.target) + step + buttons.length) % buttons.length];
+    next.click();
+    next.focus();
+  });
   for (const b of root.querySelectorAll(".modes button")) {
     b.addEventListener("click", () => {
-      for (const other of root.querySelectorAll(".modes button")) other.setAttribute("aria-checked", String(other === b));
-      state.mode = b.dataset.mode;
+      setSearch(b.dataset.mode ?? state.mode, b.dataset.family);
       keepLater();
     });
   }
@@ -1508,11 +1527,7 @@ export async function mount(root, options = {}) {
       if (note && !note.includes("ringed")) $("paint-note").textContent = note;
     }
     state.carried = typeof was.carried === "string" ? was.carried : null;
-    for (const b of root.querySelectorAll(".modes button")) {
-      if (b.dataset.mode !== was.mode || b.disabled) continue;
-      for (const other of root.querySelectorAll(".modes button")) other.setAttribute("aria-checked", String(other === b));
-      state.mode = was.mode;
-    }
+    setSearch(was.mode);
     setSpeed(was.speed);
     state.input = was.input;
     showTab(was.tab === "moves" && narrow.matches ? "moves" : was.input);

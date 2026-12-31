@@ -180,12 +180,18 @@ export const APP_HTML = `
     <p class="valid" id="valid" role="status" aria-live="polite"></p>
 
     <div class="go">
-      <div class="modes" id="mode-field" role="radiogroup" aria-label="Search">
-        <button type="button" role="radio" aria-checked="false" data-mode="fast" title="A fraction of the time, about a move longer">Fast</button>
-        <button type="button" role="radio" aria-checked="true" data-mode="normal" title="The solver's defaults">Normal</button>
-        <button type="button" role="radio" aria-checked="false" data-mode="rapid" title="Hybrid search with neural ranking of extra reductions" hidden>Rapid</button>
-        <button type="button" role="radio" aria-checked="false" data-mode="deep" title="Hybrid search with a wider neural beam" hidden>Deep</button>
-        <button type="button" role="radio" aria-checked="false" data-mode="shorter" title="Try other turn widths for a shorter solution" hidden>Shorter</button>
+      <div id="mode-field">
+        <div class="modes" id="search-family" role="radiogroup" aria-label="Solver" hidden>
+          <button type="button" role="radio" aria-checked="true" data-family="classic" title="AnyCube's classical search">Classic</button>
+          <button type="button" role="radio" aria-checked="false" data-family="hybrid" title="Classical search with neural ranking and extra candidates">Neural hybrid</button>
+        </div>
+        <div class="modes" id="search-budget" role="radiogroup" aria-label="Search effort">
+          <button type="button" role="radio" aria-checked="false" data-mode="fast" title="Faster classical search">Fast</button>
+          <button type="button" role="radio" aria-checked="true" data-mode="normal" title="AnyCube Normal, the default search">Normal</button>
+          <button type="button" role="radio" aria-checked="false" data-mode="rapid" title="Rank extra reductions with the neural model" hidden>Rapid</button>
+          <button type="button" role="radio" aria-checked="false" data-mode="deep" title="Wider neural search, formerly Deep" hidden>Full</button>
+          <button type="button" role="radio" aria-checked="false" data-mode="shorter" title="Try other turn widths for a shorter solution" hidden>Shorter</button>
+        </div>
       </div>
       <button type="button" class="button primary large" id="solve">Solve</button>
     </div>
