@@ -114,7 +114,9 @@ each opposite-color pair on each axis. A wide quarter turn exchanges
 four centers between two axes. A reverse table can track which counts
 and wing parities are compatible with the remaining turn budget.
 Matching counts is a necessary filter. A full cubie match and sticker
-replay still decide success. This search has yet to be benchmarked.
+replay still decide success. The [direct search trial](direct444-pair.md)
+uses this filter with a cutoff at move 18 and quotas of two, three
+and four wide quarter turns.
 
 ## Reproduction
 

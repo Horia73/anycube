@@ -51,6 +51,9 @@ The [branch comparison](../../bench/direct444-branches.md) selects whole
 paths before pairing. A GPU run starting from facelets alone averaged
 38.359375 in 7.864 s. The [count with one optional return](../../bench/direct444-return-bound.md)
 gives floors of 37.3128 and 36.9320 for the 15/28 and 16/29 cutoffs.
+The [two-endpoint and late-turn trial](../../bench/direct444-pair.md)
+compares direct searches against this hybrid. It also measures how
+often the beam keeps known short paths before the quota takes effect.
 The [Mac port plan](../../bench/direct444-mac-plan.md) measures the
 outer finish with known reductions and compares it with a complete
 unassisted Mac run. It includes a per-request quality and latency check.
