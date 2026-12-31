@@ -55,6 +55,8 @@ pub struct Params5 {
     /// phase for fewer of them: (length, how many).
     pub pool: usize,
     pub depth: usize,
+    /// Optional shared neural finish for this cube or the last orbit of a larger cube.
+    pub neural_width: usize,
     pub deeper: Vec<(usize, usize)>,
     /// For a limited depth-13 step, prefer short reductions with at least
     /// this much room for the 3x3x3. Zero keeps the usual total-length order.
@@ -81,6 +83,7 @@ impl Params5 {
             e_keep: 50,
             pool: 30,
             depth: 11,
+            neural_width: 0,
             deeper: Vec::new(),
             deep_room: 0,
             time_ms: 0,
@@ -104,6 +107,7 @@ impl Params5 {
             e_keep: 100,
             pool: 100,
             depth: 11,
+            neural_width: 0,
             deeper: vec![(12, 30), (13, 4)],
             deep_room: 18,
             time_ms: 0,
@@ -132,6 +136,7 @@ impl Params5 {
             e_keep: 400,
             pool: 400,
             depth: 11,
+            neural_width: 0,
             deeper: vec![(12, 100), (13, 24), (14, 4)],
             deep_room: 0,
             time_ms: 0,
@@ -492,6 +497,8 @@ impl Solver5 {
             })
             .collect();
         let found = self.two.finish_with_room(&self.edges.t3, &left, QUICK, &p.steps(), None, p.deep_room);
+        #[cfg(not(target_arch = "wasm32"))]
+        let found = crate::neural::refine(&self.edges.t3, &self.two, &left, found, p.neural_width);
         if trace {
             let mut by: std::collections::BTreeMap<(usize, usize), usize> = std::collections::BTreeMap::new();
             for (k, sol) in found.iter().enumerate() {

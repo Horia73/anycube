@@ -6,7 +6,7 @@ use std::time::Instant;
 
 fn usage() -> ! {
     eprintln!(
-        "usage:\n  anycube app   open the interface: a cube to scramble, paint, show to a camera, turn and solve (anycube app --help)\n  anycube solve --size N <moves...> [search flags]   solve a scramble given as moves, for a cube of any size from 2 up\n  anycube solve --state <facelets> [search flags]   solve a cube given as 6*N*N facelets in URFDLB order; the size is read from their number\n  anycube facelets --size N <moves...>   print the facelets of a scrambled cube\n  anycube scrambles --size N [--count C] [--length L] [--seed S]   random-move scrambles, one per line\n  anycube verify --size N <file>   check solutions; each line is scramble<TAB>solution\n  anycube bench <scrambles.txt> [--out results.tsv] [--tpr tpr-results.tsv] [--limit N] [--parallel] [search flags]   4x4x4 scrambles\n  anycube widths --size 4|5 --state <facelets> --word <face-turns>   recover widths for a supplied projected word\n  anycube bench-widths <scrambles.txt> --size 4|5 --length L   measure width recovery with the projected word supplied\n  anycube bench-late <scrambles.txt> --size 4|5 [--span 1..10] [--seeds 1..8] [--slack N] [--out results.tsv]\n  anycube bench-lift <scrambles.txt> --size 4|5 [--holds 1..6] [--last-face|--shell4] [--out results.tsv]   try projected 3x3x3 words with narrow and wide turns\n  anycube known --walk K [--count N] [--seed S] [--base reduced|solved] [--out results.tsv] [search flags]   4x4x4 cubes K moves away from a reduced (or the solved) cube: what the solver finds against what is known to exist\n  anycube bench5 <scrambles.txt> [--out results.tsv] [--limit N] [--audit-c N] [search flags]   5x5x5 scrambles\n  anycube known5 --walk K [--moves all|h|g] [--count N] [--seed S] [--base reduced|solved|split] [search flags]   5x5x5 cubes K moves away from a reduced (or the solved) cube, the walk made of all moves, of those that keep the centres staged (h) or of those that keep the wing halves apart (g)\n  anycube bench6 <scrambles.txt> [--out results.tsv] [--limit N] [--mode fast|normal|full]   6x6x6 scrambles\n  anycube bench7 <scrambles.txt> [--out results.tsv] [--limit N] [--mode fast|normal]   7x7x7 scrambles\n  anycube benchn <scrambles.txt> --size N [--out results.tsv] [--limit N]   scrambles of size 8 and up\n  anycube row <scrambles.txt> --size N [--limit N] [--mode M]   any size from 2 up in one mode: a line of size, cubes, mean moves, mean and longest seconds per cube\n\n4x4x4 and 5x5x5 also accept --mode shorter to search alternative turn widths, or --late-turns to search across the final wide turn.\nsearch flags start with --mode fast|normal|full; see README.md for the rest"
+        "usage:\n  anycube app   open the interface: a cube to scramble, paint, show to a camera, turn and solve (anycube app --help)\n  anycube solve --size N <moves...> [search flags]   solve a scramble given as moves, for a cube of any size from 2 up\n  anycube solve --state <facelets> [search flags]   solve a cube given as 6*N*N facelets in URFDLB order; the size is read from their number\n  anycube facelets --size N <moves...>   print the facelets of a scrambled cube\n  anycube scrambles --size N [--count C] [--length L] [--seed S]   random-move scrambles, one per line\n  anycube verify --size N <file>   check solutions; each line is scramble<TAB>solution\n  anycube bench <scrambles.txt> [--out results.tsv] [--tpr tpr-results.tsv] [--limit N] [--parallel] [search flags]   4x4x4 scrambles\n  anycube widths --size 4|5 --state <facelets> --word <face-turns>   recover widths for a supplied projected word\n  anycube bench-widths <scrambles.txt> --size 4|5 --length L   measure width recovery with the projected word supplied\n  anycube bench-late <scrambles.txt> --size 4|5 [--span 1..10] [--seeds 1..8] [--slack N] [--out results.tsv]\n  anycube bench-lift <scrambles.txt> --size 4|5 [--holds 1..6] [--last-face|--shell4] [--out results.tsv]   try projected 3x3x3 words with narrow and wide turns\n  anycube known --walk K [--count N] [--seed S] [--base reduced|solved] [--out results.tsv] [search flags]   4x4x4 cubes K moves away from a reduced (or the solved) cube: what the solver finds against what is known to exist\n  anycube bench5 <scrambles.txt> [--out results.tsv] [--limit N] [--audit-c N] [search flags]   5x5x5 scrambles\n  anycube known5 --walk K [--moves all|h|g] [--count N] [--seed S] [--base reduced|solved|split] [search flags]   5x5x5 cubes K moves away from a reduced (or the solved) cube, the walk made of all moves, of those that keep the centres staged (h) or of those that keep the wing halves apart (g)\n  anycube bench6 <scrambles.txt> [--out results.tsv] [--limit N] [--mode fast|normal|full]   6x6x6 scrambles\n  anycube bench7 <scrambles.txt> [--out results.tsv] [--limit N] [--mode fast|normal]   7x7x7 scrambles\n  anycube benchn <scrambles.txt> --size N [--out results.tsv] [--limit N]   scrambles of size 8 and up\n  anycube row <scrambles.txt> --size N [--limit N] [--mode M]   any size from 2 up in one mode: a line of size, cubes, mean moves, mean and longest seconds per cube\n\n4x4x4 and 5x5x5 also accept --mode shorter to search alternative turn widths, or --late-turns to search across the final wide turn.\nFor local neural search on sizes 4 to 64 use --mode rapid or --mode deep with outer-v1.bin.\nsearch flags start with --mode fast|normal|full; see README.md for the rest"
     );
     std::process::exit(2)
 }
@@ -87,6 +87,18 @@ fn solve(args: &[String]) {
         (None, Some(len)) if len > 294 => (8..100).find(|n| 6 * n * n == len).unwrap_or(size),
         _ => size,
     };
+    if let Some(mode @ (anycube::api::Mode::Rapid | anycube::api::Mode::Deep)) =
+        opt(args, "--mode").and_then(anycube::api::Mode::parse)
+    {
+        let start = Instant::now();
+        let moves = move_text(args);
+        let input = state.map_or(anycube::api::Input::Moves(&moves), anycube::api::Input::Facelets);
+        let c = anycube::api::check(size, input, anycube::api::HARD_MAX_SIZE).unwrap_or_else(|e| fail(&e.message));
+        let answer = anycube::api::solve(&c, mode).unwrap_or_else(|e| fail(&e.message));
+        println!("{}", answer.solution);
+        eprintln!("{} moves, {} mode, {:.3} s including setup", answer.moves.len(), mode.name(), start.elapsed().as_secs_f64());
+        return;
+    }
     // Stickers can be anything; they are checked as the interface checks
     // them (a flipped edge, a twisted corner, two pieces exchanged) before a
     // solver sees them. Some solvers would otherwise solve the nearest real cube.
@@ -939,6 +951,7 @@ fn params5(args: &[String]) -> anycube::solver5::Params5 {
         e_keep: num("--e-keep", d.e_keep),
         pool: num("--pool", d.pool),
         depth: num("--depth", d.depth),
+        neural_width: 0,
         deeper: deeper(args, &d.deeper),
         deep_room: num("--deep-room", d.deep_room),
         time_ms: num("--time", d.time_ms as usize) as u64,

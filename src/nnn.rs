@@ -244,16 +244,21 @@ impl SolverN {
     /// Solves a cube of size 6 or more given as its facelets (faces U R F D
     /// L B, row by row; colours 0 to 5 in that order).
     pub fn solve(&self, g: &Geometry, facelets: &[u8]) -> Result<SolutionN, String> {
+        self.solve_with_neural(g, facelets, 0)
+    }
+
+    /// Keep the native row and wing search. Optionally compare alternative finishes.
+    pub fn solve_with_neural(&self, g: &Geometry, facelets: &[u8], width: usize) -> Result<SolutionN, String> {
         if !crate::rings::Ring::supports(g) {
-            return self.attempt(g, facelets, false);
+            return self.attempt(g, facelets, false, width);
         }
-        match self.attempt(g, facelets, true) {
+        match self.attempt(g, facelets, true, width) {
             Ok(sol) => Ok(sol),
             Err(e) => {
                 if std::env::var_os("CUBEN_TRACE").is_some() {
                     eprintln!("  {}; the long way instead", e);
                 }
-                self.attempt(g, facelets, false)
+                self.attempt(g, facelets, false, width)
             }
         }
     }
@@ -261,7 +266,7 @@ impl SolverN {
     /// `matched`: the centres are only made to agree with their neighbours
     /// towards the middle (`rings`), and the edge steps bring them home.
     /// Otherwise every centre is brought home first (`axes`).
-    fn attempt(&self, g: &Geometry, facelets: &[u8], matched: bool) -> Result<SolutionN, String> {
+    fn attempt(&self, g: &Geometry, facelets: &[u8], matched: bool, width: usize) -> Result<SolutionN, String> {
         let n = g.n;
         if n < 6 {
             return Err("sizes below 6 have solvers of their own".to_string());
@@ -446,7 +451,7 @@ impl SolverN {
                 eprintln!("  wings of layer {}: {} moves so far, {} candidates", k + 1, pool[0].moves.len(), pool.len());
             }
         }
-        let outer = Params5 { p_entry: 2, e_keep: 120, deeper: vec![(12, 30), (13, 4)], ..inner };
+        let outer = Params5 { neural_width: width, p_entry: 2, e_keep: 120, deeper: vec![(12, 30), (13, 4)], ..inner };
         let (i, sol) = self.six.outer.solve_any(&roots(&pool, 1), &outer)?;
         let mut w = pool.swap_remove(i);
         let tail = sol.lens[5];

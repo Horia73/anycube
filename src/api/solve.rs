@@ -19,6 +19,10 @@ pub enum Mode {
     Normal,
     /// Search alternative turn widths on a 4x4x4 or 5x5x5.
     Shorter,
+    /// Compare the native solutions with a shared neural beam on the reduced cubes.
+    Rapid,
+    /// Allow a wider neural search.
+    Deep,
 }
 
 impl Mode {
@@ -27,12 +31,26 @@ impl Mode {
             "fast" => Some(Mode::Fast),
             "normal" => Some(Mode::Normal),
             "shorter" => Some(Mode::Shorter),
+            "rapid" => Some(Mode::Rapid),
+            "deep" => Some(Mode::Deep),
             _ => None,
         }
     }
 
     pub fn supports(self, size: usize) -> bool {
-        self != Mode::Shorter || matches!(size, 4 | 5)
+        match self {
+            Mode::Shorter => matches!(size, 4 | 5),
+            Mode::Rapid | Mode::Deep => size >= 4 && !cfg!(target_arch = "wasm32"),
+            _ => true,
+        }
+    }
+
+    pub fn neural_width(self) -> usize {
+        match self {
+            Mode::Rapid => 256,
+            Mode::Deep => 2048,
+            _ => 0,
+        }
     }
 
     pub fn name(self) -> &'static str {
@@ -40,6 +58,8 @@ impl Mode {
             Mode::Fast => "fast",
             Mode::Normal => "normal",
             Mode::Shorter => "shorter",
+            Mode::Rapid => "rapid",
+            Mode::Deep => "deep",
         }
     }
 }
@@ -143,7 +163,8 @@ fn renamed(n: usize, f: &[u8]) -> Vec<u8> {
 /// were given before it is returned.
 pub fn solve(c: &Checked, mode: Mode) -> Result<Solved, ApiError> {
     if !mode.supports(c.size) {
-        return Err(ApiError::new("bad_mode", "shorter mode needs a 4x4x4 or 5x5x5"));
+        let msg = if mode == Mode::Shorter { "shorter mode needs a 4x4x4 or 5x5x5" } else { "neural search starts at 4x4x4" };
+        return Err(ApiError::new("bad_mode", msg));
     }
     let owned;
     let g = if c.size == 2 {
@@ -262,6 +283,10 @@ mod big {
     pub fn run(g: &Geometry, f: &[u8], mode: Mode) -> Result<Answer, ApiError> {
         // A solver that panics takes this request with it, not the process.
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<Answer, String> {
+            let width = mode.neural_width();
+            if width > 0 {
+                crate::neural::prepare(super::t3())?;
+            }
             if mode == Mode::Shorter {
                 use crate::lift::Search;
                 let answer = if g.n == 4 {
@@ -274,21 +299,24 @@ mod big {
             Ok(match g.n {
                 4 => {
                     let cube = Cube::from_facelets(&g.to_string(f))?;
-                    let p = if mode == Mode::Fast { Params::fast() } else { Params::default() };
+                    let mut p = if mode == Mode::Fast { Params::fast() } else { Params::default() };
+                    p.neural_width = width;
                     let sol = s4().solve(&cube, &p)?;
                     let l = sol.lens;
                     let parts = vec![("centres and edge parity", l[0] + l[1]), ("edge pairing", l[2]), ("3x3x3", l[3])];
                     (sol.moves.iter().map(|&m| m as usize).collect(), parts, false)
                 }
                 5 => {
-                    let p = if mode == Mode::Fast { Params5::fast() } else { Params5::normal() };
+                    let mut p = if mode == Mode::Fast { Params5::fast() } else { Params5::normal() };
+                    p.neural_width = width;
                     let sol = s5().solve(f, &p)?;
                     let l = sol.lens;
                     let parts = vec![("centres", l[0] + l[1]), ("edges", l[2] + l[3] + l[4]), ("3x3x3", l[5])];
                     (sol.moves.iter().map(|&m| m as usize).collect(), parts, false)
                 }
                 6 => {
-                    let p = if mode == Mode::Fast { Params6::fast() } else { Params6::normal() };
+                    let mut p = if mode == Mode::Fast { Params6::fast() } else { Params6::normal() };
+                    p.outer.neural_width = width;
                     let sol = s6().solve(f, &p)?;
                     let l = sol.lens;
                     let outer = sol.outer_lens;
@@ -303,7 +331,8 @@ mod big {
                     (sol.moves.iter().map(|&m| m as usize).collect(), parts, false)
                 }
                 7 => {
-                    let p = if mode == Mode::Fast { Params7::fast() } else { Params7::normal() };
+                    let mut p = if mode == Mode::Fast { Params7::fast() } else { Params7::normal() };
+                    p.outer.neural_width = width;
                     let sol = s7().solve(f, &p)?;
                     let l = sol.lens;
                     let parts = vec![
@@ -316,8 +345,7 @@ mod big {
                     (sol.moves.iter().map(|&m| m as usize).collect(), parts, false)
                 }
                 _ => {
-                    // One solver for every size from 8 up; it has no modes.
-                    let sol = sn().solve(g, f)?;
+                    let sol = sn().solve_with_neural(g, f, width)?;
                     let l = sol.lens;
                     (sol.moves, vec![("centres", l[0]), ("edges", l[1]), ("3x3x3", l[2])], false)
                 }
@@ -378,6 +406,12 @@ mod tests {
         assert!(!Mode::Shorter.supports(2) && !Mode::Shorter.supports(6));
         let cube = check(3, Input::Moves("R"), 3).unwrap();
         assert_eq!(solve(&cube, Mode::Shorter).unwrap_err().code, "bad_mode");
+        for mode in [Mode::Rapid, Mode::Deep] {
+            assert_eq!(Mode::parse(mode.name()), Some(mode));
+            assert!(!mode.supports(2) && !mode.supports(3));
+            assert!(mode.supports(4) && mode.supports(7) && mode.supports(50));
+        }
+        assert!(Mode::Rapid.neural_width() < Mode::Deep.neural_width());
         assert_eq!(Mode::parse("full"), None);
         assert_eq!(Mode::Fast.name(), "fast");
     }

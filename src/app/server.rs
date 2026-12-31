@@ -443,10 +443,14 @@ fn handle(shared: &Arc<Shared>, port: u16, mut request: Request) {
     match (&method, path.as_str()) {
         (Method::Get, "/api/config") => {
             let settings = read_settings(&shared.settings.lock().unwrap());
+            let mut modes = vec!["fast", "normal", "shorter"];
+            if crate::neural::installed() {
+                modes.extend(["rapid", "deep"]);
+            }
             respond_json(request, 200, json!({
                 "max_size": shared.max_size,
                 "browser_sizes": api::BROWSER_SIZES,
-                "modes": ["fast", "normal", "shorter"],
+                "modes": modes,
                 "queue": 0,
                 "time_cap_s": 0,
                 "max_scramble_moves": api::MAX_SCRAMBLE_MOVES,
@@ -527,7 +531,7 @@ fn handle(shared: &Arc<Shared>, port: u16, mut request: Request) {
             let job = parsed().and_then(|b| {
                 let (size, kind, input) = cube_of(&b)?;
                 let mode = b["mode"].as_str().unwrap_or("normal").to_string();
-                if !Mode::parse(&mode).is_some_and(|m| m.supports(size)) {
+                if !Mode::parse(&mode).is_some_and(|m| m.supports(size) && (m.neural_width() == 0 || crate::neural::installed())) {
                     return Err(error("bad_mode", "unsupported search mode for this size", false));
                 }
                 checked(size, kind, &input, shared.max_size)?;

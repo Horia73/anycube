@@ -29,6 +29,8 @@ pub struct Params {
     pub k3: usize,
     /// 3x3x3: the longest first phase of the two-phase search tried for every reduction ...
     pub first333: usize,
+    /// Optional beam across all reductions using the local outer-turn model.
+    pub neural_width: usize,
     /// ... and then, step by step, for the reductions with the shortest totals so far: a
     /// length of first phase and how many of them are searched to it.
     pub deeper333: Vec<(usize, usize)>,
@@ -71,6 +73,7 @@ impl Default for Params {
             n2: 10_000,
             k3: 10_000,
             first333: 11,
+            neural_width: 0,
             deeper333: vec![(12, 64), (13, 28)],
             deep_room: 17,
             n3: 2000,
@@ -510,6 +513,9 @@ impl Solver {
             if total < best.0 {
                 best = (total, k, sol.clone());
             }
+        }
+        if let Some((k, moves)) = crate::neural::improve(&self.t3, &self.two, &reduced, &two, p.neural_width) {
+            best = (items[k].len123 + moves.len(), k, moves);
         }
         // Pass 2: exact search. Scan every reduction for very short 3x3x3 solutions first
         // (cheap), then raise the limit one move at a time while the node budget lasts.

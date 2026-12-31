@@ -568,10 +568,16 @@ export async function mount(root, options = {}) {
     $("stage-size").textContent = name(n);
     const here = solver.inBrowser(n);
     // The 2x2x2 has one answer, the shortest; a cube too large to solve has none.
-    const shorter = (n === 4 || n === 5) && solver.config.modes.includes("shorter") && solvable(n);
-    if (state.mode === "shorter" && !shorter) state.mode = "normal";
+    const available = (mode) => {
+      if (mode === "fast" || mode === "normal") return true;
+      if (!solvable(n) || !solver.config.modes.includes(mode)) return false;
+      if (mode === "shorter") return n === 4 || n === 5;
+      return n >= 4 && solver.config.local && (mode === "rapid" || mode === "deep");
+    };
+    if (!available(state.mode)) state.mode = "normal";
+    $("mode-field").classList.toggle("hybrid", available("rapid"));
     for (const b of $("mode-field").children) {
-      b.hidden = b.dataset.mode === "shorter" && !shorter;
+      b.hidden = !available(b.dataset.mode);
       b.disabled = b.hidden || n === 2 || !solvable(n);
       b.setAttribute("aria-checked", String(b.dataset.mode === state.mode));
     }

@@ -1279,6 +1279,16 @@ span.busy i:nth-child(3) { background: var(--f); animation-delay: 0.45s; }
   color: var(--ink-3);
   cursor: pointer;
 }
+.modes.hybrid {
+  flex-wrap: wrap;
+  flex: 3;
+}
+.modes.hybrid button {
+  flex: 1;
+  padding-inline: 5px;
+  min-height: 32px;
+  font-size: 0.81rem;
+}
 .modes button[aria-checked="true"] {
   background: var(--panel);
   color: var(--ink);

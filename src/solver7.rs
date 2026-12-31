@@ -361,6 +361,8 @@ impl<'a> Chain<'a> {
             .collect();
         let s5 = &self.s.s5;
         let found = s5.two.finish(&s5.edges.t3, &left, crate::solver5::QUICK, &p.steps(), None);
+        #[cfg(not(target_arch = "wasm32"))]
+        let found = crate::neural::refine(&s5.edges.t3, &s5.two, &left, found, p.neural_width);
         let k = (0..reduced.len()).min_by_key(|&k| (left[k].0 + found[k].len(), k))?;
         let best = (left[k].0 + found[k].len(), &reduced[k], found[k].clone());
         let to_orig = &self.s.frames[best.1.frame].to_orig;
