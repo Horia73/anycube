@@ -4,6 +4,14 @@
 [Full FP32 ONNX models](portable/ONNX.md) ·
 [Portable solver measurements](../../bench/direct444-portable.md)
 
+The [matched synthetic 4×4 control](../../bench/direct444-synthetic.md)
+reaches 43.82 moves without native training trajectories. The
+[direct and staged 5×5 experiments](../../bench/direct555.md) include
+a [standalone six-model solver](FIVE.md), independent word checks and
+two 64-position comparisons. A separate [transfer study](../../bench/endpoint-transfer.md)
+measures candidate selection and earlier wing decisions up to size 20.
+See also the [research plan](../../bench/cube-research.md).
+
 The [5×5×5 transfer pilot](../../bench/hybrid555.md) combines the frozen
 4×4×4 finish network with exact distances to intermediate subgroups and
 compares it with equal-sized searches on the same reduction endpoints.
