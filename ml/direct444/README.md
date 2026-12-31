@@ -47,6 +47,10 @@ The [flexible search pilot](../../bench/direct444-flex.md) compares the
 current GPU search and two alternatives on 128 new uniform positions.
 The flexible search averaged 38.4375 OBTM both with and without a
 new 54M scorer. Each GPU solution includes a move-by-move centre check.
+The [branch comparison](../../bench/direct444-branches.md) selects whole
+paths before pairing. A GPU run starting from facelets alone averaged
+38.359375 in 7.864 s. The [count with one optional return](../../bench/direct444-return-bound.md)
+gives floors of 37.3128 and 36.9320 for the 15/28 and 16/29 cutoffs.
 The [Mac port plan](../../bench/direct444-mac-plan.md) measures the
 outer finish with known reductions and compares it with a complete
 unassisted Mac run. It includes a per-request quality and latency check.
