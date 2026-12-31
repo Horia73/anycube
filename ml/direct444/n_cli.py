@@ -40,17 +40,25 @@ def native_solution(exe, n, scramble):
 
 
 class Solver:
-    def __init__(self, n, folder, device, restarts=6):
+    def __init__(self, n, folder, device, restarts=6, variant=""):
         if not 5 <= n <= 100:
             raise ValueError("expected a size in 5..100")
+        if variant and n == 5:
+            raise ValueError("variants require six or more layers")
         self.g = Geometry(n)
         self.relay = load_solver(folder, device)
         if n > 5:
             front = (
-                Front(self.g, self.relay, folder / f"model{n}.npz", True, restarts)
+                Front(
+                    self.g, self.relay, folder / f"model{n}.npz", not variant, restarts
+                )
                 if n in (6, 7)
                 else Generic(self.g, self.relay, folder, restarts)
             )
+            if variant:
+                from n_relax import configure
+
+                configure(folder, self.g, variant, {"models": {}}, front)
             self.search = Orbits(self.g, self.relay, front)
 
     def solve(self, scramble, widths, first=False, native=None):
@@ -107,6 +115,11 @@ def main():
         default="cuda" if torch.cuda.is_available() else "cpu",
     )
     parser.add_argument("--widths", nargs="+", type=int)
+    parser.add_argument(
+        "--variant",
+        default="",
+        help="comma-separated experimental options, e.g. axes,joint on 6x6",
+    )
     parser.add_argument("--restarts", type=int, choices=range(11), default=6)
     parser.add_argument(
         "--first", action="store_true", help="stop at the first verified word"
@@ -124,7 +137,7 @@ def main():
         parser.error("beam widths must be positive")
     if args.device == "cpu":
         torch.set_num_threads(min(4, torch.get_num_threads()))
-    solver = Solver(args.size, args.folder, args.device, args.restarts)
+    solver = Solver(args.size, args.folder, args.device, args.restarts, args.variant)
     misses = 0
     for line in sys.stdin:
         result = solver.solve(line.strip(), widths, args.first, args.native)
