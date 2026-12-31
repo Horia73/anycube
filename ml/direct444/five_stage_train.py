@@ -69,7 +69,7 @@ def train(cube, key, args, archive):
     optimize(net, source, key, args, archive, 150)
 
 
-def optimize(net, source, key, args, archive, stickers):
+def optimize(net, source, key, args, archive, stickers, snapshot=None):
     start = time.monotonic()
     gen = torch.Generator(device="cuda").manual_seed(751925 + ord(key))
     b = args.batch
@@ -131,6 +131,8 @@ def optimize(net, source, key, args, archive, stickers):
                 ),
                 flush=True,
             )
+            if snapshot is not None and i + 1 < args.steps:
+                snapshot(net, i + 1)
     net.export(archive)
 
 

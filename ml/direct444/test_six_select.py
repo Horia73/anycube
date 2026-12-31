@@ -7,11 +7,13 @@ import torch
 from five import CENTRES, HOME, Five
 from five_bridge import Bridge
 from five_search import Index
-from five_stages import H, wing_sign
+from five_stages import WINGS5, H, wing_sign
 from n_geometry import Geometry
-from n_joint import Together
+from n_joint import Backwards, Together
 from n_model import ACTIONS
+from six_deep import Deep, Walk
 from six_forecast import Forecast
+from six_label_check import measure
 from six_rollouts import OuterTable, replay, staged
 from six_select import Agreement, partitions, select
 
@@ -102,6 +104,35 @@ class TestSelection(unittest.TestCase):
                 int(hint.alignment(torch.tensor(g.home[g.perm[m + 18]][None]))[0][0]),
                 24,
             )
+
+    def test_depth_two_correction(self):
+        size, first, all_old = measure(Backwards, 512)
+        self.assertGreater(first, 0)
+        self.assertEqual(first, all_old)
+        self.assertEqual(measure(Walk, size), (size, 0, 0))
+
+    @torch.inference_mode()
+    def test_permutation_parity_feature(self):
+        g = self.g
+        old = Together(g, "t", 32, 1).eval()
+        net = Deep(g, "t", 32, 1).eval()
+        # Swapping two edge pairs changes edge sign while keeping the
+        # appearance of every wing pairing and all centre colours.
+        bad = g.home.copy()
+        sites = g.project(2)[WINGS5]
+        bad[sites[[0, 1, 12, 13]]] = bad[sites[[1, 0, 13, 12]]]
+        x = torch.tensor(np.stack((g.home, bad)))
+        p = torch.zeros(2, dtype=torch.long)
+        before = old.features(x, p)
+        self.assertTrue(torch.equal(before[0], before[1]))
+        self.assertEqual(net.defect(x).tolist(), [False, True])
+        self.assertEqual(net.done(x, p).tolist(), [True, False])
+        after = net.features(x, p)
+        self.assertFalse(torch.equal(after[0], after[1]))
+        model: dict = {}
+        net.export(model)
+        clone = Deep.load(g, "t", model)
+        self.assertTrue(torch.equal(net(x, p)[1], clone(x, p)[1]))
 
     def test_checkpoint_roundtrip(self):
         torch.manual_seed(694)
