@@ -334,6 +334,9 @@ def collect(folder, exe, out, paired, partial=False):
         comparisons.extend(dict(panel="transfer", **d) for d in compare(first, partial))
         print("Independent second panel")
         comparisons.extend(dict(panel="repeat", **d) for d in compare(extra, partial))
+    # Keep optional 4x4 diagnostics inside the row, before the required panel.
+    for row in rows:
+        row["panel"] = row.pop("panel")
     table(out, rows)
     if comparisons:
         table(paired, comparisons)
