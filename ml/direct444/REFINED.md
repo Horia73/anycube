@@ -1,5 +1,9 @@
 # Solver neural și hibrid pentru cuburi cu cel puțin cinci straturi
 
+Pentru noile experimente pe 5×5 și 6×6, vezi [instrucțiunile](FLEX.md)
+și [rezultatele comparate pe aceleași poziții](../../bench/flex.md).
+Variantele experimentale rulează separat de acest CLI.
+
 Arhiva locală `Neural-Refined.zip` conține rețelele antrenate, geometria,
 codul de inferență și aceste instrucțiuni. Pentru a reproduce testele
 există separat `Cube-Refined-Research.zip`. Ambele sunt în
