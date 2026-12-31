@@ -376,6 +376,9 @@ impl Solver5 {
             )?;
             staged.extend(found.into_iter().map(|s| (root, s)));
         }
+        if p.stage_extra == 0 && p.neural_width > 0 {
+            staged.dedup_by(|a, b| a.0 == b.0 && a.1.moves.is_empty() && b.1.moves.is_empty());
+        }
         lap("centres", staged.len(), staged.iter().map(|s| s.1.moves.len()).min().unwrap_or(0));
         if let (Some(extra), 1) = (p.joint_extra, cubes.len()) {
             // In one step: only stagings no longer than the two-phase ones are of use.

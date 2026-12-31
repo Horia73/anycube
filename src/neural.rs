@@ -43,10 +43,10 @@ fn endings(t: &T3) -> &'static Endings {
 }
 
 /// Load the model and construct the short lookup once per worker.
-pub fn prepare(t: &T3, width: usize) -> Result<(), &'static str> {
+pub fn prepare(t: fn() -> &'static T3, width: usize) -> Result<(), &'static str> {
     model()?;
     if width > 512 {
-        endings(t);
+        endings(t());
     }
     Ok(())
 }
@@ -128,6 +128,24 @@ impl Beam<'_> {
             }
         }
         ranked.sort_by(|a, b| a.0.total_cmp(&b.0));
+        // Diagnostic control. Within each set, spend the same probe slots
+        // in prefix order, without using the learned scores.
+        if std::env::var("ANYCUBE_NEURAL_TRACE").as_deref() == Ok("prefix") {
+            for new in [false, true] {
+                let mut ids: Vec<_> = ranked
+                    .iter()
+                    .map(|&(_, i)| i)
+                    .filter(|&i| (i >= native) == new)
+                    .collect();
+                ids.sort_by_key(|&i| (self.roots[i].0, i));
+                let mut ids = ids.into_iter();
+                for (_, i) in &mut ranked {
+                    if (*i >= native) == new {
+                        *i = ids.next().unwrap();
+                    }
+                }
+            }
+        }
         let deep = self.width > 512;
         let mut count = 0;
         let mut probes = Vec::new();

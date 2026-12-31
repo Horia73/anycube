@@ -80,7 +80,7 @@ impl Stage6 {
             return vec![];
         }
         let root_cost = axis[0].0.moves.len();
-        let groups = 2;
+        let groups = (wide.width / 16).clamp(1, 4).min(axis.len());
         let found: Vec<_> = (0..groups)
             .into_par_iter()
             .flat_map_iter(|j| {
@@ -117,7 +117,7 @@ impl Stage6 {
             out.push((moves, self.g.held(&f, &turns.repeat(3))));
         }
         out.sort_by_key(|x| x.0.len());
-        out.truncate(128);
+        out.truncate(wide.width * 4);
         out
     }
 }

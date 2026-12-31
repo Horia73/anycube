@@ -1267,3 +1267,4 @@ impl Solver6 {
 }
 
 mod rapid;
+mod variants;

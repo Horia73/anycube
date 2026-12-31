@@ -19,7 +19,7 @@ pub enum Mode {
     Normal,
     /// Search alternative turn widths on a 4x4x4 or 5x5x5.
     Shorter,
-    /// Compare the native solutions with a shared neural beam on the reduced cubes.
+    /// Use a neural network to rank extra reductions for a native finish.
     Rapid,
     /// Allow a wider neural search.
     Deep,
@@ -285,7 +285,7 @@ mod big {
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<Answer, String> {
             let width = mode.neural_width();
             if width > 0 {
-                crate::neural::prepare(super::t3(), width)?;
+                crate::neural::prepare(super::t3, width)?;
             }
             if mode == Mode::Shorter {
                 use crate::lift::Search;
@@ -301,7 +301,26 @@ mod big {
                     let cube = Cube::from_facelets(&g.to_string(f))?;
                     let mut p = if mode == Mode::Fast { Params::fast() } else { Params::default() };
                     p.neural_width = width;
-                    let sol = s4().solve(&cube, &p)?;
+                    let mut sol = s4().solve(&cube, &p)?;
+                    // A second frame changes the order in which the joint
+                    // centre search exhausts its node budget.
+                    if width > 0 && sol.moves.len() >= 40 {
+                        let tries = if mode == Mode::Deep { 3 } else { 1 };
+                        let other = Params {
+                            n2: 4000, k3: 4000, joint_nodes: 18_000_000,
+                            deeper333: vec![(12, 42), (13, 10)], ..Params::default()
+                        };
+                        for turns in g.holds().iter().skip(1).take(tries) {
+                            let held = Cube::from_facelets(&g.to_string(&g.held(f, turns)))?;
+                            if let Ok(mut alt) = s4().solve(&held, &other) {
+                                if alt.moves.len() < sol.moves.len() {
+                                    let map = g.frame_moves(turns);
+                                    alt.moves.iter_mut().for_each(|m| *m = map[*m as usize] as u8);
+                                    sol = alt;
+                                }
+                            }
+                        }
+                    }
                     let l = sol.lens;
                     let parts = vec![("centres and edge parity", l[0] + l[1]), ("edge pairing", l[2]), ("3x3x3", l[3])];
                     (sol.moves.iter().map(|&m| m as usize).collect(), parts, false)
@@ -315,9 +334,23 @@ mod big {
                     (sol.moves.iter().map(|&m| m as usize).collect(), parts, false)
                 }
                 6 => {
-                    let mut p = if mode == Mode::Fast { Params6::fast() } else { Params6::normal() };
+                    let mut p = match mode {
+                        Mode::Fast => Params6::fast(),
+                        Mode::Rapid | Mode::Deep => Params6::rapid(),
+                        _ => Params6::normal(),
+                    };
                     p.outer.neural_width = width;
-                    let sol = s6().solve(f, &p)?;
+                    let sol = if width > 0 {
+                        if mode == Mode::Deep {
+                            p.joint *= 4;
+                            p.first *= 2;
+                            p.beam *= 2;
+                            p.finals *= 2;
+                        }
+                        s6().solve_rapid(f, &p)?
+                    } else {
+                        s6().solve(f, &p)?
+                    };
                     let l = sol.lens;
                     let outer = sol.outer_lens;
                     let parts = vec![

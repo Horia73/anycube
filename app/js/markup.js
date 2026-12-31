@@ -183,7 +183,7 @@ export const APP_HTML = `
       <div class="modes" id="mode-field" role="radiogroup" aria-label="Search">
         <button type="button" role="radio" aria-checked="false" data-mode="fast" title="A fraction of the time, about a move longer">Fast</button>
         <button type="button" role="radio" aria-checked="true" data-mode="normal" title="The solver's defaults">Normal</button>
-        <button type="button" role="radio" aria-checked="false" data-mode="rapid" title="Hybrid search with a small neural beam" hidden>Rapid</button>
+        <button type="button" role="radio" aria-checked="false" data-mode="rapid" title="Hybrid search with neural ranking of extra reductions" hidden>Rapid</button>
         <button type="button" role="radio" aria-checked="false" data-mode="deep" title="Hybrid search with a wider neural beam" hidden>Deep</button>
         <button type="button" role="radio" aria-checked="false" data-mode="shorter" title="Try other turn widths for a shorter solution" hidden>Shorter</button>
       </div>

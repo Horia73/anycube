@@ -286,21 +286,35 @@ impl Solver6 {
                 outer_lens: [0; 6],
             });
         }
-        let finals = self.rapid_reductions(facelets, p);
+        let mut finals = self.rapid_reductions(facelets, p);
+        // With a narrower, independent beam the centre and wing searches
+        // discard different branches. Share the next 5x5 search across both.
+        let small = Params6 {
+            first: 80000,
+            width: 32,
+            fan: 192,
+            tries: 128,
+            splits: 24,
+            beam: 14000,
+            joint: 30000,
+            finals: 64,
+            ..Params6::normal()
+        };
+        finals.extend(self.rapid_reductions(facelets, &small));
+        finals.sort_by_key(|r| r.0.len());
+        let mut seen = std::collections::HashSet::new();
+        finals.retain(|r| seen.insert(r.3.clone()));
+        finals.truncate(p.finals * 2);
         if finals.is_empty() {
-            return self.solve(
-                facelets,
-                &Params6 {
-                    outer: p.outer.clone(),
-                    ..Params6::normal()
-                },
-            );
+            return self.solve(facelets, &Params6::normal());
         }
         let outers = finals
             .iter()
             .map(|(moves, _, _, f)| (f.clone(), moves.len()))
             .collect::<Vec<_>>();
-        let (which, sol) = self.outer.solve_any(&outers, &p.outer)?;
+        let Ok((which, sol)) = self.outer.solve_any(&outers, &p.outer) else {
+            return self.solve(facelets, &Params6::normal());
+        };
         let (mut moves, lens, hold, _) = finals.into_iter().nth(which).unwrap();
         moves.extend(sol.moves.iter().map(|&m| self.holds[hold].1[m as usize]));
         if !self.s6.g.is_solved(&self.apply(facelets, &moves)) {
@@ -363,7 +377,7 @@ impl Solver6 {
                         .map(move |sp| (i, sp))
                 })
                 .collect();
-            if split.len() >= 32 || (spare >= 2 && !split.is_empty()) {
+            if split.len() >= p.width * 2 || (spare >= 2 && !split.is_empty()) {
                 break;
             }
         }
@@ -394,7 +408,7 @@ impl Solver6 {
         lap("suffixes", suffixes.entries.len(), 0);
         let meet = Meet { base, suffixes };
         let score = |n: &Node3| self.inner.score3(&self.solver4, n);
-        let found = beam_roots(&meet, &roots, score, p.joint, 64, 23, 0, &|_| true, 2);
+        let found = beam_roots(&meet, &roots, score, p.joint, p.finals, 23, 0, &|_| true, 2);
         lap(
             "beam",
             found.len(),
@@ -430,6 +444,31 @@ impl Solver6 {
         let mut seen = std::collections::HashSet::new();
         finals.retain(|x| seen.insert(x.3.clone()));
         finals.truncate(p.finals);
+        // The edit search works on all 216 stickers in one physical frame.
+        // Transform the extra exits back to the original frame only once.
+        let mut starts = Vec::new();
+        for (path, lens, hold, _) in &finals {
+            let (turns, map) = &self.holds[*hold];
+            let end = g.held(&self.apply(facelets, path), turns);
+            let held = path
+                .iter()
+                .map(|m| map.iter().position(|v| v == m).unwrap() as u8)
+                .collect();
+            starts.push((*hold, (held, *lens, end)));
+        }
+        super::variants::expand(g, &mut starts, p.finals);
+        for (hold, (path, lens, end)) in starts.into_iter().skip(finals.len()) {
+            let projected = self
+                .g5
+                .reframe(&g.sub_facelets(&end, &[0, 1, 2, 4, 5]), &[]);
+            if seen.insert(projected.clone()) {
+                let moves = path
+                    .iter()
+                    .map(|&m| self.holds[hold].1[m as usize])
+                    .collect();
+                finals.push((moves, lens, hold, projected));
+            }
+        }
         lap(
             "finals",
             finals.len(),
@@ -447,14 +486,21 @@ impl Params6 {
     /// centre beam widths. The joint beam ends at exact five-turn suffixes.
     pub fn rapid() -> Self {
         Self {
-            first: 80000,
-            width: 32,
+            first: 160000,
+            width: 64,
             fan: 192,
-            tries: 128,
+            tries: 384,
             splits: 24,
-            beam: 14000,
-            joint: 24000,
-            finals: 64,
+            beam: 24000,
+            joint: 110000,
+            finals: 96,
+            outer: crate::solver5::Params5 {
+                stage_extra: 0,
+                e_keep: 240,
+                pool: 96,
+                c_keep: 7200,
+                ..Self::normal().outer
+            },
             ..Self::normal()
         }
     }
