@@ -1,3 +1,4 @@
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -6,8 +7,9 @@ import numpy as np
 import torch
 from cube import ALLOWED, SOLVED, Cube
 from opening import Bank, Opening, Stream, objective
-from opening_bench import Guide, Observer
-from opening_data import facelets, key_orbits, packed, split
+from opening_bench import Guide, Observer, digest, existing, limits
+from opening_data import facelets, key_orbits, packed, paired_data, split, subsets
+from opening_report import combine_holds, prefixes
 from pair_model import PairNet
 from pair_quota import wing_parity
 from pair_search import Paths
@@ -172,3 +174,67 @@ class OpeningTests(unittest.TestCase):
             state, mode="late", cut=2, quota=0, width=1024, limit=3, opening=guide
         )
         self.assertIsNone(result)
+
+    def test_sizes_and_matched_quality(self):
+        c = self.cube
+        rows = list(zip(self.states, self.words))
+        a = packed(c, self.states, self.moves)
+        groups = subsets(a, (1, 2))
+        np.testing.assert_array_equal(groups[1], groups[2][::2])
+        with self.assertRaises(ValueError):
+            subsets(a, (4,))
+        idx, matched = paired_data(c, rows, rows, SOLVED[None], 2)
+        self.assertEqual(len(idx), 2)
+        np.testing.assert_array_equal(matched["shorter"], matched["longer"])
+        with self.assertRaises(ValueError):
+            paired_data(c, rows, rows[::-1], SOLVED[None], 2)
+        with self.assertRaises(ValueError):
+            paired_data(c, rows, rows, self.states, 2)
+
+    def test_hold_measurements(self):
+        rows: list[dict] = [{}]
+        arms = ["a", "b", "c", "d"]
+        for k, n in zip(arms, [43, None, 42, 45]):
+            rows[0].update(
+                {
+                    k: n,
+                    k + "_word": k,
+                    k + "_seconds": 0.5,
+                    k + "_timeout": int(n is None),
+                    k + "_depth": 10,
+                    k + "_gap": 8,
+                    k + "_late": 2,
+                    k + "_overflows": 0,
+                }
+            )
+        combine_holds(rows, arms)
+        self.assertEqual(rows[0]["restarts"], 42)
+        self.assertEqual(rows[0]["restarts_seconds"], 2.0)
+        self.assertEqual(rows[0]["restarts_timeout"], 1)
+        self.assertEqual(rows[0]["restarts_word"], "c")
+        self.assertEqual(limits("wide", 32768), (131072, 0))
+        self.assertEqual(limits("hold13", 32768), (32768, 13))
+
+    def test_probe_inputs_and_restart(self):
+        cube = self.cube
+        sample = self.states[0]
+        ref = [
+            {
+                "facelets": "".join("URFDLB"[i] for i in sample),
+                "single_word": self.words[0],
+            }
+        ]
+        trace = prefixes(cube, ref, depth=3)
+        self.assertEqual(trace.shape, (1, 3, 96))
+        np.testing.assert_array_equal(
+            trace[0, 0], cube.start(cube.apply("R'", sample))[0]
+        )
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "restart.jsonl"
+            r = {"case": 1, "id": digest(sample), "settings": {"width": 128}}
+            p.write_text(json.dumps(r) + "\n")
+            self.assertEqual(existing(p, self.states, r["settings"]), 1)
+            with self.assertRaises(ValueError):
+                existing(p, self.states, {"width": 16})
+            with self.assertRaises(ValueError):
+                existing(p, self.states[::-1], r["settings"])

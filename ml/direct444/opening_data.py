@@ -132,6 +132,35 @@ def split(cube, samples, blocked, valid, cap):
     return train, val
 
 
+def subsets(paths, sizes=(256, 1024)):
+    """Select nested samples by root, keeping the 24 holds of each together."""
+    if len(paths) % 24 or min(sizes) < 1 or max(sizes) > len(paths) // 24:
+        raise ValueError("need 24 holds and enough independent roots")
+    views = paths.reshape(24, -1, paths.shape[-1])
+    order = np.random.default_rng(864213).permutation(views.shape[1])
+    return {n: views[:, order[:n]].reshape(-1, paths.shape[-1]) for n in sizes}
+
+
+def paired_data(cube, first, second, blocked, count=128):
+    """Match the two native solvers on identical starting states."""
+    if (
+        not 0 < count <= len(first)
+        or len(first) != len(second)
+        or any(not np.array_equal(a, b) for (a, _), (b, _) in zip(first, second))
+    ):
+        raise ValueError("unmatched quality comparison")
+    ids = np.argsort([len(w.split()) for _, w in first], kind="stable")[:count]
+    x = np.stack([first[i][0] for i in ids])
+    keys = key_orbits(cube, x)
+    if len(set(keys)) != count or set(keys) & set(key_orbits(cube, blocked)):
+        raise ValueError("duplicate or held-out quality inputs")
+    result = {}
+    for name, data in (("shorter", first), ("longer", second)):
+        moves = [[cube.names.index(m) for m in data[i][1].split()] for i in ids]
+        result[name] = packed(cube, x, moves)
+    return ids, result
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--geometry", type=Path, default=Path("geometry.json"))
@@ -142,6 +171,13 @@ def main():
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--valid", type=int, default=128)
     parser.add_argument("--cap", type=int, default=42)
+    parser.add_argument(
+        "--study",
+        nargs=2,
+        type=Path,
+        metavar=("DEFAULT", "ALTERNATIVE"),
+        help="also build the nested and quality controls",
+    )
     args = parser.parse_args()
     cube = Cube(args.geometry)
     samples = [e for p in args.source for e in read(cube, p)]
@@ -154,6 +190,9 @@ def main():
         states = np.stack([x for x, _ in items])
         paths = packed(cube, states, words, 24 if name == "train" else 1)
         np.save(args.out / (name + ".npy"), paths)
+        if args.study and name == "train":
+            for n, subset in subsets(paths).items():
+                np.save(args.out / f"t{n}.npy", subset)
         with (args.out / (name + ".tsv")).open("w") as f:
             print("case", "facelets", "single", "single_word", sep="\t", file=f)
             for i, (x, s) in enumerate(items, 1):
@@ -172,6 +211,27 @@ def main():
             np.mean(list(map(len, words))),
             sorted(Counter(map(len, words)).items()),
         )
+
+    if args.study:
+        a, b = [list(read(cube, path)) for path in args.study]
+        reserved = np.vstack((blocked, np.stack([x for x, _ in val])))
+        ids, matched = paired_data(cube, a, b, reserved)
+        for label, bank in matched.items():
+            np.save(args.out / (label + ".npy"), bank)
+        with (args.out / "quality.tsv").open("w") as f:
+            print(
+                "case", "source_row", "facelets", "shorter", "longer", sep="\t", file=f
+            )
+            for j, i in enumerate(ids, 1):
+                print(
+                    j,
+                    i + 1,
+                    "".join("URFDLB"[v] for v in a[i][0]),
+                    a[i][1],
+                    b[i][1],
+                    sep="\t",
+                    file=f,
+                )
 
 
 if __name__ == "__main__":

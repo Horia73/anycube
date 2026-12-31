@@ -21,11 +21,25 @@ CONFIG = {
     "small": ("small.npz", 15, "late"),
     "medium": ("medium.npz", 15, "late"),
     "large": ("large.npz", 15, "late"),
+    "shorter": ("shorter.npz", 15, "late"),
+    "longer": ("longer.npz", 15, "late"),
     "full": ("full.npz", 15, "late"),
     "extended": ("full.npz", 25, "late"),
+    "repeat": ("full.npz", 25, "late"),
+    "wide": ("full.npz", 25, "late"),
+    "hold7": ("full.npz", 25, "late"),
+    "hold13": ("full.npz", 25, "late"),
+    "hold19": ("full.npz", 25, "late"),
     "free": ("full.npz", 15, "forward"),
     "direct": (None, 0, "forward"),
 }
+
+
+RESTARTS = {"hold7": 7, "hold13": 13, "hold19": 19}
+
+
+def limits(key, width):
+    return width * (4 if key == "wide" else 1), RESTARTS.get(key, 0)
 
 
 class Guide:
@@ -91,6 +105,11 @@ def settings(modes, width, limit, seconds, trace):
         "quota": 3,
         "extra": 1,
         "trace": trace,
+        **(
+            {"limits": {k: list(limits(k, width)) for k in modes}}
+            if "wide" in modes or set(modes) & RESTARTS.keys()
+            else {}
+        ),
     }
 
 
@@ -132,7 +151,7 @@ def load_guides(modes, device):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "--modes", nargs="+", choices=list(CONFIG), default=list(CONFIG)
+        "--modes", nargs="+", choices=list(CONFIG), default=["base", "full"]
     )
     parser.add_argument("--inputs", type=Path, default=Path("inputs.npy"))
     parser.add_argument("--out", type=Path, required=True)
@@ -154,6 +173,10 @@ def main():
         or args.seconds <= 0
     ):
         parser.error("invalid modes or search limits")
+    if "wide" in modes and args.width > 32768:
+        parser.error("wide uses four times the base width")
+    if args.trace and set(modes) & RESTARTS.keys():
+        parser.error("trace targets assume the original hold")
     cube = Cube(Path("geometry.json"))
     states = np.load(args.inputs, allow_pickle=False)
     if not len(states) or states.shape != (len(states), 96) or states.dtype != np.uint8:
@@ -216,7 +239,7 @@ def main():
                 search.solve(
                     state,
                     mode=CONFIG[k][2],
-                    width=args.width,
+                    width=limits(k, args.width)[0],
                     limit=args.limit,
                     opening=guides[k],
                 )
@@ -229,7 +252,8 @@ def main():
             word, stats = search.solve(
                 state,
                 mode=CONFIG[k][2],
-                width=args.width,
+                width=limits(k, args.width)[0],
+                hold=limits(k, args.width)[1],
                 limit=args.limit,
                 opening=guides[k],
                 deadline=start + args.seconds,

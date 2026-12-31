@@ -13,7 +13,7 @@ from cube import SOLVED, Cube
 from flex_report import compare, rust_rows
 
 
-def verified(cube, reference, results, model):
+def verified(cube, reference, results, model, *, rules=None):
     if not reference or len(reference) != len(results):
         raise ValueError("one result per reference position required")
     settings = results[0]["settings"]
@@ -46,11 +46,12 @@ def verified(cube, reference, results, model):
             item[k + "_word"] = word
         for mode in settings["modes"]:
             quota = None
-            if mode == "late":
+            rule = mode if rules is None else rules[mode]
+            if rule == "late":
                 quota = settings["quota"]
-            elif mode.startswith("q") and mode[1:].isdigit():
-                quota = int(mode[1:])
-            elif mode not in ("forward", "paired"):
+            elif rule.startswith("q") and rule[1:].isdigit():
+                quota = int(rule[1:])
+            elif rule not in ("forward", "paired"):
                 raise ValueError("unknown mode")
             rec = r[mode]
             t = rec["seconds"]
@@ -84,7 +85,7 @@ def verified(cube, reference, results, model):
                 raise ValueError("invalid length or bridge")
             # Verify the claimed meeting using the absolute physical
             # turns in the original frame, independent of the CUDA index.
-            n_back = rec["depth"] // 2 if mode == "paired" else 0
+            n_back = rec["depth"] // 2 if rule == "paired" else 0
             split = len(turns) - n_back
             y = cube.apply(word, a)
             for m in turns[split:][::-1]:
