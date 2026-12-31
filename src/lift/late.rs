@@ -223,11 +223,24 @@ impl Probe<'_> {
 impl Book {
     /// Alternative reductions of a solved 5x5x5 word, ending on a wide turn.
     /// The caller checks the seed and replays the chosen solution on its input.
-    pub fn alternative_reductions5(&self, seed: &[u8], span: usize, slack: usize) -> Result<Vec<(Vec<u8>, C3)>, String> {
-        if !self.turns.five || !(1..=10).contains(&span) || slack > 10 || seed.iter().any(|&m| m >= 36) {
+    pub fn alternative_reductions5(
+        &self,
+        seed: &[u8],
+        span: usize,
+        slack: usize,
+    ) -> Result<Vec<(Vec<u8>, C3)>, String> {
+        if !self.turns.five
+            || !(1..=10).contains(&span)
+            || slack > 10
+            || seed.iter().any(|&m| m >= 36)
+        {
             return Err("invalid 5x5x5 word or late-turn budget".into());
         }
-        Ok(self.arrivals(seed, span, slack).into_iter().map(|a| (a.path, a.cube)).collect())
+        Ok(self
+            .arrivals(seed, span, slack)
+            .into_iter()
+            .map(|a| (a.path, a.cube))
+            .collect())
     }
 
     fn arrivals(&self, seed: &[u8], span: usize, slack: usize) -> Vec<Arrival> {
