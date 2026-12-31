@@ -8,7 +8,7 @@ import torch
 from cube import ALLOWED, SOLVED, Cube
 from cuda444.g2geom import CT
 from pair_model import PairNet, PairWalks, Relative
-from pair_quota import Q, Quota, distances, wing_parity
+from pair_quota import Q, Quota, distances, inspect_word, wing_parity
 from pair_report import check_retries, summary, verified
 from pair_search import Paths, eligible
 from test_cube import GEOMETRY, rust_verify
@@ -65,6 +65,24 @@ class PairTests(unittest.TestCase):
             left = torch.tensor([int(Q[path[: i + 1]].sum())])
             valid = q.mask(torch.tensor(x[None]), p, left, False)
             self.assertTrue(valid[0, m // 3 * 3 + 2 - m % 3])
+
+    def test_quota_on_physical_words(self):
+        c = self.cube
+        for move in c.names:
+            x = c.apply(move)
+            inverse = (
+                move
+                if move.endswith("2")
+                else move.removesuffix("'")
+                if move.endswith("'")
+                else move + "'"
+            )
+            expected = int("w" in move and "2" not in move)
+            self.assertEqual(inspect_word(c, x, inverse, 0), (expected, expected))
+            self.assertEqual(inspect_word(c, x, inverse, 1), (0, 0))
+        self.assertEqual(inspect_word(c, SOLVED, "Uw Uw'", 0), (0, 2))
+        with self.assertRaises(ValueError):
+            inspect_word(c, c.apply("Uw"), "", 0)
 
     def test_relative_pair(self):
         c = self.cube

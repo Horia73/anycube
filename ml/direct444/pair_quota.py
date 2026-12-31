@@ -1,13 +1,16 @@
 """Necessary conditions for finishing with a bounded number of wide quarter turns."""
 
+import argparse
+import csv
 from collections import Counter, deque
 from functools import lru_cache
 from itertools import combinations, permutations, product
 from math import factorial, prod
+from pathlib import Path
 
 import numpy as np
 import torch
-from cube import SOLVED
+from cube import SOLVED, Cube
 from cuda444.g2geom import CT
 from finish import WINGS
 
@@ -93,3 +96,65 @@ class Quota:
             else needs + self.cost <= remaining[:, None]
         )
         return ok.index_select(1, self.group)
+
+
+def inspect_word(cube, state, word, cut):
+    """Compare the bound after the prefix with the actual physical suffix."""
+    if cut < 0:
+        raise ValueError("negative cut")
+    moves = word.split()
+    x = cube.apply(" ".join(moves[:cut]), state)
+    counts = [np.bincount(row, minlength=3) for row in (x[CT] % 3).reshape(3, 8)]
+    bound = int(distances()[0][code(counts), wing_parity(x)])
+    suffix = [cube.names.index(t) for t in moves[cut:]]
+    spent = sum(m >= 18 and m % 3 != 1 for m in suffix)
+    if spent < bound or (spent - bound) % 2:
+        raise ValueError("number of late turns contradicts the relaxation")
+    return bound, spent
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--geometry", type=Path, default=Path("geometry.json"))
+    parser.add_argument("--rows", type=Path, required=True, help="verified TSV")
+    parser.add_argument("--modes", nargs="+", default=["single", "forward", "late"])
+    parser.add_argument("--cut", type=int, default=18)
+    args = parser.parse_args()
+    with args.rows.open() as f:
+        rows = list(csv.DictReader(f, delimiter="\t"))
+    cube = Cube(args.geometry)
+    print(
+        "mode",
+        "cut",
+        "solved",
+        "pass2",
+        "pass3",
+        "pass4",
+        "max_spent",
+        "tight",
+        sep="\t",
+    )
+    for mode in args.modes:
+        pairs = []
+        for row in rows:
+            if row[mode] == "":
+                continue
+            word = row[mode + "_word"]
+            if int(row[mode]) != len(word.split()):
+                raise ValueError("wrong solution length")
+            state = np.array(["URFDLB".index(v) for v in row["facelets"]], np.uint8)
+            cube.verify(state, word)
+            pairs.append(inspect_word(cube, state, word, args.cut))
+        print(
+            mode,
+            args.cut,
+            len(pairs),
+            *(sum(b <= k for b, _ in pairs) for k in (2, 3, 4)),
+            max((n for _, n in pairs), default=""),
+            sum(b == n for b, n in pairs),
+            sep="\t",
+        )
+
+
+if __name__ == "__main__":
+    main()
