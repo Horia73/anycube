@@ -110,6 +110,7 @@ pub fn is_staged(g: &Geometry, f: &[u8]) -> bool {
 }
 
 mod recut;
+mod splice;
 
 impl SolverN {
     /// The staging of a whole cube as given (`stage_centres`): an odd cube
@@ -138,6 +139,22 @@ impl SolverN {
         own: bool,
         p: &Staging,
         variants: usize,
+        observe: impl FnMut(usize, &Step, &mut [Cand]),
+    ) -> Result<Vec<Vec<usize>>, String> {
+        self.stage_expanded(g, f, own, p, |pool, step, pass, floor| {
+            if variants > 0 {
+                recut::extend(g, pool, step, pass, floor, variants);
+            }
+        }, observe)
+    }
+
+    fn stage_expanded(
+        &self,
+        g: &Geometry,
+        f: &[u8],
+        own: bool,
+        p: &Staging,
+        mut expand: impl FnMut(&mut Vec<Cand>, &Step, usize, usize),
         mut observe: impl FnMut(usize, &Step, &mut [Cand]),
     ) -> Result<Vec<Vec<usize>>, String> {
         let n = g.n;
@@ -185,8 +202,8 @@ impl SolverN {
             let floor = cands.iter().map(|c| c.moves.len()).max().unwrap_or(0);
             for (number, step) in steps.iter().enumerate() {
                 let count = cands.len();
-                if number != 0 && variants > 0 {
-                    recut::extend(g, &mut cands, step, pass, floor, variants);
+                if number != 0 {
+                    expand(&mut cands, step, pass, floor);
                 }
                 cands = self.advance(g, cands, step, pass, p, count * p.fan)?;
                 if let Some(next) = steps.get(number + 1) {
