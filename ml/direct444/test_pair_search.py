@@ -1,0 +1,136 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+import numpy as np
+import torch
+from cube import ALLOWED, SOLVED, Cube
+from cuda444.g2geom import CT
+from pair_model import PairNet, PairWalks, Relative
+from pair_quota import Q, Quota, distances, wing_parity
+from pair_search import Paths, eligible
+from test_cube import GEOMETRY, rust_verify
+
+
+class ExactOne:
+    radius = 1
+
+    def __init__(self, cube):
+        self.moves = torch.tensor(
+            np.vstack((np.arange(96), cube.perm)), dtype=torch.long
+        )
+        self.ct = torch.tensor(CT)
+
+    def __call__(self, z, y, budget):
+        goals = torch.tensor(SOLVED).expand(len(z), -1).clone()
+        goals[:, self.ct] = y[:, self.ct]
+        p = self.moves if budget else self.moves[:1]
+        rows, k = torch.where((z[:, p] == goals[:, None]).all(2))
+        return [(int(i), [int(j) - 1] if j else []) for i, j in zip(rows, k)]
+
+
+class PairTests(unittest.TestCase):
+    def setUp(self):
+        torch.set_num_threads(1)
+        self.cube = Cube(GEOMETRY)
+
+    def test_quota_geometry(self):
+        c = self.cube
+        self.assertEqual(sum(distances()[1].values()), 18931023540)
+        rng = np.random.default_rng(4332)
+        x = SOLVED.copy()
+        inputs = [x]
+        for m in rng.integers(27, size=150):
+            x = x[c.perm[m]]
+            inputs.append(x)
+        batch = np.stack(inputs)
+        parity = torch.tensor([wing_parity(r) for r in batch])
+        q = Quota(c, "cpu")
+        pred = q.needs(torch.tensor(batch), parity)[:, q.group]
+        for m in range(27):
+            child = batch[:, c.perm[m]]
+            after = torch.tensor([wing_parity(r) for r in child])
+            torch.testing.assert_close(parity ^ int(Q[m]), after)
+            torch.testing.assert_close(
+                q.needs(torch.tensor(child), after)[:, 0], pred[:, m]
+            )
+        # Every inverse walk must survive with the precise remaining quota.
+        path = rng.integers(27, size=60)
+        x = SOLVED
+        for i, m in enumerate(path):
+            x = x[c.perm[m]]
+            p = torch.tensor([wing_parity(x)])
+            left = torch.tensor([int(Q[path[: i + 1]].sum())])
+            valid = q.mask(torch.tensor(x[None]), p, left, False)
+            self.assertTrue(valid[0, m // 3 * 3 + 2 - m % 3])
+
+    def test_relative_pair(self):
+        c = self.cube
+        r = Relative(c, "cpu")
+        rng = np.random.default_rng(792)
+        x = SOLVED
+        for _ in range(10):
+            for m in rng.integers(27, size=15):
+                x = x[c.perm[m]]
+            y = x
+            seq = rng.integers(27, size=9)
+            for m in seq:
+                y = y[c.perm[m]]
+            z = r.repaint(torch.tensor(x[None]), torch.tensor(y[None]))[0].numpy()
+            for m in seq:
+                z = z[c.perm[m]]
+            np.testing.assert_array_equal(z[r.sites.numpy()], SOLVED[r.sites.numpy()])
+            np.testing.assert_array_equal(z[CT], y[CT])
+        exact = ExactOne(c)
+        b = torch.tensor(SOLVED[None])
+        bad = b.clone()
+        bad[:, [5, 21]] = bad[:, [21, 5]]
+        self.assertEqual(exact(b, bad, 0), [])
+
+    def test_walks_and_export(self):
+        c = self.cube
+        data = PairWalks(c, "cpu")
+        x, y, d, m = data.batch(64, 36, 444)
+        prev = Relative(c, "cpu").repaint(y, y)
+        for i in range(36):
+            sl = slice(64 * i, 64 * (i + 1))
+            self.assertTrue((d[sl] == i + 1).all())
+            self.assertTrue(torch.equal(x[sl].gather(1, data.perm[m[sl]]), prev))
+            prev = x[sl]
+        moves = m.numpy().reshape(36, 64)
+        self.assertTrue(ALLOWED[moves[1:], moves[:-1]].all())
+        self.assertTrue((Q[moves[:16, ::4]].sum(0) <= 3).all())
+        model = PairNet(c, 32, 1).eval()
+        with tempfile.TemporaryDirectory() as tmp, torch.inference_mode():
+            path = Path(tmp) / "test.npz"
+            model.export(path)
+            other = PairNet.load(c, path, "cpu")
+            torch.testing.assert_close(model(x[:64], y), other(x[:64], y))
+
+    def test_moving_endpoints_and_late_cut(self):
+        c = self.cube
+        paths = Paths(c, PairNet(c, 32, 1), ExactOne(c), "cpu")
+        rows = []
+        # Width covers every two-turn branch in both orders.
+        for mode in ("paired", "late", "forward"):
+            for hold in (0, 7, 9):
+                for scramble in ("", "U", "R Fw", "Rw B Uw'"):
+                    x = c.apply(scramble)
+                    word, stats = paths.solve(
+                        x, mode=mode, width=1024, limit=3, cut=1, quota=1, hold=hold
+                    )
+                    assert word is not None
+                    c.verify(x, word)
+                    if len(scramble.split()) == 3:
+                        self.assertEqual(stats["depth"], 2)
+                    if mode == "late":
+                        self.assertLessEqual(stats["late"], 1)
+                    if scramble:
+                        rows.append((scramble, word))
+        rust_verify(rows)
+        word, _ = paths.solve(
+            c.apply("Fw"), mode="late", width=1024, limit=1, cut=0, quota=0
+        )
+        self.assertIsNone(word)
+        self.assertTrue(eligible([18, 0, 20], 1, 1))
+        self.assertFalse(eligible([18, 0, 20], 0, 1))
