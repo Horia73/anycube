@@ -1,0 +1,387 @@
+"""Choose stage exits by estimated cost of a complete verified continuation."""
+
+import argparse
+import hashlib
+import json
+import time
+from pathlib import Path
+
+import numpy as np
+import torch
+from five_bench import digest
+from five_flex import Search, make_search
+from five_solve import load_solver
+from five_stages import IDS, WINGS5
+from n_front import Front
+from n_geometry import Geometry
+from n_relax import configure
+from n_solve import Orbits, validate
+from six_forecast import STAGES, Forecast, Inputs
+
+MODES = {
+    5: ("base", "pool", "look", "overlap"),
+    6: ("factor", "plain", "pool", "look", "overlap", "align"),
+}
+
+
+def partitions(g):
+    sites = g.project(1)[WINGS5]
+    lookup = {tuple(v): i for i, v in enumerate(sites)}
+    halves = np.unique(
+        np.sort([[lookup[tuple(v)] for v in loc[sites[:12]]] for loc in g.frames]),
+        axis=0,
+    )
+    # Opposite halves have identical mismatch counts.
+    keep = halves[halves[:, 0] == 0]
+    if len(keep) != 3 or {tuple(a) for a in halves} != {
+        tuple(r) for a in keep for r in (a, np.setdiff1d(np.arange(24), a))
+    }:
+        raise ValueError("unexpected wing split under rotations")
+    return keep
+
+
+class Agreement:
+    """Guide the deep reduction by both wing orbits without weakening its goal."""
+
+    def __init__(self, model, g, device):
+        self.model = model
+        self.ids = torch.tensor(IDS, device=device)
+        self.read = torch.tensor(
+            np.concatenate([g.project(i)[WINGS5] for i in [1, 2]]).T.ravel(),
+            device=device,
+        )
+        self.halves = torch.tensor(
+            np.stack([np.isin(np.arange(24), a) for a in partitions(g)]), device=device
+        )
+
+    def alignment(self, x):
+        a, b = x.index_select(1, self.read).chunk(2, 1)
+        outer, inner = self.ids[(6 * a + b).long()].long().chunk(2, 1)
+        # Match the positions of identical directed wings on the two orbits.
+        positions = torch.empty_like(inner)
+        positions.scatter_(1, inner, torch.arange(24, device=x.device).expand_as(inner))
+        partner = positions.gather(1, outer)
+        same = (outer == inner).sum(1)
+        # On an exact T endpoint this is the best wing split mismatch count
+        # out of all spatial frames, one mismatch per displaced directed wing.
+        scores = (self.halves[:, partner] != self.halves[:, None, :]).sum(2)
+        return same, scores.min(0).values
+
+    def __call__(self, x, parity):
+        value, logits = self.model(x, parity)
+        same, errors = self.alignment(x)
+        gate = torch.sigmoid((11.0 - value) * 0.45)
+        return value + gate * (0.14 * (errors - 9) - 0.25 * (same - 1)), logits
+
+    def done(self, x, parity):
+        return self.model.done(x, parity)
+
+
+class Pool(Front):
+    expand = False
+
+    def transition(
+        self, source, key, width, keep, extra, cap, stats, price=0.55, handoff=0.0
+    ):
+        if key == "t" and self.expand:
+            keep = min(65535, 16 * keep)
+        return super().transition(
+            source, key, width, keep, extra, cap, stats, price, handoff
+        )
+
+
+def select(cost, estimate, keep):
+    """Keep 25 percent by true prefix cost. All returned rows stay cost-sorted."""
+    if len(cost) <= keep:
+        return cost.argsort(stable=True)
+    shortest = cost.argsort(stable=True)[: max(1, keep // 4)]
+    rank = estimate.float() + cost
+    rank[shortest] = -torch.inf
+    chosen = rank.topk(keep, largest=False).indices
+    return chosen[cost[chosen].argsort(stable=True)]
+
+
+class Rerank(Search):
+    def __init__(self, folder, base, mode):
+        super().__init__(base, base.models, base.route)
+        self.mode = mode
+        self.rechoose = mode in ("look", "overlap")
+        self.expand = self.rechoose or mode == "pool"
+        self.inputs = Inputs(self)
+        self.nets = {}
+        if self.rechoose:
+            with np.load(folder / "forecast.npz", allow_pickle=False) as archive:
+                self.nets = {
+                    k: Forecast.load(archive, k, self.idx.device) for k in STAGES
+                }
+
+    def choose(self, source, next_key, keep, stats):
+        x, _, _, cost = source
+        n = len(cost)
+        if n > keep and self.rechoose:
+            value = torch.cat(
+                [self.nets[next_key](self.inputs(part)) for part in x.split(32768)]
+            )
+            stats["evals"] += 4 * n
+            use = select(cost, value, keep)
+            stats.setdefault("admit", {})[next_key] = [
+                n,
+                len(use),
+                round(float((cost + value)[:keep].mean()), 4),
+                round(float((cost + value)[use].mean()), 4),
+                int((use >= keep).sum()),
+            ]
+        else:
+            use = cost.argsort(stable=True)[:keep]
+        return tuple(v[use] for v in source)
+
+    def transition(
+        self, source, key, width, keep, extra, cap, stats, price=0.55, handoff=0.0
+    ):
+        after = {"s": "p", "d": "p", "p": "e", "e": "z"}.get(key)
+        count = keep if not self.expand or not after else min(keep * 8, 65535)
+        result = super().transition(
+            source, key, width, count, extra, cap, stats, price, handoff
+        )
+        if result is None or not after or not self.expand:
+            return result
+        return self.choose(result, after, keep, stats)
+
+
+class PairHint:
+    """During D on five layers reward work already done on the next four edges."""
+
+    def __init__(self, model):
+        self.model = model
+
+    def __call__(self, x, parity):
+        value, logits = self.model(x, parity)
+        good = self.model.eye_index(self.model.codes(x)).view(-1, 2, 12)[:, :, 8:]
+        gate = torch.sigmoid((7.5 - value) * 0.8)
+        return value - 0.32 * gate * good.sum((1, 2)), logits
+
+    def done(self, x, parity):
+        return self.model.done(x, parity)
+
+
+class FinalSix(Orbits):
+    def reduce(self, batch, k, width, keep, stats, cap=40):
+        if k != 1 or self.g.n != 6:
+            raise ValueError("use only after the six-layer reduction")
+        full, prior, cost = batch
+        r = self.relay
+        dev = self.device
+        x = full.index_select(1, self.projections[1])
+        if not bool(
+            (x[:, 12::25] == self.middle).all()
+            and (x[:, self.ct] % 3 == self.axes).all()
+        ):
+            raise ValueError("T did not finish")
+        count = len(x)
+        if r.rechoose:
+            ids = torch.arange(count, device=dev).repeat_interleave(len(r.frames))
+            frames = r.frames[torch.arange(len(ids), device=dev) % len(r.frames)]
+            # 65,535 origins may have six gauges each. Keep indices in int64.
+            loc = r.stickers.argsort(1)
+            ratings = []
+            for rows, f in zip(ids.split(32768), frames.split(32768), strict=True):
+                y = r.colors[f].gather(1, x[rows].gather(1, loc[f]).long())
+                ratings.append(r.nets["s"](r.inputs(y)))
+            values = torch.cat(ratings)
+            stats["evals"] += 4 * len(ids)
+            chosen = select(cost[ids], values, keep)
+            stats["candidates"] = [
+                count,
+                len(ids),
+                len(chosen),
+                int((ids[chosen] >= keep).sum()),
+                len(ids[chosen].unique()),
+            ]
+            ids, frames = ids[chosen], frames[chosen]
+        else:
+            ids = torch.arange(min(keep, count), device=dev)
+            frames = r.frames[ids % len(r.frames)]
+        base = cost[0]
+        offset = cost[ids] - base
+        paths = torch.full(
+            (len(ids), cap * 3 + int(offset.max()) + 3),
+            36,
+            dtype=torch.uint8,
+            device=dev,
+        )
+        paths[:, -3] = (ids // 256).byte()
+        paths[:, -2] = ids.byte()
+        paths[:, -1] = frames.byte()
+        y, paths = r.reframe(x[ids], paths, frames)
+        source = (y, torch.zeros_like(ids), paths, offset)
+        local = {"evals": 0}
+        stats["orbits"]["1"] = local
+        for key in "spe":
+            source = r.transition(source, key, width, keep, 5, cap, local, 0.9)
+            if source is None:
+                stats["failed"] = "1" + key
+                stats["evals"] += local["evals"]
+                return
+        stats["evals"] += local["evals"]
+        y, _, paths, offset = source
+        ids = 256 * paths[:, -3].long() + paths[:, -2].long()
+        y, paths = r.reframe(
+            y, paths[:, : int(offset.max())], paths[:, -1].long(), undo=True
+        )
+        origin = torch.arange(len(y), device=dev)[:, None]
+        hit = r.idx.solve(
+            r.final,
+            y,
+            width,
+            42,
+            "plain",
+            initial=(y, origin, offset + base),
+            price=0.9,
+            refine=True,
+        )
+        stats["evals"] += hit["evals"]
+        if hit["word"] is None:
+            stats["failed"] = "final"
+            return
+        row = hit["origin"]
+        end = r.idx.cube.moves(hit["word"])
+        start = [m for m in prior[ids[row]].tolist() if m != self.pad]
+        seq = start + [m for m in paths[row].tolist() if m != 36] + end
+        if len(seq) != hit["moves"]:
+            raise ValueError("prefix cost mismatch")
+        stats.update(
+            word=self.g.word(seq), moves=len(seq), tail=len(end), prefix=len(start)
+        )
+
+
+def build(folder, g, common, mode):
+    if g.n == 5:
+        model = make_search(folder, common, "joint")
+        if mode == "base":
+            return model
+        model.models["s"] = make_search(folder, common, "split").models["s"]
+        r = Rerank(folder, model, mode)
+        if mode == "overlap":
+            r.models["d"] = PairHint(r.models["d"])
+        return r
+    front = Pool(g, common, folder / "model6.npz", restarts=4)
+    configure(folder, g, "axes,joint,factor", {"models": {}}, front)
+    if mode == "factor":
+        return Orbits(g, common, front)
+    if mode in ("align", "overlap"):
+        front.models["t"] = Agreement(front.models["t"], g, front.idx.device)
+    r = Rerank(folder, make_search(folder, common, "split"), mode)
+    front.expand = r.expand
+    return FinalSix(g, r, front)
+
+
+def configuration(folder, n, path, mode, width, keep, device):
+    if mode not in MODES[n] or not 1 <= keep <= min(width, 65535):
+        raise ValueError("bad mode or search size")
+    names = ["geometry.json", "stages.npz", "outer.npz"]
+    if n == 6:
+        names += ["model6.npz", "joint6.npz"]
+    else:
+        names += ["bridge-d.npz"]
+    if mode not in ("factor", "base"):
+        names.append("bridge-s.npz")
+    if mode in ("look", "overlap"):
+        names.append("forecast.npz")
+    return {
+        "size": n,
+        "mode": mode,
+        "models": {k: digest(folder / k) for k in names},
+        "sha": digest(path),
+        "width": width,
+        "keep": keep,
+        "device": device,
+    }
+
+
+def run(args):
+    folder = args.folder
+    if args.device == "cpu":
+        torch.set_num_threads(3)
+    g = Geometry(args.size)
+    xs = np.load(args.inputs, allow_pickle=False)[: args.count]
+    if (
+        xs.dtype != np.uint8
+        or xs.shape != (len(xs), len(g.home))
+        or not np.all(np.sort(xs, axis=1) == g.home)
+    ):
+        raise ValueError("invalid input")
+    if len(set(args.modes)) != len(args.modes):
+        raise ValueError("duplicate mode")
+    cfg = [
+        configuration(
+            folder, args.size, args.inputs, k, args.width, args.keep, args.device
+        )
+        for k in args.modes
+    ]
+    base = load_solver(folder, args.device)
+    engines = [build(folder, g, base, k) for k in args.modes]
+    old = args.out.read_text().splitlines() if args.out.exists() else []
+    at = 0
+    for i, x in enumerate(xs):
+        for j0 in range(len(engines)):
+            j = (j0 + i) % len(engines)
+            if at < len(old):
+                validate(json.loads(old[at]), cfg[j], g, i, x)
+            else:
+                if args.device == "cuda":
+                    torch.cuda.synchronize()
+                start = time.monotonic()
+                if g.n == 5:
+                    r = engines[j].solve(
+                        x,
+                        width=args.width,
+                        keep=args.keep,
+                        extra=5,
+                        labels=4,
+                        frames=True,
+                        shared=True,
+                        price=0.9,
+                        refine=True,
+                    )
+                else:
+                    r = engines[j].solve(x, args.width, args.keep)
+                if args.device == "cuda":
+                    torch.cuda.synchronize()
+                r.update(
+                    seconds=time.monotonic() - start,
+                    config=cfg[j],
+                    case=i,
+                    id=hashlib.sha256(x.tobytes()).hexdigest(),
+                )
+                if r["word"] is None:
+                    r.setdefault("failed", "z")
+                validate(r, cfg[j], g, i, x)
+                with args.out.open("a") as out:
+                    print(json.dumps(r, allow_nan=False), file=out)
+                print(
+                    i,
+                    args.modes[j],
+                    r["moves"],
+                    r.get("failed"),
+                    round(r["seconds"], 3),
+                    r["evals"],
+                    r.get("candidates"),
+                    flush=True,
+                )
+            at += 1
+    if len(old) > at:
+        raise ValueError("extra rows")
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--folder", type=Path, default=Path("."))
+    ap.add_argument("--inputs", type=Path, required=True)
+    ap.add_argument("--out", type=Path, default=Path("answers.jsonl"))
+    ap.add_argument("--size", type=int, choices=(5, 6), required=True)
+    ap.add_argument("--width", type=int, default=131072)
+    ap.add_argument("--keep", type=int, default=4096)
+    ap.add_argument("--count", type=int)
+    ap.add_argument("--device", choices=("cpu", "cuda"), default="cuda")
+    ap.add_argument("--modes", nargs="+", required=True)
+    run(ap.parse_args())
