@@ -72,3 +72,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reject_unreduced_inputs_and_measure_solved_in_all_frames() {
+        let (_, c) = parse(&Cube::solved().to_facelets()).unwrap();
+        assert!(parse(&Cube::from_moves(&[18]).to_facelets()).is_err());
+        let t = T3::new();
+        let engine = Two3::load(&t);
+        for row in engine.domino_probes(&t, &c) {
+            assert_eq!(row[0][..4], [0; 4]);
+            assert_eq!(row[1..], [[255; 6]; 7]);
+        }
+    }
+}
