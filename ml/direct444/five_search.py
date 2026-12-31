@@ -88,7 +88,17 @@ class Index:
         return axes, wrong, split
 
     @torch.inference_mode()
-    def solve(self, model, root, width, limit, style="blend", initial=None, price=0.7):
+    def solve(
+        self,
+        model,
+        root,
+        width,
+        limit,
+        style="blend",
+        initial=None,
+        price=0.7,
+        refine=False,
+    ):
         if (
             width < 1
             or limit < self.radius
@@ -110,12 +120,26 @@ class Index:
         best = torch.full((5,), 151, device=dev)
         stats: dict = {"evals": 0, "word": None, "moves": None}
         for depth in range(limit - self.radius + 1):
-            stats["depth"] = depth
+            if stats["moves"] is None:
+                stats["depth"] = depth
             hit = self.lookup(root, hashes, paths, costs)
             if hit is not None:
                 word, gap = hit
-                stats.update(word=word, gap=gap, moves=len(word.split()))
-                break
+                if stats["moves"] is None or len(word.split()) < stats["moves"]:
+                    stats.update(
+                        word=word, gap=gap, moves=len(word.split()), depth=depth
+                    )
+                if not refine or costs is None:
+                    break
+            # A different prefix can be shorter even if it takes more
+            # steps from its reduction. Continue only the competitive rows.
+            if refine and stats["moves"] is not None and costs is not None:
+                viable = costs + depth + self.radius + 1 < stats["moves"]
+                if not bool(viable.any()):
+                    break
+                x, last, costs, paths, debt = (
+                    v[viable] for v in (x, last, costs, paths, debt)
+                )
             if depth == limit - self.radius:
                 break
             d, q, w, logits = model(x)

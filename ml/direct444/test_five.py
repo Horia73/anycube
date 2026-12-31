@@ -192,3 +192,18 @@ class FiveStagesTest(unittest.TestCase):
         )
         self.assertEqual(result["moves"], 3)
         c.verify(root, result["word"])
+
+    def test_shorter_total_can_finish_later(self):
+        c = self.cube
+        index = Index(c, "cpu", 2)
+        final = Net5(c, 32, 1).eval()
+        root = c.apply("R U F")
+        starts = torch.tensor(np.stack((HOME, root)))
+        paths = torch.tensor([c.moves("F' U' R' D D'"), [36] * 5], dtype=torch.uint8)
+        initial = (starts, paths, torch.tensor([5, 0]))
+        first = index.solve(final, root, 36, 6, "plain", initial=initial)
+        second = index.solve(final, root, 36, 6, "plain", initial=initial, refine=True)
+        self.assertEqual(first["moves"], 5)
+        self.assertEqual(second["moves"], 3)
+        self.assertEqual(second["depth"], 1)
+        c.verify(root, second["word"])

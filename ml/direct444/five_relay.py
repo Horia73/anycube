@@ -165,6 +165,7 @@ class Relay:
         shared=False,
         frames=False,
         price=0.55,
+        refine=False,
     ):
         dev = self.idx.device
         source = (
@@ -201,6 +202,7 @@ class Relay:
                 "plain",
                 initial=(x, paths, cost),
                 price=0.7 if price == 0.55 else price,
+                refine=refine,
             )
             stats["evals"] += result["evals"]
             if result["word"] is not None:
@@ -255,6 +257,8 @@ def run(args):
         "extra": args.extra,
         "attempts": args.attempts,
     }
+    if args.refine:
+        config["refine"] = True
     if args.outer:
         config["outer"] = True
     if args.labels or args.shared:
@@ -305,6 +309,7 @@ def run(args):
                 args.shared,
                 args.frames,
                 args.price,
+                args.refine,
             )
             torch.cuda.synchronize()
             stats["seconds"] = time.monotonic() - t
@@ -338,6 +343,7 @@ def main():
     parser.add_argument("--labels", type=int, default=0, choices=range(17))
     parser.add_argument("--shared", action="store_true")
     parser.add_argument("--outer", action="store_true")
+    parser.add_argument("--refine", action="store_true")
     parser.add_argument("--frames", action="store_true")
     parser.add_argument("--price", type=float, default=0.55)
     parser.add_argument("--audit", action="store_true")
