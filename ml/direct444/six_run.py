@@ -37,6 +37,11 @@ def learned_plan(n, preset):
         )
     if preset == "student":
         return (("student", student, 1048576, 32768),)
+    if preset == "student-table":
+        return (
+            ("student", student, 1048576, 32768),
+            ("table", "meet-dual-" + student, 1048576, 32768),
+        )
     if preset == "student-small":
         return (("student", student, 8192, 256),)
     raise ValueError("unknown self-training preset")
@@ -117,6 +122,7 @@ def main():
             "pair",
             "student",
             "student-small",
+            "student-table",
         ),
         default="standard",
     )

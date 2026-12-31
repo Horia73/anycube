@@ -71,6 +71,9 @@ class StudyTests(unittest.TestCase):
             for n in (5, 6):
                 pair = learned_plan(n, "pair")
                 self.assertEqual(learned_plan(n, "student"), pair[-1:])
+                table = learned_plan(n, "student-table")
+                self.assertEqual(table[0], pair[-1])
+                self.assertIn(table[1][1], MODES[n])
                 self.assertEqual(pair[0][2:], pair[1][2:])
                 for k, mode, _, _ in pair:
                     name = "meet-dual-" + mode
