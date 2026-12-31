@@ -33,7 +33,7 @@ FRONTS = {
     "deep-sym": ("deep", "sym"),
 }
 MODES = {
-    5: ("base", "pool", "look", "overlap", *SHIFT),
+    5: ("base", "pool", "look", "overlap", *SHIFT, "mobile", "mobile0", "mobile-noz"),
     6: (*FRONTS, "plain", "pool", "look", "overlap", "align"),
 }
 
@@ -270,6 +270,15 @@ class FinalSix(Orbits):
 
 def build(folder, g, common, mode):
     if g.n == 5:
+        if mode.startswith("mobile"):
+            from five_mobile import build as moving
+
+            return moving(
+                folder,
+                common,
+                steps=0 if mode == "mobile0" else 3,
+                finish=0.0 if mode == "mobile-noz" else 0.35,
+            )
         if mode in SHIFT:
             from five_shift import build as shifted
 
@@ -315,7 +324,9 @@ def configuration(folder, n, path, mode, width, keep, device):
         names += ["model6.npz", "joint6.npz"]
     else:
         names += ["bridge-d.npz"]
-    if mode in SHIFT:
+    if mode.startswith("mobile"):
+        names.append("mobile.npz")
+    elif mode in SHIFT:
         names.append("shift.npz")
     elif mode in FRONTS:
         names.extend(k + "6.npz" for k in FRONTS[mode] if k != "sym")
