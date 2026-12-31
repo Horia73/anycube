@@ -9,6 +9,7 @@ from cube import ALLOWED, SOLVED, Cube
 from opening import Bank, Opening, Stream, objective
 from opening_bench import Guide, Observer, digest, existing, limits
 from opening_data import facelets, key_orbits, packed, paired_data, split, subsets
+from opening_fresh import separated
 from opening_report import combine_holds, prefixes
 from pair_model import PairNet
 from pair_quota import wing_parity
@@ -85,6 +86,27 @@ class OpeningTests(unittest.TestCase):
             split(c, rows, rotated[None], 1, 20)
         with self.assertRaises(ValueError):
             split(c, rows + [rows[0]], other[None], 1, 20)
+
+    def test_fresh_inputs(self):
+        def encode(x):
+            return "".join("URFDLB"[v] for v in x)
+
+        c = self.cube
+        ref = {
+            "case": 1,
+            "facelets": encode(self.states[0]),
+            "moves": len(self.moves[0]),
+            "solution": self.words[0],
+        }
+        other = [{"facelets": encode(self.states[1])}]
+        np.testing.assert_array_equal(separated(c, [ref], other), self.states[:1])
+        rotated = c.start(self.states[0], 9)[0][c.frames[5]]
+        with self.assertRaisesRegex(ValueError, "earlier position"):
+            separated(c, [ref], [{"facelets": encode(rotated)}])
+        with self.assertRaisesRegex(ValueError, "earlier position"):
+            separated(c, [ref, dict(ref, case=2)], other)
+        with self.assertRaisesRegex(ValueError, "case or length"):
+            separated(c, [dict(ref, moves=3)], other)
 
     def test_generated_and_real_steps(self):
         c = self.cube
