@@ -232,6 +232,13 @@ class PairTests(unittest.TestCase):
         self.assertEqual(
             (prior[0]["paired"], rerun[0]["retry"], info["solved"]), (None, 3, 1)
         )
+        self.assertEqual(rerun[0]["paired_final"], 3)
+        self.assertAlmostEqual(rerun[0]["paired_total_seconds"], 2.1)
+        self.assertIsNone(rerun[0]["paired"])
+        no_retries, _ = check_retries(c, [record], checked, [])
+        self.assertEqual(no_retries[0]["paired_final"], 3)
+        self.assertAlmostEqual(no_retries[0]["paired_total_seconds"], 0.07)
+        self.assertIsNone(no_retries[0]["retry"])
         for attempts in (
             [],
             [dict(retry, word="F2")],

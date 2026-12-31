@@ -179,16 +179,20 @@ def check_retries(cube, results, rows, extra):
             break
     if index != len(extra):
         raise ValueError("unexpected additional retry")
-    lengths = [r["paired"] if r["paired"] is not None else r["retry"] for r in out]
-    counts = [v for v in lengths if v is not None]
+    for item in out:
+        item["paired_final"] = (
+            item["paired"] if item["paired"] is not None else item["retry"]
+        )
+        item["paired_total_seconds"] = round(
+            item["paired_seconds"] + item["retry_seconds"], 6
+        )
+    counts = [r["paired_final"] for r in out if r["paired_final"] is not None]
     return out, {
         "missed": missed,
         "additional_attempts": len(extra),
         "solved": len(counts),
         "mean_solved": sum(counts) / len(counts) if counts else None,
-        "mean_s": float(
-            np.mean([r["paired_seconds"] + r["retry_seconds"] for r in out])
-        ),
+        "mean_s": float(np.mean([r["paired_total_seconds"] for r in out])),
     }
 
 
