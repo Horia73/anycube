@@ -199,7 +199,14 @@ class PairTests(unittest.TestCase):
         self.assertEqual(
             (result["solved"], result["timeouts"], result["solved_mean"]), (0, 1, None)
         )
+        sweep = dict(
+            record, settings=dict(settings, modes=["q1", "q2"]), q1=hit, q2=miss
+        )
+        checked = verified(c, ref, [sweep], "test")
+        self.assertEqual(checked[0]["q1"], 3)
+        self.assertIsNone(checked[0]["q2"])
         for bad in (
+            dict(record, settings=dict(settings, modes=["q0"]), q0=hit),
             dict(record, id="bad"),
             dict(record, late=dict(hit, late=0)),
             dict(record, settings=dict(settings, quota=0)),

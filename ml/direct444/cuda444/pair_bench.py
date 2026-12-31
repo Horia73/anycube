@@ -79,21 +79,37 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--geometry", type=Path, default=Path("geometry.json"))
     parser.add_argument("--inputs", type=Path, default=Path("inputs.npy"))
+    parser.add_argument(
+        "--retry", type=Path, help="optional list of missed pairs to retry after timing"
+    )
     parser.add_argument("--out", type=Path, default=Path("answers.jsonl"))
     parser.add_argument("--model", type=Path, default=Path("pair.npz"))
     parser.add_argument("--width", type=int, default=32768)
     parser.add_argument("--extra", type=int, default=2, choices=range(3))
     parser.add_argument("--limit", type=int, default=64)
     parser.add_argument("--seconds", type=float, default=4)
-    parser.add_argument(
+    strategies = parser.add_mutually_exclusive_group()
+    strategies.add_argument(
         "--modes",
         nargs="+",
         default=["forward", "paired", "late"],
         choices=("forward", "paired", "late"),
     )
+    strategies.add_argument(
+        "--quotas",
+        nargs="+",
+        type=int,
+        help="rotate fixed-goal late quotas on each input",
+    )
     parser.add_argument("--cut", type=int, default=18)
     parser.add_argument("--quota", type=int, default=3)
     args = parser.parse_args()
+    quotas = {}
+    if args.quotas is not None:
+        if min(args.quotas) < 0:
+            parser.error("negative quota")
+        args.modes = [f"q{k}" for k in args.quotas]
+        quotas = dict(zip(args.modes, args.quotas))
     if (
         not math.isfinite(args.seconds)
         or args.seconds <= 0
@@ -133,7 +149,7 @@ def main():
             ):
                 raise ValueError("incompatible results")
             done.add(i)
-    if len(done) == len(states):
+    if len(done) == len(states) and args.retry is None:
         return
     start = time.perf_counter()
     search = Paths(
@@ -145,11 +161,11 @@ def main():
     for mode in args.modes:
         search.solve(
             warm,
-            mode=mode,
+            mode="late" if mode in quotas else mode,
             width=min(args.width, 8192),
             limit=39,
             cut=args.cut,
-            quota=args.quota,
+            quota=quotas.get(mode, args.quota),
         )
     print(
         "ready",
@@ -168,11 +184,11 @@ def main():
             start = sync()
             word, stats = search.solve(
                 state,
-                mode=mode,
+                mode="late" if mode in quotas else mode,
                 width=args.width,
                 limit=args.limit,
                 cut=args.cut,
-                quota=args.quota,
+                quota=quotas.get(mode, args.quota),
                 deadline=start + args.seconds,
             )
             elapsed = sync() - start
@@ -191,6 +207,33 @@ def main():
             [(m, row[m]["moves"], round(row[m]["seconds"], 3)) for m in args.modes],
             flush=True,
         )
+
+    if args.retry is not None:
+        # Keep retries separate. Use only input indices, never earlier words.
+        for i in json.loads(args.retry.read_text()):
+            if not isinstance(i, int) or not 1 <= i <= len(states):
+                raise ValueError("invalid retry index")
+            for hold in (7, 13, 19, 4, 16):
+                start = sync()
+                word, stats = search.solve(
+                    states[i - 1],
+                    mode="paired",
+                    width=args.width,
+                    limit=args.limit,
+                    hold=hold,
+                    deadline=start + args.seconds,
+                )
+                result = {
+                    "case": i,
+                    "id": ids[i - 1],
+                    "hold": hold,
+                    "word": word,
+                    "seconds": sync() - start,
+                    **stats,
+                }
+                print("retry", json.dumps(result, allow_nan=False), flush=True)
+                if word is not None:
+                    break
 
 
 if __name__ == "__main__":

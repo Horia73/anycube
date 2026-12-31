@@ -45,6 +45,13 @@ def verified(cube, reference, results, model):
             item[k] = int(ref[k])
             item[k + "_word"] = word
         for mode in settings["modes"]:
+            quota = None
+            if mode == "late":
+                quota = settings["quota"]
+            elif mode.startswith("q") and mode[1:].isdigit():
+                quota = int(mode[1:])
+            elif mode not in ("forward", "paired"):
+                raise ValueError("unknown mode")
             rec = r[mode]
             t = rec["seconds"]
             if not math.isfinite(t) or t < 0 or min(rec["depth"], rec["overflows"]) < 0:
@@ -66,7 +73,7 @@ def verified(cube, reference, results, model):
                 raise ValueError("sticker replay failed")
             turns = [cube.names.index(t) for t in word.split()]
             late = sum(m >= 18 and m % 3 != 1 for m in turns[settings["cut"] :])
-            if late != rec["late"] or mode == "late" and late > settings["quota"]:
+            if late != rec["late"] or quota is not None and late > quota:
                 raise ValueError("incorrect late budget")
             if (
                 len(turns) != rec["moves"]
