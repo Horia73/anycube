@@ -178,19 +178,28 @@ def prepare(folder, g, front, relay, options, config):
         "rim",
         "strip",
         "broad",
+        "random",
+        "geometry",
+        "depth",
         "student",
         "compact",
         "cascade",
         "relay",
+        "handoff",
         "tail",
         "waves",
     }
     if g.n < 7 or flags - allowed or len(flags) != len(options.split(",")):
         raise ValueError("unknown or duplicate NxN option")
-    if g.n == 7 and flags - {"rank", "flex", "long", "relay", "tail"}:
+    if g.n == 7 and flags - {"rank", "flex", "long", "relay", "tail", "handoff"}:
         raise ValueError("only orbit options apply on size 7")
-    if len(flags & {"relay", "tail", "rank"}) > 1:
+    if len(flags & {"relay", "tail", "rank", "handoff"}) > 1:
         raise ValueError("select a single relay or ranking option")
+    policies = flags & {"random", "geometry", "depth"}
+    if policies and (len(policies) != 1 or "broad" not in flags or g.n < 10):
+        raise ValueError("choose a single broad depth policy for N >= 10")
+    if policies & {"random", "geometry"}:
+        config["lift_seed"] = 5171401
     if "cascade" in flags and ("compact" not in flags or "waves" in flags or g.n < 9):
         raise ValueError("cascade needs a compact band search on at least 9 layers")
     if flags & {"pair", "race", "rim", "strip"} and config["inputs"].startswith(
@@ -244,6 +253,20 @@ def prepare(folder, g, front, relay, options, config):
         def step(source, key, which, width, keep, stats, cap):
             result = previous(source, key, which, width, keep, stats, cap)
             if "broad" in flags:
+                if "depth" in flags:
+                    from nx_depth import lift as deep_lift
+
+                    return deep_lift(
+                        front,
+                        source,
+                        result,
+                        key,
+                        which,
+                        stats,
+                        variants=96,
+                        copies=4,
+                        history=10,
+                    )
                 return lift(
                     front,
                     source,
@@ -254,6 +277,7 @@ def prepare(folder, g, front, relay, options, config):
                     variants=96,
                     copies=4,
                     history=10,
+                    selector=next(iter(policies), "learned"),
                 )
             return lift(
                 front,
@@ -283,6 +307,10 @@ def prepare(folder, g, front, relay, options, config):
         rank="rank" in flags,
         history="long" in flags,
     )
+    if "handoff" in flags:
+        from nx_handoff import configure as handoff
+
+        return handoff(engine)
     if flags & {"relay", "tail"}:
         from nx_relay import configure
 

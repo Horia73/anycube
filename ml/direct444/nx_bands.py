@@ -113,7 +113,47 @@ def alternatives(front, full, suffix, a, b, variants):
     return owner, choice, paths, projected
 
 
-def lift(front, source, result, key, which, stats, variants=16, copies=2, history=0):
+@lru_cache(maxsize=4)
+def next_triples(device):
+    return torch.tensor(bands(Geometry(9)).ravel(), device=device)
+
+
+def choose_lifts(rank, choices, size, selector, seed, projected, price):
+    """Intervene only at selection. All arms pay for the network evaluation.
+
+    The geometric control counts the non-monochrome triples in each of
+    the two rows. Four extra broken triples cost one unit in its ranking.
+    No ranking term changes the paid length of the physical path.
+    """
+    if selector == "learned":
+        score = rank[choices]
+    elif selector in ("random", "geometry"):
+        generator = torch.Generator(device=choices.device).manual_seed(seed)
+        draw = torch.rand(len(choices), device=choices.device, generator=generator)
+        if selector == "random":
+            score = draw
+        else:
+            cells = next_triples(projected.device)
+            strips = projected.index_select(1, cells).view(-1, 48, 3)
+            broken = (strips[:, :, 1:] != strips[:, :, :1]).any(2).sum(1)
+            score = (4 * price[choices] + broken[choices]).float() + draw
+    else:
+        raise ValueError("unknown depth selector")
+    return choices[score.topk(size, largest=False).indices]
+
+
+def lift(
+    front,
+    source,
+    result,
+    key,
+    which,
+    stats,
+    variants=16,
+    copies=2,
+    history=0,
+    selector="learned",
+):
     """Postprocess Generic.step output. Always retain its original survivors."""
     if result is None or key not in ("8", "9"):
         return result
@@ -156,7 +196,13 @@ def lift(front, source, result, key, which, stats, variants=16, copies=2, histor
     size = min(copies * len(cost), len(choices), 65535 - len(cost))
     if size <= 0:
         return result
-    use = choices[rank[choices].topk(size, largest=False).indices]
+    serial = len(stats.get("band_lifts", []))
+    seed = (getattr(front, "lift_seed", 5171401) + 1000003 * serial + 1009 * a + b) % (
+        1 << 63
+    )
+    use = choose_lifts(rank, choices, size, selector, seed, projected, cost[owner])
+    if selector != "learned":
+        stats.setdefault("lift_control", []).append([a, b, seed, len(choices), size])
     parent, moves = owner[use], lifted[use]
     roots = replay(full, suffix, front.moves, front.pad, True)
     grown = replay(roots[parent], moves, front.moves, front.pad)

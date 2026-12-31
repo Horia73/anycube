@@ -156,7 +156,7 @@ class DepthTest(unittest.TestCase):
             source = (roots, paths[:, :0], labels * 0, labels)
             result = (full, paths, (paths != front.pad).sum(1), labels)
             for refine in (False, True):
-                stats = {"evals": 0}
+                stats: dict = {"evals": 0}
                 front.depth_refine = refine
                 x, p, c, f = lift(
                     front, source, result, str(len(which)), which, stats, variants=8

@@ -284,6 +284,13 @@ def main():
             elif args.audit:
                 raise ValueError("missing cases")
             else:
+                if "lift_seed" in config:
+                    if not isinstance(front, Generic):
+                        raise ValueError("depth controls require an NxN front")
+                    token = hashlib.sha256(root.tobytes()).digest()[:8]
+                    front.lift_seed = config["lift_seed"] + int.from_bytes(
+                        token, "little"
+                    )
                 if args.device == "cuda":
                     torch.cuda.synchronize()
                 start = time.monotonic()

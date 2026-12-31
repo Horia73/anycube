@@ -81,6 +81,7 @@ class FreeSign:
 class Generic:
     waves = False
     progress = False
+    lift_seed = 5171401
 
     def __init__(self, g, relay, folder, restarts=0):
         self.restarts = restarts
