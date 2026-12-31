@@ -27,6 +27,13 @@ MODES = {
     "quick": ("mixed", 25, True),
     "both": ("free", 29, True),
     "initial": ("teacher", 25, True),
+    "reserve": ("mixed", 29, False),
+    "require": ("mixed", 29, False),
+    "reserve-free": ("free", 29, False),
+    "reserve-race": ("mixed", 29, True),
+    "bare": ("teacher", 0, False),
+    "bare-mix": ("mixed", 0, False),
+    "bare-free": ("free", 0, False),
 }
 
 
@@ -106,9 +113,11 @@ class Experiment:
             width=8192 if warm else cfg["width"],
             limit=76,
             deadline=stop,
-            opening=MiddleGuide(self.start, None, through),
+            opening=MiddleGuide(self.start, None, through) if through else None,
             collect=visitor.collect if visitor else None,
             hold=cfg["hold"],
+            lanes=mode.startswith("reserve") or mode == "require",
+            minimum=int(mode == "require"),
         )
         best = word
         out = {

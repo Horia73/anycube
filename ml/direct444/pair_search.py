@@ -20,6 +20,24 @@ def eligible(path, cut, quota):
     return sum(int(Q[m]) for m in path[cut:]) <= quota
 
 
+def reserve(scores, lanes, width):
+    """Reserve up to half of the beam for nonzero predicted late usage.
+
+    The three groups have a disjoint lower bound on eventual quarters spent.
+    All candidates still compete for unreserved positions on original score.
+    No bonus enters the accumulated path cost.
+    """
+    count = min(width // 6, len(scores))
+    if count == 0:
+        return scores
+    result = scores.clone()
+    for k in (1, 2, 3):
+        masked = scores.masked_fill(lanes != k, math.inf)
+        values, at = masked.topk(count, largest=False)
+        result[at] = torch.where(values.isfinite(), values - 1000, result[at])
+    return result
+
+
 class Paths:
     def __init__(self, cube, model, lookup, device):
         self.cube = cube
@@ -53,6 +71,8 @@ class Paths:
         deadline=math.inf,
         opening=None,
         collect=None,
+        lanes=False,
+        minimum=0,
     ):
         if mode not in ("paired", "late", "forward"):
             raise ValueError("invalid search mode")
@@ -60,6 +80,10 @@ class Paths:
             raise ValueError("invalid bounds")
         paired = mode == "paired"
         late = mode == "late"
+        if (lanes or minimum) and (not late or quota != 3 or not 0 <= minimum <= 3):
+            raise ValueError("reserved groups require a fixed target with quota three")
+        if minimum and collect is not None:
+            raise ValueError("minimum usage applies only to full-cube search")
         if paired and opening is not None:
             raise ValueError("the opening specialist requires a fixed target")
         if paired and collect is not None:
@@ -91,7 +115,7 @@ class Paths:
                 if len(middle) + depth > limit:
                     continue
                 path = stitch(paths[row].tolist(), middle, paired)
-                if late and not eligible(path, cut, quota):
+                if late and not minimum <= int(Q[path[cut:]].sum()) <= quota:
                     stats["rejected"] += 1
                     continue
                 word = self.cube.format(path, frame)
@@ -108,8 +132,19 @@ class Paths:
             valid = self.allowed[last[:, side]]
             if done is not None:
                 valid = valid & ~done[:, None]
-            if late and depth + 1 >= cut:
+            groups = None
+            if lanes and cut - 5 <= depth + 1 <= cut + 10:
+                # Align the four different exchanges with all 27 children.
+                residual = self.quota.needs(a, parity)
+                if depth + 1 > cut:
+                    residual = residual + self.quota.cost + (quota - left[:, None])
+                groups = residual.index_select(1, self.quota.group)
+                if depth + 1 >= cut:
+                    valid = valid & (groups <= quota)
+            elif late and depth + 1 >= cut:
                 valid = valid & self.quota.mask(a, parity, left, depth + 1 == cut)
+            if minimum and depth + 1 >= cut + 6:
+                valid = valid & ((quota - left[:, None] + self.quota.q) >= minimum)
             if opening is not None and depth < opening.through:
                 value, logits = opening(z, parity, depth, self.model, y)
             else:
@@ -125,6 +160,8 @@ class Paths:
                 .masked_fill(~valid, math.inf)
                 .flatten()
             )
+            if groups is not None:
+                merit = reserve(merit, groups.flatten(), width)
             scores, idx = merit.topk(min(width * 2, len(merit)), largest=False)
             idx = idx[scores.isfinite()]
             if not len(idx):

@@ -10,6 +10,7 @@ from cube import ALLOWED, SOLVED, Cube
 from late_bench import Observe, audit, settings
 from late_walks import Suffixes
 from pair_quota import Q
+from pair_search import Paths, reserve
 from test_cube import GEOMETRY
 
 
@@ -17,6 +18,42 @@ class SuffixTests(unittest.TestCase):
     def setUp(self):
         torch.set_num_threads(1)
         self.cube = Cube(GEOMETRY)
+
+    def test_reserved_groups(self):
+        x = torch.arange(80, dtype=torch.float)
+        lane = torch.arange(80) // 20
+        x[43:] = torch.inf
+        y = reserve(x, lane, 24)
+        kept = torch.topk(y, 24, largest=False).indices
+        self.assertEqual(torch.bincount(lane[kept]).tolist(), [17, 4, 3])
+        self.assertTrue(torch.isinf(y[43:]).all())
+        self.assertEqual(x[20], 20)
+        self.assertTrue(torch.equal(x, reserve(x, lane, 5)))
+
+    def test_late_constraint_under_an_uninformative_policy(self):
+        from pair_model import PairNet
+
+        class Fake:
+            radius = 0
+
+            def __call__(self, x, y, budget):
+                return [(0, [])] if not budget else []
+
+        model = PairNet(self.cube, width=8, blocks=0)
+        engine = Paths(self.cube, model, Fake(), "cpu")
+        # A check with an upper bound of 18 must ignore any zero-late solution.
+        word, stats = engine.solve(
+            self.cube.apply("F U R"),
+            mode="late",
+            width=56,
+            limit=18,
+            lanes=True,
+            minimum=1,
+        )
+        self.assertIsNone(word)
+        self.assertEqual(stats["rejected"], 1)
+        with self.assertRaises(ValueError):
+            engine.solve(SOLVED, mode="forward", width=64, limit=20, lanes=True)
 
     def test_reverse_labels(self):
         c = self.cube
