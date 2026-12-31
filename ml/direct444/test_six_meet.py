@@ -46,13 +46,13 @@ class MeetTest(unittest.TestCase):
         # inverses, and commuting duplicates. No canonical move pruning.
         table = Table(self.cube, "cpu", 3)
         layer = torch.tensor(HOME[None])
-        best = {}
+        best: dict[int, int] = {}
         for depth in range(4):
             for key in table.coordinates(layer).tolist():
                 best.setdefault(key, depth)
             if depth < 3:
                 layer = layer[:, self.base.idx.moves[E]].reshape(-1, 150)
-        first = {}
+        first: dict[int, int] = {}
         for key, code in zip(table.keys.tolist(), table.codes.tolist(), strict=True):
             first.setdefault(key, (code.bit_length() + 3) // 4)
         self.assertEqual(first, best)

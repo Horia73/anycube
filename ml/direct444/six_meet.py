@@ -13,8 +13,8 @@ import time
 import numpy as np
 import torch
 from five import CENTRES, HOME, INVERSE, LEGAL
-from five_relay import Relay
 from five_stages import IDS, MID, SIDE, UD, WINGS5, E, center_orbit
+from six_equator import FramedRelay
 
 # These six side bits distinguish all 36 E centre patterns. U/D contribute
 # sixteen more. Each wing half is a permutation, so omit its last slot.
@@ -142,7 +142,7 @@ class Table:
         return x, moves
 
 
-class Meet(Relay):
+class Meet(FramedRelay):
     """Wrap WaveFive or a projected Relay, with an optional inner Dual wrapper."""
 
     def __init__(self, base, n, radius=7, branches=3):
@@ -223,7 +223,7 @@ class Meet(Relay):
         trace = paths[ids]
         room = min(limit - step, self.table.radius)
         trace[:, step : step + room] = moves[:, :room].byte()
-        result = (y, signs[ids], trace, costs[use])
+        result: tuple[torch.Tensor, ...] = (y, signs[ids], trace, costs[use])
         if pool is not None:
             result = tuple(torch.cat(t) for t in zip(pool, result, strict=True))
         order = result[3].argsort(stable=True)
@@ -247,7 +247,8 @@ class Meet(Relay):
         visited = torch.zeros(
             1 << (width * 64 - 1).bit_length(), device=dev, dtype=torch.long
         )
-        layer = pool = None
+        layer: tuple[torch.Tensor, ...] | None = None
+        pool = None
         matched = probed = 0
         radius = self.table.radius
         for step in range(start, limit + 1):
@@ -306,8 +307,3 @@ class Meet(Relay):
         return self.base.transition(
             source, key, width, keep, extra, cap, stats, price, handoff
         )
-
-    def solve(self, root, *, frames=True, **kwargs):
-        if not frames or self.metadata != 1:
-            raise ValueError("use a framed five-layer search or call through Orbits")
-        return super().solve(root, frames=True, **kwargs)

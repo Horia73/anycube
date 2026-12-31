@@ -27,7 +27,45 @@ def alternatives(colors):
     return targets, rotations
 
 
-class Dual(Relay):
+class FramedRelay(Relay):
+    """These transitions require origin metadata and recorded spatial frames."""
+
+    metadata: int
+
+    def solve(
+        self,
+        root,
+        width=8192,
+        keep=256,
+        extra=3,
+        cap=36,
+        attempts=2,
+        labels=0,
+        shared=False,
+        frames=True,
+        price=0.55,
+        refine=False,
+        handoff=0.0,
+    ):
+        if not frames or self.metadata != 1:
+            raise ValueError("use a framed five-layer search or call through Orbits")
+        return super().solve(
+            root,
+            width,
+            keep,
+            extra,
+            cap,
+            attempts,
+            labels,
+            shared,
+            frames,
+            price,
+            refine,
+            handoff,
+        )
+
+
+class Dual(FramedRelay):
     """Wrap a framed five-layer solver or the relay passed to six-layer Orbits."""
 
     def __init__(self, base, n):
@@ -83,8 +121,3 @@ class Dual(Relay):
         return self.base.transition(
             source, key, width, keep, extra, cap, stats, price, handoff
         )
-
-    def solve(self, root, *, frames=True, **kwargs):
-        if not frames or self.metadata != 1:
-            raise ValueError("use a framed five-layer search or call through Orbits")
-        return super().solve(root, frames=True, **kwargs)
