@@ -167,13 +167,18 @@ class PairWalks(Walks):
         return torch.cat(examples), goal, d, torch.cat(labels)
 
 
-def train(args):
+def train(args, *, stream=PairWalks, initial=None, peak=0.00125):
     if not torch.cuda.is_available():
         raise SystemExit("Training requires CUDA")
     cube = Cube(args.geometry)
     torch.manual_seed(args.seed)
-    data = PairWalks(cube, "cuda")
-    model = PairNet(cube, args.width, args.blocks, cross=args.cross).cuda()
+    data = stream(cube, "cuda")
+    if initial is None:
+        model = PairNet(cube, args.width, args.blocks, cross=args.cross).cuda()
+    else:
+        model = PairNet.load(cube, initial, "cuda").train()
+        if model.cross != args.cross:
+            raise ValueError("the training objective must match the initial model")
     validation = data.batch(512, 36, args.seed + 10000003)
     rate = torch.tensor(0.001, device="cuda")
     opt = torch.optim.AdamW(model.parameters(), lr=rate, fused=True, capturable=True)
@@ -233,7 +238,7 @@ def train(args):
         if affected:
             z[:affected, data.ct] = z[affected : 2 * affected, data.ct]
         rate.fill_(
-            0.00125
+            peak
             * min(1.0, step / 256)
             * (0.55 + 0.45 * math.cos(math.pi * step / args.steps))
         )
