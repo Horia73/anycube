@@ -291,6 +291,8 @@ def rewrite(engine, row, width, keep, bits=16, slack=0, rewind=11):
         g.verify(x, candidate)
         info.update(word=candidate, moves=len(candidate.split()))
     info["candidate"] = info["moves"]
+    # A longer proposal can still supply an earlier entry to another phase.
+    info["candidate_word"] = info["word"]
     if info["word"] is None or info["moves"] >= row["moves"]:
         info.update(word=row["word"], moves=row["moves"])
     info.update(
