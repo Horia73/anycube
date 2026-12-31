@@ -48,6 +48,22 @@ FRONTS = {
     "waves-first": ("axes", "first", "sym"),
     "deep-sym": ("deep", "sym"),
 }
+STUDENTS = {
+    5: {
+        "adapt": ("waves", "dpe", 1.0),
+        "mix": ("waves", "dpe", 0.55),
+        "only-d": ("waves", "d", 1.0),
+        "only-pe": ("waves", "pe", 1.0),
+        "adapt-base": ("base", "dpe", 1.0),
+    },
+    6: {
+        "adapt": ("axes-sym", "ut", 1.0),
+        "mix": ("axes-sym", "ut", 0.55),
+        "only-u": ("axes-sym", "u", 1.0),
+        "only-t": ("axes-sym", "t", 1.0),
+        "adapt-waves": ("waves", "ut", 1.0),
+    },
+}
 MODES = {
     5: (
         "base",
@@ -60,8 +76,9 @@ MODES = {
         "mobile0",
         "mobile-noz",
         *OPENING,
+        *STUDENTS[5],
     ),
-    6: (*FRONTS, "plain", "pool", "look", "overlap", "align"),
+    6: (*FRONTS, "plain", "pool", "look", "overlap", "align", *STUDENTS[6]),
 }
 
 
@@ -296,6 +313,18 @@ class FinalSix(Orbits):
 
 
 def build(folder, g, common, mode):
+    if mode in STUDENTS[g.n]:
+        parent, keys, blend = STUDENTS[g.n][mode]
+        engine = build(folder, g, common, parent)
+        if g.n == 5:
+            from five_self import configure as adapt_five
+
+            adapt_five(engine, folder, keys, blend)
+        else:
+            from six_self import configure as adapt_six
+
+            adapt_six(engine.front, folder, keys, blend)
+        return engine
     if g.n == 5:
         if mode in OPENING:
             from five_open import build as free
@@ -375,6 +404,13 @@ def build(folder, g, common, mode):
 def configuration(folder, n, path, mode, width, keep, device):
     if mode not in MODES[n] or not 1 <= keep <= min(width, 65535):
         raise ValueError("bad mode or search size")
+    if mode in STUDENTS[n]:
+        parent, keys, blend = STUDENTS[n][mode]
+        cfg = configuration(folder, n, path, parent, width, keep, device)
+        cfg.update(mode=mode, parent=parent, keys=keys, blend=blend)
+        name = f"adapted{n}.npz"
+        cfg["models"][name] = digest(folder / name)
+        return cfg
     names = ["geometry.json", "stages.npz", "outer.npz"]
     if n == 6:
         names += ["model6.npz", "joint6.npz"]

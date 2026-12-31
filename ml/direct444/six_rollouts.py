@@ -14,7 +14,19 @@ from five_stages import WINGS5, wing_sign
 from five_uniform import sample
 from n_geometry import Geometry
 
-LIMITS = {"s": 20, "p": 25, "e": 28, "z": 24}
+LIMITS = {"s": 20, "d": 28, "p": 25, "e": 28, "z": 24}
+
+
+def after_a(count, seed):
+    """Keep only the R/L membership goal on both centre orbits."""
+    g = Geometry(5)
+    roots = sample(g, count, seed)
+    rng = np.random.default_rng(seed + 1)
+    for orbit in np.unique(np.sort(g.frames[:, CENTRES].T, axis=1), axis=0):
+        for flag in (False, True):
+            ids = orbit[(HOME[orbit] % 3 == 1) == flag]
+            roots[:, ids] = HOME[ids][rng.random((count, len(ids))).argsort(1)]
+    return roots
 
 
 def staged(count, seed):
@@ -90,8 +102,8 @@ def trace(solver, table, root, key, width):
     solved = bad.clone()
     target = root.clone()
     rows = torch.arange(n, device=device)
+    aux = net.wing_signs(root) if key == "d" else torch.zeros_like(last)
     for depth in range(LIMITS[key] + 1):
-        aux = torch.zeros_like(last)
         if final:
             codes = table.closest(idx.hash(x))
             sentinel = 37**table.depth
@@ -139,6 +151,7 @@ def trace(solver, table, root, key, width):
         x = children[winners]
         parent = parent[winners]
         last = move[winners]
+        aux = aux[parent] ^ solver.odd[last] if key == "d" else torch.zeros_like(last)
         debt = penalty[parent, last]
         paths = paths[parent]
         paths[:, depth] = last.byte()
@@ -153,8 +166,10 @@ def replay(idx, x, words):
 
 
 @torch.inference_mode()
-def generate(folder, roots, device, width, batch, radius=5):
-    solver = make_search(folder, load_solver(folder, device, radius=0), "split")
+def generate(folder, roots, device, width, batch, radius=5, joint=False):
+    solver = make_search(
+        folder, load_solver(folder, device, radius=0), "joint" if joint else "split"
+    )
     idx = solver.idx
     table = OuterTable(idx, radius)
     start = time.monotonic()
@@ -164,7 +179,7 @@ def generate(folder, roots, device, width, batch, radius=5):
         x = arr
         ids = torch.arange(len(x), device=device) + i * batch
         block: dict[str, torch.Tensor] = {}
-        for j, k in enumerate("spez"):
+        for j, k in enumerate("dpez" if joint else "spez"):
             if not len(x):
                 break
             ok, moves, goal = trace(solver, table, x, k, width)
@@ -175,6 +190,8 @@ def generate(folder, roots, device, width, batch, radius=5):
             x = replay(idx, x[ok], block[k])
             if not torch.equal(x, idx.home.expand_as(x) if k == "z" else goal[ok]):
                 raise ValueError(f"{k} replay failed")
+            if k == "d" and bool(solver.models[k].wing_signs(x).any()):
+                raise ValueError("D left an odd wing permutation")
         if len(x):
             block["ids"] = ids
             blocks.append({k: v.cpu().numpy() for k, v in block.items()})
@@ -196,6 +213,7 @@ def generate(folder, roots, device, width, batch, radius=5):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--count", type=int, default=32768)
+    parser.add_argument("--joint", action="store_true")
     parser.add_argument("--seed", type=int, default=834561)
     parser.add_argument("--batch", type=int, default=512)
     parser.add_argument("--width", type=int, default=128)
@@ -204,10 +222,18 @@ if __name__ == "__main__":
     if args.device == "cpu":
         torch.set_num_threads(3)
     print(args, flush=True)
-    roots = staged(args.count, args.seed)
-    data = generate(Path("."), roots, args.device, args.width, args.batch)
+    roots = (after_a if args.joint else staged)(args.count, args.seed)
+    data = generate(
+        Path("."), roots, args.device, args.width, args.batch, joint=args.joint
+    )
     np.savez_compressed("rollouts.npz", **data)
     print(
         "mean",
-        np.mean([np.count_nonzero(data[k] != 36, axis=1).mean() for k in "spez"]) * 4,
+        np.mean(
+            [
+                np.count_nonzero(data[k] != 36, axis=1).mean()
+                for k in ("dpez" if args.joint else "spez")
+            ]
+        )
+        * 4,
     )
