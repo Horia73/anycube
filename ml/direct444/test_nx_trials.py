@@ -7,8 +7,9 @@ from pathlib import Path
 import numpy as np
 from cube import Cube
 from late_probe import witnesses
+from n_geometry import Geometry
 from nx_pairs import pairs
-from nx_trials import checked, checked_four, collect
+from nx_trials import boundaries, checked, checked_four, collect
 from opening_bench import digest
 from pair_quota import inspect_word
 from test_cube import GEOMETRY
@@ -17,6 +18,26 @@ from test_cube import GEOMETRY
 class TestTrials(unittest.TestCase):
     def setUp(self):
         self.cube = Cube(GEOMETRY)
+
+    def test_outer_tail_counts_physical_turns(self):
+        self.assertEqual(boundaries("R U' F2"), (0, 3))
+        self.assertEqual(boundaries("3Fw 12Rw' U Dw2 F2 B"), (2, 2))
+        self.assertEqual(boundaries("U 12Fw2"), (0, 0))
+        self.assertEqual(boundaries(""), (0, 0))
+
+    def test_equal_local_turns_change_the_adjacent_view(self):
+        g = Geometry(20)
+        shallow = g.perm[2 * 18 : 3 * 18]
+        deep = g.perm[8 * 18 : 9 * 18]
+        # All six faces and all three turn powers, on both eight-layer views.
+        for col, changed in ((9, 0), (8, 32)):
+            layers = [0, 1, 2, col, 19 - col, 17, 18, 19]
+            ix = g.grid[:, layers][:, :, layers].ravel()
+            self.assertEqual(len(ix), 384)
+            for moves in (shallow, deep):
+                self.assertTrue(np.isin(moves[:, ix], ix).all())
+            diff = (shallow[:, ix] != deep[:, ix]).sum(1)
+            np.testing.assert_array_equal(diff, np.full(18, changed))
 
     def test_quarter_witnesses(self):
         word = "Uw2 L Rw2 F Fw2 " + "U D L " * 5

@@ -291,6 +291,18 @@ def mac(folder, exe, n, part):
     return item
 
 
+def boundaries(word):
+    """Return one-based last wide quarter and length of the outer-only tail."""
+    moves = word.split()
+    last_wide = last_quarter = 0
+    for i, token in enumerate(moves, 1):
+        if "w" in token:
+            last_wide = i
+            if not token.endswith("2"):
+                last_quarter = i
+    return last_quarter, len(moves) - last_wide
+
+
 def collect(folder, exe, out, lifts_out, partial=False):
     files = {f.stem: f for f in (folder / "records").glob("*.jsonl")}
     expected = set(FOUR) | set(TRIALS)
@@ -304,6 +316,9 @@ def collect(folder, exe, out, lifts_out, partial=False):
         rows.append(mac(folder, exe, n, part))
     groups = defaultdict(list)
     for row in rows:
+        row["last_wide_quarter"], row["outer_tail"] = (
+            boundaries(row["word"]) if row["moves"] is not None else (None, None)
+        )
         groups[row["n"], row["panel"], row["method"]].append(row)
     for key, group in sorted(groups.items()):
         if len({r["case"] for r in group}) != len(group):
