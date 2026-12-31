@@ -100,15 +100,18 @@ def convert(cube, x):
 class Roots(Pool):
     """Keep anchored paths and map the external solver's turns back to the input."""
 
-    def __init__(self, cube, state, frame, layers):
+    def __init__(self, cube, state, frame, layers, *, layer_frames=None):
         self.state = state
         self.frame = frame
         rows = []
         paths = []
+        frames = []
         if not layers:
             raise ValueError("empty layers")
+        if layer_frames is None:
+            layer_frames = [frame] * len(layers)
         last = layers[-1][0]
-        for depth, x, word in layers:
+        for (depth, x, word), origin_frame in zip(layers, layer_frames, strict=True):
             take, data = convert(cube, x.cpu().numpy())
             if not len(take):
                 continue
@@ -116,6 +119,7 @@ class Roots(Pool):
             row[:, 0] = depth
             row[:, 28:] = data
             rows.append(row)
+            frames.append(np.full(len(data), origin_frame, np.uint8))
             path = np.zeros((len(data), last), np.uint8)
             path[:, :depth] = word.cpu().numpy()[take]
             paths.append(path)
@@ -128,6 +132,7 @@ class Roots(Pool):
         ids.sort()
         self.rows = arr[ids]
         self.paths = np.concatenate(paths)[ids]
+        self.origin_frames = np.concatenate(frames)[ids]
         lengths = self.rows[:, 0]
         if np.any(lengths[1:] < lengths[:-1]):
             raise ValueError("unsorted lengths")
@@ -137,7 +142,7 @@ class Roots(Pool):
     def word(self, cube, origin, tail, reverse):
         if reverse:
             tail = [int(INVERSE[m]) for m in reversed(tail)]
-        frame = self.frame
+        frame = int(self.origin_frames[origin])
         path = self.paths[origin, : self.rows[origin, 0]]
         prefix = cube.format(path, frame)
         for move in path:

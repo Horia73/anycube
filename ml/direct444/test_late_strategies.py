@@ -7,11 +7,33 @@ import torch
 from cube import SOLVED, Cube
 from finish import WINGS
 from late_bench import Retire
+from middle_search import Roots
 from pair_search import spread
 from test_cube import GEOMETRY
 
 
 class LateStrategiesTest(unittest.TestCase):
+    def test_multi_hold_finishes_use_their_own_frame(self):
+        cube = Cube(GEOMETRY)
+        state = cube.apply("B L2 R F U")
+        inverse = "U' F' R' L2 B'"
+        frames, layers = [], []
+        for hold in (0, 8, 16):
+            root, frame = cube.start(state, hold)
+            layers.append(
+                (0, torch.tensor(root[None]), torch.zeros((1, 0), dtype=torch.uint8))
+            )
+            frames.append(frame)
+        merged = Roots(cube, state, frames[0], layers, layer_frames=frames)
+        self.assertGreater(len(merged.rows), 1)
+        for origin, frame in enumerate(merged.origin_frames):
+            color = np.argsort(cube.colors[frame])
+            physical = [cube.names.index(token) for token in inverse.split()]
+            turns = [int(color[m // 3]) * 3 + m % 3 for m in physical]
+            self.assertEqual(merged.word(cube, origin, turns, False), inverse)
+        with self.assertRaises(ValueError):
+            Roots(cube, state, frames[0], layers, layer_frames=frames[:1])
+
     def test_routing(self):
         cube = Cube(GEOMETRY)
         swap, flip = SOLVED.copy(), SOLVED.copy()

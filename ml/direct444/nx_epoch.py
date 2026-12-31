@@ -30,7 +30,7 @@ ARMS = {
     "fresh-": (FRESH, 131072, 524288),
     "big-": (("race",), 524288, 1048576),
     "four": (("retire", "diverse", "adapt"), 131072, 524288),
-    "rank": (("rank",), 131072, 524288),
+    "rank": (("rank", "union"), 131072, 524288),
 }
 
 
@@ -58,7 +58,14 @@ def four(folder, files, exe):
             for i, (x, trial) in enumerate(zip(xs, read(files[key]), strict=True)):
                 checked_four(cube, trial, x, i, cfg)
                 for mode in modes:
-                    if mode not in ("race", "retire", "diverse", "adapt", "rank"):
+                    if mode not in (
+                        "race",
+                        "retire",
+                        "diverse",
+                        "adapt",
+                        "rank",
+                        "union",
+                    ):
                         continue
                     result = trial[mode]
                     method = "wide" if stem == "big-" else mode

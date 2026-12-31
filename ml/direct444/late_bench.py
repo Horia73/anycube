@@ -28,6 +28,7 @@ MODES = {
     "diverse": ("mixed", 29, True),
     "adapt": ("mixed", 29, True),
     "rank": ("mixed", 29, True),
+    "union": ("mixed", 29, True),
     "quick": ("mixed", 25, True),
     "both": ("free", 29, True),
     "initial": ("teacher", 25, True),
@@ -96,7 +97,7 @@ def settings(folder, modes, width, outer, seconds, hold):
     files = {MODES[m][0] for m in modes} | {"full"}
     if "adapt" in modes:
         files.add("new")
-    if "rank" in modes:
+    if "rank" in modes or "union" in modes:
         files.update(("new", "rank18"))
     if any(MODES[m][2] for m in modes):
         files.add("outer")
@@ -122,9 +123,9 @@ class Experiment:
         self.sync = sync
         self.cfg = cfg
         self.start = guide("full.npz")
-        if "adapt" in cfg["modes"]:
+        if "adapt" in cfg["modes"] or "union" in cfg["modes"]:
             self.adapt = guide("new.npz")
-        if "rank" in cfg["modes"]:
+        if "rank" in cfg["modes"] or "union" in cfg["modes"]:
             from prefix_rank import Ranker
 
             self.ranker = Ranker.load(cube, Path("."), "cuda")
@@ -139,12 +140,9 @@ class Experiment:
         if "outer" in cfg["weights"]:
             self.end = Beam(Lookup(cube, 9), Net.load(Path("outer.npz"), "cuda", cube))
 
-    def solve(self, state, mode, warm=False):
+    def branch(self, state, mode, hold, warm, stop):
         net, through, hybrid = MODES[mode]
         cfg = self.cfg
-        before = self.lookup.overflows
-        start = self.sync()
-        stop = start + cfg["seconds"]
         visitor: Collector | None = Observe("cuda") if hybrid else None
         if mode == "retire":
             visitor = Retire(self.cube, "cuda")
@@ -161,28 +159,55 @@ class Experiment:
             opening=guidance,
             collect=visitor.collect if visitor else None,
             diverse=mode == "diverse",
-            hold=cfg["hold"],
+            hold=hold,
             lanes=mode.startswith("reserve") or mode == "require",
             minimum=int(mode == "require"),
         )
+        return word, stats, visitor.layers if visitor is not None else []
+
+    def solve(self, state, mode, warm=False):
+        cfg = self.cfg
+        before = self.lookup.overflows
+        start = self.sync()
+        stop = start + cfg["seconds"]
+        branches = ("rank", "adapt", "retire") if mode == "union" else (mode,)
+        combined: list[tuple[tuple[int, torch.Tensor, torch.Tensor], int]] = []
+        answers = []
+        depths = []
+        timed_out = False
+        for i, method in enumerate(branches):
+            hold = (cfg["hold"] + 8 * i) % 24
+            answer, stats, layers = self.branch(state, method, hold, warm, stop)
+            depths.append(stats["depth"])
+            timed_out |= bool(stats.get("timeout"))
+            if answer is not None:
+                answers.append(answer)
+            if layers:
+                frame = self.cube.start(state, hold)[1]
+                combined.extend((layer, frame) for layer in layers)
+        word = min(answers, key=lambda x: len(x.split()), default=None)
         best = word
         out = {
             "direct": word,
-            "hybrid": hybrid,
+            "hybrid": MODES[mode][2],
             "direct_seconds": self.sync() - start,
-            "depth": stats["depth"],
+            "depth": max(depths),
             "overflows": self.lookup.overflows - before,
-            "timeout": stats.get("timeout", False),
+            "timeout": timed_out,
             "reductions": 0,
         }
-        if visitor is not None and visitor.layers:
+        if combined:
             pool = None
             try:
+                # Deduplication in Roots keeps the first representation
+                # of a reduced cube, so merge in paid prefix order.
+                combined.sort(key=lambda entry: entry[0][0])
                 pool = Roots(
                     self.cube,
                     state,
                     self.cube.start(state, cfg["hold"])[1],
-                    visitor.layers,
+                    [layer for layer, _ in combined],
+                    layer_frames=[frame for _, frame in combined],
                 )
             except ValueError as exc:
                 if str(exc) != "no valid reductions":
