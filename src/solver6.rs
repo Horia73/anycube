@@ -1265,3 +1265,5 @@ impl Solver6 {
         Ok(Solution6 { moves: all, lens: [lens[0], lens[1], lens[2], sol5.moves.len()], outer_lens: sol5.lens })
     }
 }
+
+mod rapid;

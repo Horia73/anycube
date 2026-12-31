@@ -26,6 +26,9 @@ use rayon::prelude::*;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
 
+#[cfg(not(target_arch = "wasm32"))]
+mod rapid;
+
 const GOAL_RL: u32 = 0xFF_0000;
 const GOAL_UD: u32 = 0x00_00FF;
 const N_UD: usize = 12870;
