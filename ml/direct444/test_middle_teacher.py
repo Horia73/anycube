@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 from cube import ALLOWED, INVERSE, SOLVED, Cube
 from cuda444.g2geom import CT, G2
-from finish import WINGS
+from finish import CORNERS, WINGS
 from middle_teacher import (
     coordinates,
     load,
@@ -37,7 +37,9 @@ class TeacherTest(unittest.TestCase):
         swap[WINGS[[0, 12, 1, 13]]] = swap[WINGS[[1, 13, 0, 12]]]
         wrong = SOLVED.copy()
         wrong[CT[:8]] = wrong[CT[np.arange(8) ^ 4]]
-        for x in [flip, swap, wrong, c.apply("Rw2")]:
+        twisted = SOLVED.copy()
+        twisted[CORNERS[0]] = twisted[CORNERS[0, [2, 0, 1]]]
+        for x in [flip, swap, wrong, twisted, c.apply("Rw2")]:
             self.assertFalse(reduced(c, x[c.frames]).any())
 
     def test_coverage(self):
@@ -94,6 +96,12 @@ class TeacherTest(unittest.TestCase):
                 f"1\t{facelets}\t5\tUw' F Rw2 D L'\n"
             )
             roots, q, upper = load(c, source)
+            root = "".join("URFDLB"[i] for i in roots[0])
+            source.write_text(f"root\tq\tword\tlower\n{root}\t1\tF Rw2\t99\n")
+            again, prefix, bounds = load(c, source)
+            np.testing.assert_array_equal(again, roots)
+            np.testing.assert_array_equal(prefix, q)
+            self.assertEqual(bounds, upper)
         self.assertEqual(q.tolist(), [1])
         self.assertEqual(upper, [[c.names.index(m) for m in ["F", "Rw2"]]])
         verify(c, roots, ["F Rw2"])
