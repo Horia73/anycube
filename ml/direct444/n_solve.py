@@ -17,8 +17,9 @@ from n_geometry import Geometry
 
 
 class Orbits:
-    def __init__(self, g, relay, front=None):
+    def __init__(self, g, relay, front=None, bridge=None):
         self.g, self.relay, self.front = g, relay, front
+        self.bridge = bridge
         self.device = relay.idx.device
         self.pad = len(g.perm)
         self.moves = torch.tensor(
@@ -41,21 +42,25 @@ class Orbits:
         return x, moves
 
     def reduce(self, batch, k, width, keep, stats, cap=40):
-        r = self.relay
+        r = self.relay if self.bridge is None else self.bridge
         full, prior, cost = batch
         dev = self.device
         x = full.index_select(1, self.projections[k])
-        if not bool(
-            (x[:, 12::25] == self.middle).all()
-            & (x.index_select(1, self.ct) % 3 == self.axes).all()
-        ):
+        axes = x.index_select(1, self.ct) % 3
+        if self.bridge is not None and r.route != "reopen":
+            staged = (axes == 1) == (self.axes == 1)
+            eligible = r.frames[r.colors[r.frames, 1] % 3 == 1]
+        else:
+            staged = axes == self.axes
+            eligible = r.frames
+        if not bool((x[:, 12::25] == self.middle).all() & staged.all()):
             raise ValueError(f"orbit {k} has unstaged centres")
         # Six axis choices for a single start. For a large pool, allocate
         # at least one frame to every source and bound C's label expansion.
         count = len(x)
-        replicas = max(1, min(6, 2048 // count))
+        replicas = max(1, min(len(eligible), 2048 // count))
         ids = torch.arange(count, device=dev).repeat_interleave(replicas)
-        frames = r.frames[torch.arange(len(ids), device=dev) % 6]
+        frames = eligible[torch.arange(len(ids), device=dev) % len(eligible)]
         base = cost[0]
         offset = cost[ids] - base
         paths = torch.full(
@@ -68,11 +73,16 @@ class Orbits:
         paths[:, -2] = ids.byte()
         paths[:, -1] = frames.byte()
         x, paths = r.reframe(x[ids], paths, frames)
-        source = (x, torch.zeros_like(ids), paths, offset)
         local = {"evals": 0}
         stats["orbits"][str(k)] = local
-        source = r.labels(source, 4, local)
-        for key in "cpe":
+        if self.bridge is not None:
+            signs = self.bridge.models["d"].wing_signs(x)
+            source = (x, signs, paths, offset)
+            stages = "dpe"
+        else:
+            source = r.labels((x, torch.zeros_like(ids), paths, offset), 4, local)
+            stages = "cpe"
+        for key in stages:
             source = r.transition(source, key, width, keep, 5, cap, local, 0.9)
             if source is None:
                 stats["failed"] = f"{k}{key}"
@@ -231,7 +241,14 @@ def main():
                 front = Generic(g, relay, folder, args.restarts)
             elif full:
                 front = Front(g, relay, model, args.rescue, args.restarts)
-        if args.variant:
+        bridge = None
+        if args.variant.startswith("flex-"):
+            if args.inputs != ["full6"]:
+                raise ValueError("the bridge experiment requires full6 alone")
+            from six_routes import configure_bridge
+
+            bridge = configure_bridge(folder, g, args.variant, config, front, relay)
+        elif args.variant:
             if not full:
                 raise ValueError("variant needs an unprepared root")
             from n_relax import configure
@@ -243,7 +260,7 @@ def main():
                     front.staged = True
                 elif isinstance(front, Front):
                     front.keys = front.keys.removeprefix("laub")
-            solver = Orbits(g, relay, front)
+            solver = Orbits(g, relay, front, bridge)
         for i, root in enumerate(roots):
             if current < len(existing):
                 row = json.loads(existing[current])
