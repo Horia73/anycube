@@ -549,6 +549,31 @@ impl Solver7 {
 
     /// Solves a cube given as 294 facelets (faces U R F D L B, row by row).
     pub fn solve(&self, facelets: &[u8], p: &Params7) -> Result<Solution7, String> {
+        if p.outer.neural_width == 0 {
+            return self.pass(facelets, p, 0);
+        }
+        // Changing only the final orbit leaves the overwhelming majority of
+        // candidates with exactly the same prefix. Keep the Normal word and
+        // break ties differently from the very first beam in the second pass.
+        let mut other = p.clone();
+        other.outer.neural_width = 0;
+        let normal = self.pass(facelets, &other, 0)?;
+        let deep = p.outer.neural_width > 512;
+        other.beam = if deep { 110_000 } else { 50_000 };
+        other.match_beam = if deep { 260_000 } else { 140_000 };
+        other.inner.p_entry = 2;
+        other.reductions = if deep { 120 } else { 64 };
+        other.outer.c_keep = if deep { 10000 } else { 4500 };
+        other.outer.p_keep = if deep { 5000 } else { 1600 };
+        other.outer.e_keep = if deep { 1600 } else { 700 };
+        other.outer.neural_width = p.outer.neural_width;
+        match self.pass(facelets, &other, 1) {
+            Ok(alt) if alt.moves.len() < normal.moves.len() => Ok(alt),
+            _ => Ok(normal),
+        }
+    }
+
+    fn pass(&self, facelets: &[u8], p: &Params7, salt_offset: u32) -> Result<Solution7, String> {
         let g = &self.s7.g;
         let apply = |f: &[u8], moves: &[u8]| {
             let mut f = f.to_vec();
@@ -566,7 +591,7 @@ impl Solver7 {
         // Beam searches whose ties are broken differently give stagings a
         // move or two apart: a few runs, and the shortest of all go on.
         let wide = |salt: u32| Wide { width: p.width, fan: p.fan, beam: p.beam, salt, many: p.many, more: p.more, frames: p.frames, joint: p.joint, merged: p.merged, rest: p.rest, keep: p.tries };
-        let mut staged: Vec<_> = (0..p.restarts as u32).flat_map(|salt| self.s7.stage(&self.s5.stage, facelets, &wide(salt))).collect();
+        let mut staged: Vec<_> = (0..p.restarts as u32).flat_map(|salt| self.s7.stage(&self.s5.stage, facelets, &wide(salt + salt_offset))).collect();
         staged.sort_by(|x, y| (x.moves.len(), &x.moves).cmp(&(y.moves.len(), &y.moves)));
         staged.dedup_by(|x, y| x.moves == y.moves);
         lap("staged", staged.len(), staged.first().map_or(0, |s| s.moves.len()));
@@ -578,14 +603,14 @@ impl Solver7 {
             // One search from all the stagings.
             true => {
                 let roots: Vec<(&[u8], usize)> = cubes.iter().zip(tried).map(|(f, st)| (&f[..], st.moves.len() - least)).collect();
-                (0..p.restarts as u32).flat_map(|salt| self.match_all(&roots, p.match_beam, p.matchings, salt, p.match_more)).collect()
+                (0..p.restarts as u32).flat_map(|salt| self.match_all(&roots, p.match_beam, p.matchings, salt + salt_offset, p.match_more)).collect()
             }
             // One search for each.
             false => (0..tried.len())
                 .into_par_iter()
                 .flat_map_iter(|i| {
                     (0..p.restarts as u32)
-                        .flat_map(|salt| self.match_blocks(&cubes[i], p.match_beam, 4, salt))
+                        .flat_map(|salt| self.match_blocks(&cubes[i], p.match_beam, 4, salt + salt_offset))
                         .map(|sol| (i, sol))
                         .collect::<Vec<_>>()
                 })
@@ -625,16 +650,14 @@ impl Solver7 {
         let cands: Vec<(Vec<u8>, usize)> = inner.iter().map(|x| (g.sub_facelets(&x.2, &OUTER5), x.0.len())).collect();
         let chain = Chain::new(self, &cands)?;
         let mut reduced = chain.edges(&p.outer);
-        let baseline = reduced.len();
-        if baseline > 0 && p.outer.neural_width > 0 {
-            let wide = if p.outer.neural_width > 512 { 4 } else { 2 };
-            reduced.extend(chain.edges(&Params5 {
-                c_keep: p.outer.c_keep * wide,
-                p_keep: p.outer.p_keep * wide,
-                e_keep: p.outer.e_keep + 300 * wide,
-                ..p.outer.clone()
-            }));
-        }
+        let baseline = if p.outer.neural_width == 0 {
+            reduced.len()
+        } else {
+            // Reserve a small native pool and use neural ranking to select
+            // additional finishes without repeating the two edge searches.
+            reduced.sort_by_key(|x| chain.total(x));
+            reduced.len().min(if p.outer.neural_width > 512 { 300 } else { 120 })
+        };
         lap("outer", reduced.len(), reduced.iter().map(|x| chain.total(x)).min().unwrap_or(0));
         let (x, last) = chain.finish(&reduced, baseline, &p.outer).ok_or("no reduction of the outer cube found")?;
         let (before, lens, _) = &inner[x.cand];
