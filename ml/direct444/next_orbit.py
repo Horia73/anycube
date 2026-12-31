@@ -21,10 +21,10 @@ from pair_quota import wing_parity
 
 def prepare(folder, n):
     d = folder / "orbits"
-    starts = (d / f"starts{n}").read_text().splitlines()
+    starts = (d / f"starts{n}.txt").read_text().splitlines()
     with (folder / f"base-{n}.tsv").open() as f:
         rows = list(csv.reader(f, delimiter="\t"))
-    with (d / f"early{n}").open("w") as out:
+    with (d / f"early{n}.txt").open("w") as out:
         for i, (start, r) in enumerate(zip(starts, rows, strict=True)):
             if int(r[0]) != i or len(r[4].split()) != int(r[2]):
                 raise ValueError("unmatched native solution")
@@ -50,7 +50,7 @@ def evaluate(folder, n, cli):
     d = folder / "orbits"
     with (d / f"results{n}.tsv").open() as f:
         rows = list(csv.DictReader(f, delimiter="\t"))
-    sources = [r.split("\t") for r in (d / f"early{n}").read_text().splitlines()]
+    sources = [r.split("\t") for r in (d / f"early{n}.txt").read_text().splitlines()]
     groups = defaultdict(list)
     estimates = scores(folder, rows)
     replay = []
