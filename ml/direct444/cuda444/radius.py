@@ -8,6 +8,7 @@ import numpy as np
 from cube import ALLOWED, INVERSE, SOLVED
 from finish import CORNERS, WINGS
 
+from cuda444.g2geom import CT
 from cuda444.stage import U, run, sync
 
 SITES = np.r_[CORNERS.ravel(), WINGS[:12].ravel()]
@@ -24,7 +25,10 @@ def perm48(cube):
 
 
 class Radius:
-    def __init__(self, cube, *, full_cube=False):
+    def __init__(self, cube, *, full_cube=False, pair_goals=False):
+        if pair_goals and not full_cube:
+            raise ValueError("arbitrary goals require the full move set")
+        self.pair_goals = pair_goals
         self.cube = cube
         # Full 4x4 indexes three moves from each end plus a filter for seven.
         half = 3 if full_cube else 4
@@ -32,16 +36,25 @@ class Radius:
         self.fanout = 28 if full_cube else 19
         self.sites = np.arange(96) if full_cube else SITES
         width = len(self.sites)
-        options = ("--std=c++17", "-DFULL_CUBE=1") if full_cube else ("--std=c++17",)
+        options: tuple[str, ...] = (
+            ("--std=c++17", "-DFULL_CUBE=1") if full_cube else ("--std=c++17",)
+        )
+        if pair_goals:
+            options += ("-DPAIR_GOALS=1",)
         self.mod = cp.RawModule(
             code=Path(__file__).with_suffix(".cu").read_text(), options=options
         )
         self.base = np.random.default_rng(8149).integers(
             1, 2**32, size=(2, width), dtype=U
         )
+        # For distinct centre targets only the identifiable pieces can be
+        # renamed. Omit centre contributions from the hash, then require
+        # the actual requested centre pattern in the exact check below.
+        if pair_goals:
+            self.base[:, CT] = 0
         self.move = cube.perm if full_cube else perm48(cube)
         paths = [np.arange(width, dtype=np.uint8)[None]]
-        self.pred = [None]
+        self.pred = [(np.empty(0, U), np.empty(0, np.uint8))]
         last = np.array([27])
         for d in range(self.max_scan):
             row, last = np.nonzero(ALLOWED[last, : len(self.move)])
@@ -53,6 +66,14 @@ class Radius:
         self.single = self.weights_for(np.concatenate(paths[:2]))
         left = np.concatenate(paths[: half + 1])
         right = np.concatenate(paths)
+        self.pair_args: tuple = ()
+        if pair_goals:
+            self.pair_args = (
+                cp.asarray(left),
+                cp.asarray(left.argsort(1).astype(np.uint8)),
+                cp.asarray(CT.astype(np.uint8)),
+                len(left),
+            )
         self.n = len(left)
         states = cp.asarray(SOLVED[self.sites][left])
         first = np.full(self.n, 255, dtype=np.uint8)
@@ -118,7 +139,11 @@ class Radius:
         d = int(self.lengths.searchsorted(index, side="right"))
         return self.path(d, index - (int(self.lengths[d - 1]) if d else 0))
 
-    def scan(self, x, d):
+    def scan(self, x, d, *, targets=None):
+        if self.pair_goals != (targets is not None):
+            raise ValueError("target mode does not match index")
+        if targets is not None and targets.shape != x.shape:
+            raise ValueError("one target per root required")
         n = len(x)
         m = len(self.paths[d])
         assert n * m < 2**32 - 128
@@ -154,10 +179,17 @@ class Radius:
             self.table,
             self.count,
             self.out,
+            *((targets, *self.pair_args) if self.pair_goals else ()),
         )
         v = min(int(self.count[0]), len(self.out))
-        answers = []
-        for j, k, i, label in self.out[:v].get().tolist():
+        answers: list[tuple[int, list[int]]] = []
+        hits = self.out[:v].get()
+        if not v:
+            return answers, h
+        rows = cp.asarray(hits[:, 0])
+        inputs = x[rows].get()
+        goals = None if targets is None else targets[rows].get()
+        for row, (j, k, i, label) in enumerate(hits.tolist()):
             left, right = divmod(label, self.n)
             path = (
                 self.path(d, k)
@@ -167,10 +199,13 @@ class Radius:
                     for z in reversed(self.decode(left) + self.decode(right))
                 ]
             )
-            y = x[j].get()
+            y = inputs[row]
             for turn in path:
                 y = y[self.move[turn]]
-            if np.array_equal(y, SOLVED[self.sites]):
+            goal = SOLVED[self.sites]
+            if goals is not None:
+                goal[CT] = goals[row, CT]
+            if np.array_equal(y, goal):
                 answers.append((j, path))
         return answers, h
 

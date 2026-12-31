@@ -70,7 +70,12 @@ K screen(u n, u m, u depth, const unsigned char *x, const u *w, const ul *filter
     }
 }
 K verify9(u n, int d, const uint2 *list, const unsigned char *x, const unsigned char *p,
-          const u *w, const ul *table, u *count, uint4 *out) {
+          const u *w, const ul *table, u *count, uint4 *out
+#ifdef PAIR_GOALS
+          , const unsigned char *goals, const unsigned char *short_paths,
+          const unsigned char *inverse, const unsigned char *centres, u side
+#endif
+          ) {
     u i = IX;
     if (i >= n * SLOTS)
         return;
@@ -91,6 +96,28 @@ K verify9(u n, int d, const uint2 *list, const unsigned char *x, const unsigned 
     u at = h & MASK;
     while (ul v = table[at]) {
         if (!((v ^ h) >> 32)) {
+#ifdef PAIR_GOALS
+            // Projected matches can flood the output when only centres differ.
+            // Test the centre action of prefix, single, right^-1, left^-1.
+            u label = (u)v - 1;
+            const auto left = inverse + (label / side) * WIDTH;
+            const auto right = inverse + (label % side) * WIDTH;
+            const auto single = short_paths + k * WIDTH;
+            const auto prefix = p + q.y * WIDTH;
+            const auto goal = goals + q.x * WIDTH;
+            bool ok = true;
+            for (u t = 0; t < 24; ++t) {
+                u site = centres[t];
+                if (a[prefix[single[right[left[site]]]]] != goal[site]) {
+                    ok = false;
+                    break;
+                }
+            }
+            if (!ok) {
+                at = (at + 1) & MASK;
+                continue;
+            }
+#endif
             u slot = atomicAdd(count, 1);
             if (slot < 8192)
                 out[slot] = make_uint4(q.x, q.y, k, (u)v - 1);
