@@ -7,14 +7,16 @@ After the actual inner reduction, the projected 5x5 D network can move those
 remaining pieces while also choosing the first edge partition.
 """
 
+import argparse
 from copy import copy
+from pathlib import Path
 
 import numpy as np
 import torch
 from five_flex import make_search
 from n_model import ACTIONS, layout
 from n_solve import Orbits
-from six_axes_joint import JointAxes
+from six_axes_joint import JointAxes, Walks
 
 
 class Deferred:
@@ -55,7 +57,7 @@ class Deferred:
         return self.model(clean, parity & 2)
 
 
-def configure(engine, folder, limit=16, mask=False):
+def configure(engine, folder, limit=16, mask=False, trained=False):
     """Return a separate 6x6 solver from an axes-sym or adapted U/T engine."""
     front = copy(engine.front)
     if (
@@ -67,9 +69,65 @@ def configure(engine, folder, limit=16, mask=False):
     ):
         raise ValueError("jump needs the six-layer joint U and regular T search")
     front.idx = copy(front.idx)
-    u = Deferred(engine.g, front.models["u"], front.idx.device, limit, mask)
+    dev = front.idx.device
+    model = front.models["u"]
+    if trained:
+        with np.load(Path(folder) / "jump6.npz", allow_pickle=False) as archive:
+            model = JointAxes.load(engine.g, "u", archive).to(dev)
+        if torch.device(dev).type == "cuda":
+            model = model.bfloat16()
+    u = Deferred(engine.g, model, dev, limit, mask or trained)
     front.models = {**front.models, "u": u}
     bridge = make_search(folder, engine.relay, "joint")
     # Orbits.reduce chooses an R/L-aligned frame, reads the actual projected
     # outer-wing sign and uses D,P,E rather than labelling an unstaged C root.
     return Orbits(engine.g, engine.relay, front, bridge)
+
+
+class ProjectedWalks(Walks):
+    """Mask only the examples consumed by the network, after legal reverse walks."""
+
+    sites: torch.Tensor
+    odd: torch.Tensor
+
+    def __init__(self, g, device):
+        super().__init__(g, device)
+        self.mask = Deferred(g, None, device).mask
+        # The inherited sampler resamples turns that do no visible work.
+        # Apply its test to the smaller target and the retained sign only.
+        self.sites = self.sites[~self.mask[self.sites]]
+        self.odd = self.odd & 2
+
+    def draw(self, n, stream):
+        states, parity, moves, distance = super().draw(n, stream)
+        return torch.where(self.mask, self.home, states), parity, moves, distance
+
+
+def main() -> None:
+    from five_stage_train import optimize
+    from n_geometry import Geometry
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--folder", type=Path, default=Path("."))
+    parser.add_argument("--out", type=Path, default=Path("jump6.npz"))
+    parser.add_argument("--steps", type=int, default=12288)
+    parser.add_argument("--batch", type=int, default=4096)
+    args = parser.parse_args()
+    base = args.folder / "axes6.npz"
+    if args.out.suffix != ".npz" or args.out.resolve() == base.resolve():
+        parser.error("use a new .npz checkpoint separate from axes6.npz")
+    if not torch.cuda.is_available() or args.steps < 1 or args.batch < 2:
+        parser.error("requires CUDA, a positive step count and a batch of at least two")
+    print(torch.cuda.get_device_name(), args, flush=True)
+    g = Geometry(6)
+    torch.manual_seed(3471)
+    archive: dict = {}
+    with torch.cuda.stream(torch.cuda.Stream()):
+        with np.load(base, allow_pickle=False) as weights:
+            model = JointAxes.load(g, "u", weights).cuda().train()
+        optimize(model, ProjectedWalks(g, "cuda"), "u", args, archive, 216)
+        np.savez(args.out, **archive)
+
+
+if __name__ == "__main__":
+    main()
