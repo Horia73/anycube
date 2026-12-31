@@ -47,18 +47,19 @@ def features(profile):
 
 
 class CostNet(nn.Module):
-    """Each pass reuses all blocks. Both exits estimate suffix costs from 12 to 24."""
+    """Each pass reuses all blocks. Both exits estimate the distribution of suffix costs."""
 
     eye: torch.Tensor
 
-    def __init__(self, width=128, blocks=2):
+    def __init__(self, width=128, blocks=2, minimum=12):
         super().__init__()
         self.probe = nn.Linear(128, width)
         self.position = nn.Linear(96 * 6, width)
         self.summary = nn.Parameter(torch.randn(1, 1, width) * 0.12)
         self.layers = nn.Sequential(*(Block(width) for _ in range(blocks)))
         self.exits = nn.ModuleList(
-            nn.Sequential(nn.LayerNorm(width), nn.Linear(width, 13)) for _ in range(2)
+            nn.Sequential(nn.LayerNorm(width), nn.Linear(width, 25 - minimum))
+            for _ in range(2)
         )
         self.register_buffer("eye", torch.eye(6), persistent=False)
 
@@ -78,14 +79,23 @@ class CostNet(nn.Module):
 
 def risk(logits, paid, temperature=0.8):
     # A lower score favours short usable tails even when their mean is similar.
-    lengths = torch.arange(12, 25, device=logits.device, dtype=torch.float32)
+    lengths = torch.arange(
+        25 - logits.shape[-1], 25, device=logits.device, dtype=torch.float32
+    )
     return paid.float() - temperature * torch.logsumexp(
         logits.log_softmax(-1) - lengths / temperature, dim=-1
     )
 
 
-def objective(logits, paid, y, siblings):
-    ce = F.cross_entropy(logits, (y.long() - 12).clamp(0, 12))
+def cost_loss(logits, y):
+    low = 25 - logits.shape[-1]
+    return F.cross_entropy(logits, y.long().clamp(low, 24) - low)
+
+
+def objective(logits, paid, y, siblings, real=None):
+    ce = cost_loss(logits, y)
+    # Independent short walks only supervise cost, never sibling preferences.
+    logits, paid, y = logits[:real], paid[:real], y[:real]
     target = (-(paid + y).float().view(-1, siblings) / 0.8).softmax(-1)
     score = -risk(logits, paid).view(-1, siblings) / 0.8
     return ce + 0.65 * F.cross_entropy(score, target)
@@ -99,9 +109,9 @@ def evaluate(model, x, state, p, y, batch=512):
             for j in range(0, len(x), batch)
         ]
     exits = [torch.cat(items) for items in zip(*results, strict=True)]
-    return [
-        float(F.cross_entropy(a, (y.long() - 12).clamp(0, 12))) for a in exits
-    ], torch.stack([risk(a, p) for a in exits])
+    return [float(cost_loss(a, y)) for a in exits], torch.stack(
+        [risk(a, p) for a in exits]
+    )
 
 
 def prepare(data, device):
@@ -131,16 +141,17 @@ def prepare(data, device):
         return subset(0), subset(1), len(counts), int(counts.min())
 
 
-def train(args, data, name, width, blocks):
+def train(args, data, name, width, blocks, minimum=12, extra=0):
     xval, valid, nroots, size = data
     x, state, paid, y = xval
     torch.manual_seed(args.seed)
-    net = CostNet(width, blocks).cuda()
+    net = CostNet(width, blocks, minimum).cuda()
     nparams = sum(a.numel() for a in net.parameters())
     gen = torch.Generator(device="cuda").manual_seed(args.seed + 1)
     batch = args.batch
     siblings = 16
-    ix = torch.zeros(batch, dtype=torch.long, device="cuda")
+    mixgen = torch.Generator(device="cuda").manual_seed(args.seed + 2)
+    ix = torch.zeros(batch + extra, dtype=torch.long, device="cuda")
     rate = torch.tensor(0.0, device="cuda")
     opt = torch.optim.AdamW(
         net.parameters(), lr=rate, weight_decay=0.05, fused=True, capturable=True
@@ -151,8 +162,8 @@ def train(args, data, name, width, blocks):
         opt.zero_grad(set_to_none=True)
         with torch.autocast("cuda", dtype=torch.bfloat16):
             first, last = net(x[ix], state[ix])
-            loss = 0.5 * objective(first, paid[ix], y[ix], siblings) + objective(
-                last, paid[ix], y[ix], siblings
+            loss = 0.5 * objective(first, paid[ix], y[ix], siblings, batch) + objective(
+                last, paid[ix], y[ix], siblings, batch
             )
         loss.backward()
         torch.nn.utils.clip_grad_norm_(net.parameters(), 1.0)
@@ -167,7 +178,13 @@ def train(args, data, name, width, blocks):
         pick = torch.randint(
             size, (batch // siblings, siblings), device="cuda", generator=gen
         )
-        ix.copy_((parent * size + pick).flatten())
+        ix[:batch].copy_((parent * size + pick).flatten())
+        if extra:
+            ix[batch:].copy_(
+                torch.randint(
+                    nroots * size, len(x), (extra,), device="cuda", generator=mixgen
+                )
+            )
         lr = 0.00055 if width < 512 else 0.000105
         rate.fill_(
             lr * min(i / 144, 1) * (0.55 + 0.45 * math.cos(math.pi * i / args.steps))
@@ -189,7 +206,8 @@ def train(args, data, name, width, blocks):
                 "blocks": blocks,
                 "params": nparams,
                 "step": i,
-                "draws": i * batch,
+                "draws": i * (batch + extra),
+                "minimum": minimum,
                 "nll": metrics,
                 "seconds": round(time.monotonic() - t0, 3),
             }
@@ -211,7 +229,7 @@ def train(args, data, name, width, blocks):
 
 def load(folder, name):
     spec = json.loads((folder / (name + ".json")).read_text())
-    model = CostNet(spec["width"], spec["blocks"])
+    model = CostNet(spec["width"], spec["blocks"], spec.get("minimum", 12))
     with np.load(folder / (name + ".npz"), allow_pickle=False) as data:
         model.load_state_dict({k: torch.from_numpy(a) for k, a in data.items()})
     if sum(p.numel() for p in model.parameters()) != spec["params"]:

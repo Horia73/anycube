@@ -118,11 +118,17 @@ def evaluate(args, rows, ends):
                 for s in (
                     "normal",
                     "desktop_1",
-                    "small2_1",
-                    "large2_1",
+                    *(
+                        ("wide2_1", "prior2_1")
+                        if args.rare
+                        else ("small2_1", "large2_1")
+                    ),
                     "desktop_8",
-                    "small2_8",
-                    "large2_8",
+                    *(
+                        ("wide2_8", "prior2_8")
+                        if args.rare
+                        else ("small2_8", "large2_8")
+                    ),
                     "best",
                 )
             },
@@ -132,6 +138,7 @@ def evaluate(args, rows, ends):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--folder", type=Path, default=Path("target/endpoint"))
+    parser.add_argument("--rare", action="store_true")
     parser.add_argument("--prepare", action="store_true")
     parser.add_argument("--input", type=Path)
     parser.add_argument("--data", type=Path)

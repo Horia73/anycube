@@ -20,7 +20,7 @@ def distinct(g, endpoints, paid):
     return np.array(sorted(best.values()))
 
 
-def panel(data, folder, reference, cube):
+def panel(data, folder, reference, cube, extra=None):
     with np.load(data, allow_pickle=False) as t:
         test = t["split"] == 2
         g = t["g"][test]
@@ -61,6 +61,14 @@ def panel(data, folder, reference, cube):
         early, full = np.load(folder / (arm + ".npy"), allow_pickle=False)
         methods[arm + "2"] = early
         methods[arm + "4"] = full
+    if extra:
+        with np.load(extra, allow_pickle=False) as t:
+            for name in ("prefix", "desktop", "probe"):
+                if not np.allclose(t[name], methods[name], rtol=0, atol=1e-4):
+                    raise ValueError("unmatched control scores")
+            for name in ("wide2", "wide4", "prior2", "prior4"):
+                methods[name] = t[name]
+                methods["mean_" + name] = t["mean_" + name]
     if not all(
         score.shape == (len(g),) and np.isfinite(score).all()
         for score in methods.values()
@@ -180,6 +188,7 @@ def main():
     p.add_argument("--models", type=Path, required=True)
     p.add_argument("--geometry", type=Path, required=True)
     p.add_argument("--reference", type=Path, default=Path("bench/direct444-ranked.tsv"))
+    p.add_argument("--extra", type=Path)
     p.add_argument("--plan", type=Path)
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--deep", type=Path)
@@ -187,7 +196,7 @@ def main():
     args = p.parse_args()
     cube = Cube(args.geometry)
     cases, g, roots, ends, words, _, methods = panel(
-        args.data, args.models, args.reference, cube
+        args.data, args.models, args.reference, cube, args.extra
     )
     if args.plan:
         plan(args.plan, g, roots, methods, words, 8)

@@ -116,6 +116,7 @@ def main():
     parser.add_argument(
         "--reference", type=Path, default=Path("bench/direct444-reopen.tsv")
     )
+    parser.add_argument("--rare", action="store_true")
     parser.add_argument("--prepare", action="store_true")
     parser.add_argument("--input", type=Path)
     parser.add_argument("--data", type=Path)
