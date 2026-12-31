@@ -1,6 +1,6 @@
 # Hybrid search in the local app
 
-[Mac measurements and paired solutions](../../bench/mac-hybrid.md)
+[Mac measurements and paired solutions](../../bench/mac-hybrid.md) · [Installed version and Deep comparison](../../bench/mac-deep.md)
 
 The local app exposes two optional hybrid settings for sizes 4 through 50.
 The native `solve` command accepts them through 64. The portable inference

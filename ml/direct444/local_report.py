@@ -37,7 +37,10 @@ def audit(rows):
         deep = max((i for i, t in enumerate(turns, 1) if t[0].isdigit()), default=0)
         if (deep, last) != (int(row["last_deep"]), int(row["last_wide"])):
             raise ValueError("wrong segment boundaries")
-        groups[n, row["seed"], row["case"]][row["mode"]] = row
+        group = groups[n, row["seed"], row["case"]]
+        if row["mode"] in group:
+            raise ValueError("two positions for one case and search mode")
+        group[row["mode"]] = row
     if not groups:
         raise ValueError("empty input")
     for group in groups.values():
@@ -135,15 +138,41 @@ def main():
     parser.add_argument(
         "--prefix-control", nargs=2, type=Path, metavar=("BINARY", "OUTPUT")
     )
+    parser.add_argument("--installed", nargs="+", type=Path, help="stock Normal panels")
+    parser.add_argument("--save", type=Path, help="save the audited combined panel")
     args = parser.parse_args()
     rows: list[dict] = []
     for path in args.panels:
         with path.open() as f:
             rows.extend(csv.DictReader(f, delimiter="\t"))
+    for path in args.installed or ():
+        with path.open() as f:
+            for row in csv.DictReader(f, delimiter="\t"):
+                if row["mode"] != "normal":
+                    parser.error("--installed expects panels from --only-normal")
+                rows.append({**row, "mode": "installed"})
+    if args.installed and any("installed" not in p for p in audit(rows).values()):
+        parser.error("missing installed result")
     if args.prefix_control:
         binary, output = args.prefix_control
         rows.extend(prefix_control(binary, rows, output))
     summarize(rows)
+    if args.save:
+        order = ["installed", "normal", "rapid", "deep"]
+
+        def sort_key(r):
+            mode = r["mode"]
+            return (
+                int(r["size"]),
+                int(r["seed"]),
+                int(r["case"]),
+                order.index(mode) if mode in order else len(order),
+            )
+
+        with args.save.open("w") as f:
+            writer = csv.DictWriter(f, FIELDS, delimiter="\t", lineterminator="\n")
+            writer.writeheader()
+            writer.writerows(sorted(rows, key=sort_key))
 
 
 if __name__ == "__main__":

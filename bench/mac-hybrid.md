@@ -1,5 +1,7 @@
 # AnyCube Hybrid pe Mac
 
+[Comparația cu aplicația instalată și Deep](mac-deep.md) folosește un subset din aceste poziții și încă un caz pe 20×20. „Normal” din tabelul de mai jos este Classic Full din versiunea curentă.
+
 Pe un Mac cu M1 Pro și 16 GiB, **Rapid a redus media pe 6×6 de la 108,60 la 105,75 mutări**. Pe 4×4, diferența a fost de numai 0,10 mutări. Rapid a durat mai mult decât Normal. Ținta de sub 100 în medie pe 6×6 rămâne deschisă.
 
 [Poziții și soluții](mac-hybrid.tsv) · [Controlul selecției](mac-hybrid-prefix.tsv) · [Instalare și reproducere](../ml/direct444/LOCAL.md)

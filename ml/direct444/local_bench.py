@@ -119,7 +119,11 @@ def panel(binary, proc, n, seed, count, modes, output):
         replay = []
         rows = []
         for i, facelets in enumerate(states):
-            for mode in modes if i % 2 else modes[::-1]:
+            # One request per mode on the warmup. For three-way panels
+            # rotate the first mode so no mode always runs in the middle.
+            offset = (i - 1) % len(modes)
+            order = modes[offset:] + modes[:offset] if i else modes[::-1]
+            for mode in order:
                 r = call(proc, n, facelets, mode)
                 replay.append(scrambles[i] + "\t" + r["solution"] + "\n")
                 if i == 0:
@@ -144,11 +148,20 @@ def main():
     parser.add_argument("binary", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("panels", nargs="+", help="SIZE:COUNT pairs")
+    parser.add_argument(
+        "--generator", type=Path, help="use a common binary for scrambles and replay"
+    )
     parser.add_argument("--seed", type=int, default=17340900)
-    parser.add_argument("--deep", action="store_true")
+    choice = parser.add_mutually_exclusive_group()
+    choice.add_argument("--deep", action="store_true")
+    choice.add_argument(
+        "--only-normal", action="store_true", help="time a separate stock binary"
+    )
     args = parser.parse_args()
     args.output.mkdir(exist_ok=True, parents=True)
     modes = ["normal", "rapid"] + (["deep"] if args.deep else [])
+    if args.only_normal:
+        modes = ["normal"]
     with subprocess.Popen(
         [args.binary, "app", "--worker"],
         text=True,
@@ -160,7 +173,15 @@ def main():
                 n, count = map(int, spec.split(":"))
                 if not 4 <= n <= 64 or count < 1:
                     parser.error("use sizes 4..64 with at least one case")
-                panel(args.binary, proc, n, args.seed + n, count, modes, args.output)
+                panel(
+                    args.generator or args.binary,
+                    proc,
+                    n,
+                    args.seed + n,
+                    count,
+                    modes,
+                    args.output,
+                )
         finally:
             assert proc.stdin
             proc.stdin.close()
