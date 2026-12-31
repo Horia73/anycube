@@ -19,14 +19,15 @@ class Samples:
         self.inv = torch.tensor(INVERSE, device=device)
         self.odd = torch.tensor(WIDE_Q, dtype=torch.long, device=device)
         self.key = key
-        self.length = STEPS[key]
-        actions = np.array(ACTIONS[key])
+        self.length = 21 if key == "z" else STEPS[key]
+        actions = np.arange(18) if key == "z" else np.array(ACTIONS[key])
         smaller = {
             "a": B + [3, 4, 5, 12, 13, 14],
             "b": H,
             "c": G,
             "p": E,
             "e": list(range(18)),
+            "z": [],
         }[key]
         exits = np.setdiff1d(actions, smaller)
         self.first = torch.tensor(exits, device=device)
@@ -63,8 +64,8 @@ class Samples:
 def train(cube, key, args, archive):
     start = time.monotonic()
     torch.manual_seed(9431 + ord(key))
-    width = 768 if key in "pe" else 512
-    net = Stage(cube, key, width, 3).cuda().train()
+    width = 768 if key in "pez" else 512
+    net = Stage(cube, key, width, 4 if key == "z" else 3).cuda().train()
     source = Samples(cube, key, "cuda")
     gen = torch.Generator(device="cuda").manual_seed(751925 + ord(key))
     b = args.batch

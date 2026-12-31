@@ -7,7 +7,7 @@ import numpy as np
 import torch
 from five import HOME, INVERSE, LEGAL, Five, Net5
 from five_bench import check
-from five_relay import Relay
+from five_relay import Outer, Relay
 from five_search import Index
 from five_stage_train import Samples
 from five_stages import ACTIONS, RL, SIDE, WIDE_Q, E, G, Stage, center_orbit, wing_sign
@@ -145,3 +145,50 @@ class FiveStagesTest(unittest.TestCase):
         result = solver.solve(start, width=128, keep=8, extra=0, cap=4, attempts=8)
         self.assertIsNotNone(result["word"])
         c.verify(start, result["word"])
+
+    def test_relabel_and_reframe(self):
+        c = self.cube
+        stage = Stage(c, "c", 32, 1).eval()
+        swapped = torch.tensor([3])
+        codes = torch.tensor([list(range(24)) + list(range(12))], dtype=torch.uint8)
+        altered = codes.clone()
+        mask = codes % 12 < 2
+        altered[mask] = (codes[mask] + 12) % 24
+        torch.testing.assert_close(stage.assigned_low(altered, swapped), codes < 12)
+        solver = Relay(Index(c, "cpu", 1), {}, None)
+        x = torch.tensor(c.apply("Rw' U B Lw F Bw2 R2")[None]).expand(6, -1)
+        seq = torch.tensor(c.moves("Fw2 B' Lw D U2 Rw' L") + [36], dtype=torch.uint8)
+        frame = solver.frames
+        held, _ = solver.reframe(x, seq, frame)
+        moves = torch.tensor(c.rotated(c.word(seq[:-1])))[frame]
+        y = torch.stack(
+            [
+                torch.tensor(c.apply(c.word(p), s.numpy()))
+                for p, s in zip(moves, held, strict=True)
+            ]
+        )
+        original, paths = solver.reframe(
+            y, torch.cat((moves, seq[-1:].expand(6, -1)), 1), frame, True
+        )
+        expected = torch.tensor(c.apply(c.word(seq[:-1]), x[0].numpy()))
+        torch.testing.assert_close(original, expected.expand(6, -1))
+        torch.testing.assert_close(paths, seq.expand(6, -1))
+
+    def test_outer_and_shared_join(self):
+        c = self.cube
+        index = Index(c, "cpu", 2)
+        final = Outer(Stage(c, "z", 32, 1).eval())
+        x, p, mv, _ = Samples(c, "z", "cpu").draw(6, torch.Generator().manual_seed(4))
+        self.assertTrue(torch.all(mv < 18))
+        self.assertTrue(torch.all(p == 0))
+        self.assertTrue(torch.all(torch.isneginf(final(x)[3][:, 18:])))
+        root = c.apply("Rw R2 F")
+        seq = torch.tensor(
+            [c.moves("F' R2") + [36], c.moves("F'") + [36, 36]], dtype=torch.uint8
+        )
+        states = torch.tensor(np.stack([c.apply("F' R2", root), c.apply("F'", root)]))
+        result = index.solve(
+            final, root, 32, 8, "plain", initial=(states, seq, torch.tensor([2, 1]))
+        )
+        self.assertEqual(result["moves"], 3)
+        c.verify(root, result["word"])

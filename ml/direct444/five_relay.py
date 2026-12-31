@@ -15,19 +15,71 @@ from five_search import Index
 from five_stages import ACTIONS, WIDE_Q, Stage, wing_sign
 
 
+class Outer:
+    """Score only the outer turns of a verified reduction using a learned policy."""
+
+    def __init__(self, model):
+        self.model = model
+
+    def __call__(self, x):
+        d, logits = self.model(x, None)
+        logits[:, 18:] = -math.inf
+        return d, d, d, logits
+
+
 class Relay:
     def __init__(self, index, models, final):
         self.idx = index
         self.models = models
         self.final = final
         dev = index.device
+        cube = index.cube
+        _, frames = np.unique(cube.colors[:, :3] % 3, axis=0, return_index=True)
+        self.frames = torch.tensor(frames, device=dev)
+        self.stickers = torch.tensor(cube.frames, dtype=torch.long, device=dev)
+        self.colors = torch.tensor(cube.colors, device=dev)
+        moves = cube.rotated(cube.word(MOVES))
+        self.unmove = torch.tensor(
+            np.column_stack((moves.argsort(1), np.full(24, 36))),
+            device=dev,
+            dtype=torch.uint8,
+        )
         self.odd = torch.tensor(WIDE_Q, dtype=torch.long, device=dev)
         self.allowed = {
             k: index.valid & torch.tensor(np.isin(MOVES, v), device=dev)[None]
             for k, v in ACTIONS.items()
         }
 
-    def transition(self, source, key, width, keep, extra, cap, stats):
+    def reframe(self, x, paths, frames, undo=False):
+        colors = self.colors[frames]
+        locations = self.stickers[frames]
+        if undo:
+            colors = colors.argsort(1).byte()
+            paths = self.unmove[frames].gather(1, paths.long())
+        else:
+            locations = locations.argsort(1)
+        return colors.gather(1, x.gather(1, locations).long()), paths
+
+    def labels(self, source, choices, stats):
+        x, _, paths, cost = source
+        options = torch.tensor(
+            [v for v in range(4096) if v.bit_count() % 2 == 0], device=x.device
+        )
+        net = self.models["c"]
+        # Apply the same network to every permitted naming of the 12 edges.
+        # Only the labels change. Physical colours stay in the original frame.
+        selected = []
+        for part in x.split(64):
+            labels = options.repeat(len(part))
+            repeated = part.repeat_interleave(len(options), dim=0)
+            value, _ = net(repeated, labels)
+            stats["evals"] += len(labels)
+            order = value.view(len(part), -1).topk(choices, largest=False).indices
+            selected.append(options[order].flatten())
+        ids = torch.arange(len(x), device=x.device).repeat_interleave(choices)
+        return x[ids], torch.cat(selected), paths[ids], cost[ids]
+
+    def transition(self, source, key, width, keep, extra, cap, stats, price=0.55):
         idx = self.idx
         dev = idx.device
         x, parity, paths, cost = source
@@ -62,7 +114,7 @@ class Relay:
             back.masked_fill_(last == 36, 0)
             penalty = (0.60 * debt + 0.35 * back)[:, None] - logp
             score = (
-                ((value + 0.55 * cost)[:, None] + 0.26 * penalty)
+                ((value + price * cost)[:, None] + 0.26 * penalty)
                 .masked_fill(~valid | goal[:, None], math.inf)
                 .flatten()
             )
@@ -73,6 +125,8 @@ class Relay:
             parent, m = best // 36, best % 36
             children = x[parent[:, None], idx.moves[m]]
             keys = idx.hash(children)
+            if key == "c":
+                keys = keys + parity[parent] * 0x1DB49F3A993
             ordered, at = keys.sort(stable=True)
             take = visited[ordered & (slots - 1)] != ordered
             take[1:] &= ordered[1:] != ordered[:-1]
@@ -99,7 +153,19 @@ class Relay:
         return tuple(v[use] for v in batch)
 
     @torch.inference_mode()
-    def solve(self, root, width=8192, keep=256, extra=3, cap=36, attempts=2):
+    def solve(
+        self,
+        root,
+        width=8192,
+        keep=256,
+        extra=3,
+        cap=36,
+        attempts=2,
+        labels=0,
+        shared=False,
+        frames=False,
+        price=0.55,
+    ):
         dev = self.idx.device
         source = (
             torch.tensor(root[None], device=dev),
@@ -107,12 +173,44 @@ class Relay:
             torch.full((1, len(ACTIONS) * cap), 36, device=dev, dtype=torch.uint8),
             torch.zeros(1, device=dev, dtype=torch.long),
         )
+        if frames:
+            x, parity, paths, cost = source
+            x, paths = self.reframe(x.expand(len(self.frames), -1), paths, self.frames)
+            source = (
+                x,
+                parity.expand(len(x)),
+                torch.cat((paths.expand(len(x), -1), self.frames[:, None].byte()), 1),
+                cost.expand(len(x)),
+            )
         stats = {"evals": 0, "word": None, "moves": None}
         for key in ACTIONS:
-            source = self.transition(source, key, width, keep, extra, cap, stats)
+            if key == "c" and labels:
+                source = self.labels(source, labels, stats)
+            source = self.transition(source, key, width, keep, extra, cap, stats, price)
             if source is None:
                 return stats
         x, _, paths, cost = source
+        if frames:
+            x, paths = self.reframe(x, paths[:, :-1], paths[:, -1].long(), undo=True)
+        if shared:
+            result = self.idx.solve(
+                self.final,
+                root,
+                width,
+                42,
+                "plain",
+                initial=(x, paths, cost),
+                price=0.7 if price == 0.55 else price,
+            )
+            stats["evals"] += result["evals"]
+            if result["word"] is not None:
+                stats.update(
+                    word=result["word"],
+                    moves=result["moves"],
+                    prefix=result["moves"] - result["depth"] - result["gap"],
+                    gap=result["gap"],
+                )
+            return stats
         for i in range(min(attempts, len(x))):
             if stats["moves"] is not None and int(cost[i]) + 15 >= stats["moves"]:
                 break
@@ -157,6 +255,12 @@ def run(args):
         "extra": args.extra,
         "attempts": args.attempts,
     }
+    if args.outer:
+        config["outer"] = True
+    if args.labels or args.shared:
+        config.update(labels=args.labels, shared=args.shared)
+    if args.frames or args.price != 0.55:
+        config.update(frames=args.frames, price=args.price)
     start = 0
     if args.out.exists():
         for line in args.out.read_text().splitlines():
@@ -173,7 +277,12 @@ def run(args):
     index = Index(cube, "cuda")
     with np.load("stages.npz", allow_pickle=False) as archive:
         models = {k: Stage.load(cube, k, archive).cuda().bfloat16() for k in ACTIONS}
-    solver = Relay(index, models, Net5.load(cube, args.model, "cuda").bfloat16())
+    if args.outer:
+        with np.load(args.model, allow_pickle=False) as archive:
+            final = Outer(Stage.load(cube, "z", archive).cuda().bfloat16())
+    else:
+        final = Net5.load(cube, args.model, "cuda").bfloat16()
+    solver = Relay(index, models, final)
     torch.cuda.synchronize()
     print(
         torch.cuda.get_device_name(),
@@ -186,7 +295,16 @@ def run(args):
         for i in range(start, len(roots)):
             t = time.monotonic()
             stats = solver.solve(
-                roots[i], args.width, args.keep, args.extra, args.cap, args.attempts
+                roots[i],
+                args.width,
+                args.keep,
+                args.extra,
+                args.cap,
+                args.attempts,
+                args.labels,
+                args.shared,
+                args.frames,
+                args.price,
             )
             torch.cuda.synchronize()
             stats["seconds"] = time.monotonic() - t
@@ -217,6 +335,11 @@ def main():
     parser.add_argument("--keep", type=int, default=512)
     parser.add_argument("--cap", type=int, default=36)
     parser.add_argument("--attempts", type=int, default=2)
+    parser.add_argument("--labels", type=int, default=0, choices=range(17))
+    parser.add_argument("--shared", action="store_true")
+    parser.add_argument("--outer", action="store_true")
+    parser.add_argument("--frames", action="store_true")
+    parser.add_argument("--price", type=float, default=0.55)
     parser.add_argument("--audit", action="store_true")
     args = parser.parse_args()
     if min(args.width, args.keep, args.cap, args.attempts) < 1 or args.extra < 0:

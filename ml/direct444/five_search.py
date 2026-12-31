@@ -57,14 +57,18 @@ class Index:
             suffix.append(int(INVERSE[r - 1]))
         return suffix
 
-    def lookup(self, root, hashes, paths):
+    def lookup(self, root, hashes, paths, costs=None):
         i = torch.searchsorted(self.keys, hashes).clamp_max_(len(self.keys) - 1)
         hits = (self.keys[i] == hashes).nonzero().flatten()
         if not len(hits):
             return None
-        for row in hits[self.codes[i[hits]].argsort()].tolist():
+        order = self.codes[i[hits]]
+        if costs is not None:
+            lengths = sum((order >= 37**k).long() for k in range(self.radius))
+            order = lengths + costs[hits]
+        for row in hits[order.argsort()].tolist():
             suffix = self.decode(int(self.codes[i[row]]))
-            word = self.cube.word(paths[row].tolist() + suffix)
+            word = self.cube.word([m for m in paths[row].tolist() if m != 36] + suffix)
             # A matching hash never constitutes proof of a solution.
             if np.array_equal(self.cube.apply(word, root), HOME):
                 return word, len(suffix)
@@ -84,7 +88,7 @@ class Index:
         return axes, wrong, split
 
     @torch.inference_mode()
-    def solve(self, model, root, width, limit, style="blend"):
+    def solve(self, model, root, width, limit, style="blend", initial=None, price=0.7):
         if (
             width < 1
             or limit < self.radius
@@ -94,19 +98,23 @@ class Index:
         dev = self.device
         visited_size = 1 << (width * 64 - 1).bit_length()
         visited = torch.zeros(visited_size, dtype=torch.long, device=dev)
-        x = torch.tensor(root[None], device=dev)
+        costs = None
+        if initial is None:
+            x = torch.tensor(root[None], device=dev)
+            paths = torch.empty((1, 0), dtype=torch.uint8, device=dev)
+        else:
+            x, paths, costs = initial
         hashes = self.hash(x)
-        last = torch.full((1,), 36, device=dev)
-        paths = torch.empty((1, 0), dtype=torch.uint8, device=dev)
-        debt = torch.zeros(1, device=dev)
+        last = torch.full((len(x),), 36, device=dev)
+        debt = torch.zeros(len(x), device=dev)
         best = torch.full((5,), 151, device=dev)
         stats: dict = {"evals": 0, "word": None, "moves": None}
         for depth in range(limit - self.radius + 1):
             stats["depth"] = depth
-            hit = self.lookup(root, hashes, paths)
+            hit = self.lookup(root, hashes, paths, costs)
             if hit is not None:
                 word, gap = hit
-                stats.update(word=word, gap=gap, moves=depth + gap)
+                stats.update(word=word, gap=gap, moves=len(word.split()))
                 break
             if depth == limit - self.radius:
                 break
@@ -137,6 +145,8 @@ class Index:
                 )
                 if style == "guided":
                     value = value + 0.24 * axes + 0.08 * wrong + 0.16 * split
+            if costs is not None:
+                value = value + price * costs
             p = logits.log_softmax(1)
             back = (
                 p.gather(1, self.inv[last, None]).flatten() + math.log(36)
@@ -164,6 +174,8 @@ class Index:
                 0, hashes & (visited_size - 1), hashes, "amax", include_self=False
             )
             last, parent = m[keep], parent[keep]
+            if costs is not None:
+                costs = costs[parent]
             paths = torch.cat((paths[parent], last[:, None].byte()), 1)
             debt = penalty.flatten()[idx[keep]]
         if stats["evals"]:

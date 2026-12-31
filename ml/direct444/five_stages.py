@@ -55,8 +55,9 @@ SITES = {
     "c": RL,
     "p": SIDE,
     "e": CENTRES,
+    "z": CENTRES,
 }
-DIM = {"a": 48, "b": 40, "c": 56, "p": 344, "e": 208}
+DIM = {"a": 48, "b": 40, "c": 56, "p": 344, "e": 208, "z": 672}
 
 
 def wing_sign(x):
@@ -90,6 +91,10 @@ class Stage(nn.Module):
     target: torch.Tensor
     weights: torch.Tensor
     accept: torch.Tensor
+    pieces: torch.Tensor
+    turns: torch.Tensor
+    pair: torch.Tensor
+    eye: torch.Tensor
 
     def __init__(self, cube, key, width=512, blocks=3):
         super().__init__()
@@ -113,6 +118,34 @@ class Stage(nn.Module):
             self.register_buffer(
                 "accept", torch.tensor(np.unique(mask)), persistent=False
             )
+        if key == "z":
+            active = cube.perm[::3].T != np.arange(150)[:, None]
+            _, group, count = np.unique(
+                active, axis=0, return_inverse=True, return_counts=True
+            )
+            corners = np.stack(
+                [
+                    np.flatnonzero(group.ravel() == i)[:2]
+                    for i in np.flatnonzero(count == 3)
+                ]
+            )
+            pieces = np.concatenate((MID, corners))
+            colors = HOME[cube.frames[:, pieces]]
+            codes = 6 * colors[:, :, 0] + colors[:, :, 1]
+            table = np.full((20, 36), 24, dtype=np.uint8)
+            table[np.arange(20), codes] = np.arange(24)[:, None]
+            if ((table < 24).sum(1) != 24).any():
+                raise ValueError("ambiguous piece frame")
+            self.register_buffer(
+                "pieces", torch.tensor(pieces.T.ravel()), persistent=False
+            )
+            self.register_buffer("turns", torch.tensor(table), persistent=False)
+            self.register_buffer(
+                "pair", torch.tensor(np.stack(np.triu_indices(20, 1))), persistent=False
+            )
+            self.register_buffer(
+                "eye", torch.eye(24, dtype=torch.bool), persistent=False
+            )
         self.body = nn.Sequential(
             nn.Linear(DIM[key], width, bias=False),
             nn.BatchNorm1d(width),
@@ -121,7 +154,23 @@ class Stage(nn.Module):
             nn.Linear(width, 37),
         )
 
+    @staticmethod
+    def assigned_low(codes, labels):
+        # A bit swaps both wings and the middle-edge orientation of one
+        # colour pair. An even number of swaps preserves both parities.
+        swap = ((labels[:, None] >> (codes.long() % 12)) & 1).bool()
+        return (codes < 12) ^ swap
+
     def features(self, x, parity):
+        if self.key == "z":
+            a, b = x.index_select(1, self.pieces).chunk(2, 1)
+            rot = self.turns.gather(1, (6 * a + b).long().T).T
+            pairs = rot.index_select(1, self.pair[0]) == rot.index_select(
+                1, self.pair[1]
+            )
+            return torch.cat(
+                (self.eye[rot.long()].flatten(1), pairs, pairs[:, :2] & False), dim=1
+            )
         ct = x.index_select(1, self.sites)
         if self.key == "a":
             return ct % 3 == 1
@@ -130,7 +179,7 @@ class Stage(nn.Module):
         a, b = x.index_select(1, self.read).chunk(2, 1)
         codes = self.ids[(6 * a + b).long()]
         if self.key == "c":
-            low = codes < 12
+            low = self.assigned_low(codes, parity)
             return torch.cat((ct < 3, low, low[:, :4] & False), 1)
         first, other, mid = (codes % 12).chunk(3, 1)
         w = torch.cat((first, other), 1)
@@ -143,6 +192,8 @@ class Stage(nn.Module):
         return torch.cat((ct < 3, pairs.flatten(1), proper), 1)
 
     def done(self, x, parity):
+        if self.key == "z":
+            raise ValueError("check every sticker for the final search")
         ct = x.index_select(1, self.sites)
         if self.key == "a":
             return ((ct % 3 == 1) == (self.target % 3 == 1)).all(1)
@@ -163,11 +214,12 @@ class Stage(nn.Module):
         codes = self.ids[(6 * a + b).long()]
         low, high, mid = codes.chunk(3, 1)
         if self.key == "c":
-            return ok & (low < 12).all(1) & (high >= 12).all(1) & (mid < 12).all(1)
+            lo, hi, md = self.assigned_low(codes, parity).chunk(3, 1)
+            return ok & lo.all(1) & (~hi).all(1) & md.all(1)
         return (
             ok
             & (low[:, 8:] == mid[:, 8:]).all(1)
-            & (high[:, 8:] == mid[:, 8:] + 12).all(1)
+            & (high[:, 8:] == (mid[:, 8:] + 12) % 24).all(1)
         )
 
     def forward(self, x, parity):
