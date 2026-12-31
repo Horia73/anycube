@@ -618,6 +618,19 @@ impl Solver {
         })
     }
 
+    /// Up to `limit` canonical reduction paths of exactly `length` turns in the
+    /// supplied phase-3 frame. As in `phase3_length`, the cube must already meet
+    /// the phase-2 goal. A final outer turn belongs to the finish, so is omitted
+    /// from this search. Paths are in search order and can share endpoints.
+    pub fn phase3_paths(&self, cube: &Cube, length: usize, limit: usize) -> Vec<Vec<u8>> {
+        let (mut path, mut out) = ([0u8; 64], Vec::new());
+        if limit > 0 && length <= path.len() {
+            let (sg, mask, par) = (sigma_of(cube), ct3_mask(cube), ct3_parity(cube));
+            self.dfs3(&sg, mask, par, length, 255, 0, &mut path, 0, &mut out, limit);
+        }
+        out.into_iter().map(|(_, moves)| moves).collect()
+    }
+
     /// Enumerates phase-1 solutions of exactly `rem` more moves. Returns true when `limit` is reached.
     fn dfs1(
         &self,
