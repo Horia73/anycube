@@ -116,3 +116,4 @@ cp nx/*.npz nx/geometry.json repeat/nx/wide/staged*.npy "$out/"
 
 `matched` și `repeat/matched` păstrează ordinea efectivă a încercărilor. `records` și `repeat/records` conțin aceleași rânduri separate pe metode. Identitatea ordinii și a datelor se verifică prin `nx_matched.split_records`. Reexecutarea pe alt GPU poate schimba selecția dintre candidații cu scoruri apropiate. Pentru replicarea exactă a tabelelor se folosesc rezultatele arhivate.
 
+Fișierul `logs/commands.tsv` enumeră comenzile de calcul folosite în directoarele temporare de pe GPU. În `estimate.tsv`, tarifele și volumele transferate sunt estimări pentru această etapă, inclusiv încercările reluate.
