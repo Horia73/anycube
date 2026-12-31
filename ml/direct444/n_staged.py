@@ -13,8 +13,9 @@ def stage(g, root, word):
     n = g.n
     x = root
     ct = g.grid[:, 1:-1, 1:-1].reshape(6, -1)
-    for i, token in enumerate(word.split(), 1):
-        x = g.apply(token, x)
+    for i, token in enumerate(["", *word.split()]):
+        if i:
+            x = g.apply(token, x)
         axis = x[ct] % 3
         if not (axis == axis[:, :1]).all():
             continue

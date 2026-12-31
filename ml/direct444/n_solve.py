@@ -189,6 +189,7 @@ def main():
     parser.add_argument("--audit", action="store_true")
     parser.add_argument("--rescue", action="store_true")
     parser.add_argument("--variant", default="")
+    parser.add_argument("--nx", default="", help="large-cube search options")
     parser.add_argument("--restarts", type=int, default=0, choices=range(11))
     parser.add_argument("--device", default="cuda", choices=("cuda", "cpu"))
     args = parser.parse_args()
@@ -246,6 +247,7 @@ def main():
         if relay is not None:
             if full and n >= 8:
                 front = Generic(g, relay, folder, args.restarts)
+                front.progress = n >= 30
             elif full:
                 front = Front(g, relay, model, args.rescue, args.restarts)
         bridge = None
@@ -267,7 +269,14 @@ def main():
                     front.staged = True
                 elif isinstance(front, Front):
                     front.keys = front.keys.removeprefix("laub")
-            solver = Orbits(g, relay, front, bridge)
+            if not args.nx:
+                solver = Orbits(g, relay, front, bridge)
+        if args.nx:
+            if not full or bridge is not None:
+                raise ValueError("NxN search needs a front and an unmodified relay")
+            from nx_orbits import prepare
+
+            solver = prepare(folder, g, front, relay, args.nx, config)
         for i, root in enumerate(roots):
             if current < len(existing):
                 row = json.loads(existing[current])

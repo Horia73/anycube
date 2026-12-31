@@ -79,6 +79,9 @@ class FreeSign:
 
 
 class Generic:
+    waves = False
+    progress = False
+
     def __init__(self, g, relay, folder, restarts=0):
         self.restarts = restarts
         self.free_axes = False
@@ -149,7 +152,12 @@ class Generic:
         label = key + ":" + str(which[1 : n // 2])
         local = {"evals": 0}
         init = (x, parity, trace, offset)
-        result = eng.transition(init, key, width, keep, 4, cap, local, 0.9)
+        if self.waves:
+            from six_waves import waves
+
+            result = waves(eng, init, key, width, keep, 4, cap, local)
+        else:
+            result = eng.transition(init, key, width, keep, 4, cap, local, 0.9)
         if result is None:
             stats.setdefault("retried", []).append(label)
             result = eng.transition(
@@ -225,6 +233,8 @@ class Generic:
             source = self.step(
                 source, key, which, width, min(keep, self.pool), stats, cap
             )
+            if self.progress and key in ("a", "b", "q"):
+                print("row", key, which[1], "evaluations", stats["evals"], flush=True)
             if source is None:
                 return None
         x, paths, cost, frames = source
