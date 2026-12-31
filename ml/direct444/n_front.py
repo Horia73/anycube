@@ -9,6 +9,23 @@ from five_search import Index
 from n_model import ACTIONS, ALL, INVERSE, SIGN, Inner
 
 
+def colour_choices(source, palette):
+    """Relabel colours by proper rotations while keeping coordinates fixed.
+
+    Only valid for even cubes. The final replay accepts any proper solved
+    orientation. The moves need no change under a colour permutation.
+    """
+    x, *rest = source
+    rows = len(palette)
+    colors = palette.repeat(len(x), 1)
+    states = colors.gather(1, x.repeat_interleave(rows, dim=0).long())
+    return (states, *(a.repeat_interleave(rows, dim=0) for a in rest))
+
+
+def same_axes(colors):
+    return colors[(colors % 3 == torch.arange(6, device=colors.device) % 3).all(1)]
+
+
 def diversify(eng, source, key, width, keep, cap, stats, rounds):
     """Re-enter a failed search from several legal continuations per root.
 
@@ -68,6 +85,7 @@ class Front(Relay):
     def __init__(self, g, relay, file, rescue=False, restarts=0):
         self.restarts = restarts
         self.rescue = rescue
+        self.free_axes = False
         dev = relay.idx.device
         self.g = g
         self.idx = FullIndex(g, dev)
@@ -119,7 +137,11 @@ class Front(Relay):
         paths[:, -1] = frames.byte()
         x, paths = self.reframe(x, paths, frames)
         source = (x, torch.full_like(frames, p), paths, torch.zeros_like(frames))
+        if self.free_axes and self.g.n % 2 == 0:
+            source = colour_choices(source, self.colors[self.frames])
         for key in self.keys:
+            if self.free_axes and key in ("r", "t"):
+                source = colour_choices(source, same_axes(self.colors))
             before = source
             source = self.transition(source, key, width, keep, 5, cap, stats, 0.88)
             if source is None and self.rescue:

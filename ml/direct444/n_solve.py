@@ -171,6 +171,7 @@ def main():
     parser.add_argument("--count", type=int)
     parser.add_argument("--audit", action="store_true")
     parser.add_argument("--rescue", action="store_true")
+    parser.add_argument("--variant", default="")
     parser.add_argument("--restarts", type=int, default=0, choices=range(11))
     parser.add_argument("--device", default="cuda", choices=("cuda", "cpu"))
     args = parser.parse_args()
@@ -221,12 +222,19 @@ def main():
                 config["models"][file_name] = digest(folder / file_name)
         elif full:
             config["models"][model.name] = digest(model)
+        front: Front | Generic | None = None
         if relay is not None:
-            front: Front | Generic | None = None
             if full and n >= 8:
                 front = Generic(g, relay, folder, args.restarts)
             elif full:
                 front = Front(g, relay, model, args.rescue, args.restarts)
+        if args.variant:
+            if not full:
+                raise ValueError("variant needs an unprepared root")
+            from n_relax import configure
+
+            configure(folder, g, args.variant, config, front)
+        if relay is not None:
             solver = Orbits(g, relay, front)
         for i, root in enumerate(roots):
             if current < len(existing):

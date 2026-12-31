@@ -1,11 +1,13 @@
 """Neural centre preparation for arbitrary sizes, via nested layer selections."""
 
+from copy import copy
+
 import numpy as np
 import torch
 from five_relay import Relay
 from five_stages import IDS, WINGS5
 from n_band import ACTIONS, Band
-from n_front import Front, FullIndex, diversify
+from n_front import Front, FullIndex, colour_choices, diversify, same_axes
 from n_geometry import Geometry
 
 
@@ -14,7 +16,7 @@ def layers(n, *positions, middle=False):
     return a + ([(n - 1) // 2] if middle else []) + [n - 1 - i for i in reversed(a)]
 
 
-def steps(n):
+def steps(n, joint=False):
     """First the two axis passes, then matching from the rim inwards."""
     first = n // 2 - 1
     for axis in (0, 1):
@@ -25,6 +27,9 @@ def steps(n):
                 yield key, layers(n, a, b, middle=odd)
             yield "b" if axis else "a", layers(n, a, middle=True)
     for a in range(1, first):
+        if joint and n % 2 == 0 and a == first - 1:
+            yield "t", layers(n, a, a + 1)
+            return
         for b in range(first, a + 1, -1):
             odd = n % 2 == 1 or b < first
             which = layers(n, a, a + 1, b, middle=odd)
@@ -60,9 +65,26 @@ class Rows(Relay):
         }
 
 
+class FreeSign:
+    """An inner orbit can change sign again during the next outer row."""
+
+    def __init__(self, model):
+        self.model = model
+
+    def __call__(self, x, parity):
+        return self.model(x, parity)
+
+    def done(self, x, parity):
+        return self.model.done(x, torch.zeros_like(parity))
+
+
 class Generic:
     def __init__(self, g, relay, folder, restarts=0):
         self.restarts = restarts
+        self.free_axes = False
+        self.delay_sign = False
+        self.pool = 512
+        self.joint = False
         n = g.n
         self.g = g
         self.dev = dev = relay.idx.device
@@ -102,6 +124,9 @@ class Generic:
     def step(self, source, key, which, width, keep, stats, cap):
         n = len(which)
         eng = self.engines[n]
+        if self.delay_sign and key in ("b", "u") and which[1] > 1:
+            eng = copy(eng)
+            eng.models = {**eng.models, key: FreeSign(eng.models[key])}
         dev = self.dev
         full, paths, cost, frames = source
         indices = torch.tensor(self.g.grid[:, which][:, :, which].ravel(), device=dev)
@@ -178,7 +203,11 @@ class Generic:
             frames,
         )
         staged = False
-        for key, which in steps(self.g.n):
+        if self.free_axes and self.g.n % 2 == 0:
+            source = colour_choices(source, self.colors[self.frames])
+        for key, which in steps(self.g.n, self.joint):
+            if self.free_axes and key in ("r", "t"):
+                source = colour_choices(source, same_axes(self.colors))
             if key not in "laub" and not staged:
                 staged = True
                 full = source[0]
@@ -190,7 +219,9 @@ class Generic:
                     stats["failed"] = "staging"
                     return None
                 source = tuple(v[good] for v in source)
-            source = self.step(source, key, which, width, min(keep, 512), stats, cap)
+            source = self.step(
+                source, key, which, width, min(keep, self.pool), stats, cap
+            )
             if source is None:
                 return None
         x, paths, cost, frames = source
