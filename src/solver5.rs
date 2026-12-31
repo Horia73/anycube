@@ -287,6 +287,14 @@ impl Solver5 {
         self.run(&[(facelets.to_vec(), 0)], p, false, None, None).map(|x| x.1.moves)
     }
 
+    /// Candidate reductions for experiments with an external 3x3x3 finish.
+    /// All paths are expressed in the input frame, in nondecreasing length.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn reduction_prefixes(&self, facelets: &[u8], p: &Params5) -> Result<Vec<Vec<u8>>, String> {
+        let paths = self.reduce_orbits(&[(facelets.to_vec(), 0)], p)?;
+        Ok(paths.into_iter().map(|(_, moves)| moves).collect())
+    }
+
     /// Return reductions in total-cost order with their source indices.
     /// The caller can distinguish full cubes that project to the same 5x5x5.
     #[cfg(not(target_arch = "wasm32"))]
