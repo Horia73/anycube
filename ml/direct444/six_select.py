@@ -70,9 +70,11 @@ DUAL = {
 }
 MEET = {n: {"meet-" + k: k for k in (*DUAL[n].values(), *DUAL[n])} for n in (5, 6)}
 RANK = {5: "waves", 6: "axes-sym"}
+RELAYS = {"relay": "csdpe", "relay-pe": "pe", "tail": ""}
 MODES = {
     5: (
         "ranked",
+        *RELAYS,
         "base",
         "waves",
         "pool",
@@ -89,6 +91,7 @@ MODES = {
     ),
     6: (
         "ranked",
+        *RELAYS,
         *FRONTS,
         "plain",
         "pool",
@@ -333,6 +336,10 @@ class FinalSix(Orbits):
 
 
 def build(folder, g, common, mode):
+    if mode in RELAYS:
+        from nx_relay import configure as relay
+
+        return relay(build(folder, g, common, RANK[g.n]), keys=RELAYS[mode])
     if mode == "ranked":
         from copy import copy
 
@@ -446,6 +453,10 @@ def build(folder, g, common, mode):
 def configuration(folder, n, path, mode, width, keep, device, student=None):
     if mode not in MODES[n] or not 1 <= keep <= min(width, 65535):
         raise ValueError("bad mode or search size")
+    if mode in RELAYS:
+        cfg = configuration(folder, n, path, RANK[n], width, keep, device)
+        cfg.update(mode=mode, parent=RANK[n], relay=RELAYS[mode])
+        return cfg
     if mode == "ranked":
         cfg = configuration(folder, n, path, RANK[n], width, keep, device)
         cfg.update(mode=mode, parent=RANK[n])

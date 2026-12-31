@@ -180,12 +180,19 @@ def prepare(folder, g, front, relay, options, config):
         "broad",
         "student",
         "compact",
+        "cascade",
+        "relay",
+        "tail",
         "waves",
     }
     if g.n < 7 or flags - allowed or len(flags) != len(options.split(",")):
         raise ValueError("unknown or duplicate NxN option")
-    if g.n == 7 and flags - {"rank", "flex", "long"}:
+    if g.n == 7 and flags - {"rank", "flex", "long", "relay", "tail"}:
         raise ValueError("only orbit options apply on size 7")
+    if len(flags & {"relay", "tail", "rank"}) > 1:
+        raise ValueError("select a single relay or ranking option")
+    if "cascade" in flags and ("compact" not in flags or "waves" in flags or g.n < 9):
+        raise ValueError("cascade needs a compact band search on at least 9 layers")
     if flags & {"pair", "race", "rim", "strip"} and config["inputs"].startswith(
         "staged"
     ):
@@ -223,6 +230,10 @@ def prepare(folder, g, front, relay, options, config):
         from nx_axes import configure as paired
 
         paired(front, folder, sizes=sizes, compete="race" in flags)
+    if "cascade" in flags:
+        from nx_cascade import install as cascade
+
+        cascade(front)
     if "waves" in flags:
         front.waves = True
     if flags & {"bands", "history", "broad"}:
@@ -263,7 +274,7 @@ def prepare(folder, g, front, relay, options, config):
         from nx_strip import install as strip
 
         strip(front, history=1)
-    return Flexible(
+    engine = Flexible(
         g,
         relay,
         front,
@@ -272,3 +283,8 @@ def prepare(folder, g, front, relay, options, config):
         rank="rank" in flags,
         history="long" in flags,
     )
+    if flags & {"relay", "tail"}:
+        from nx_relay import configure
+
+        return configure(engine, keys="csdpe" if "relay" in flags else "")
+    return engine
