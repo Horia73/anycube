@@ -183,3 +183,41 @@ fn the_larger_cubes_validate_pairing_depth_before_loading_tables() {
         assert!(String::from_utf8_lossy(&out.stderr).contains(flag));
     }
 }
+
+#[test]
+fn hybrid_modes_validate_sizes_and_inputs_before_loading_the_network() {
+    for mode in ["rapid", "deep"] {
+        let small = anycube(&["solve", "--size", "3", "U", "--mode", mode]);
+        assert!(!small.status.success());
+        assert!(String::from_utf8_lossy(&small.stderr).contains("4x4x4"));
+        for size in ["4", "5", "6", "7", "8", "20", "50", "64"] {
+            let out = anycube(&["solve", "--size", size, "--mode", mode, "Rw Rw'"]);
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+            assert_eq!(out.stdout, b"\n");
+        }
+        let missing = Command::new(env!("CARGO_BIN_EXE_anycube"))
+            .args(["solve", "--size", "4", "Rw", "--mode", mode])
+            .env("ANYCUBE_NEURAL", std::env::temp_dir().join("anycube-missing-model-test.bin"))
+            .output()
+            .unwrap();
+        assert!(!missing.status.success() && missing.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&missing.stderr).contains("ANYCUBE_NEURAL"));
+    }
+}
+
+#[test]
+#[ignore = "needs native tables and the trained ANYCUBE_NEURAL checkpoint"]
+fn hybrid_solves_from_both_moves_and_stickers() {
+    for (n, mode, scramble) in [(4, "rapid", "Rw U Fw2"), (6, "deep", "3Uw2 Fw2 U' Rw2 3Fw2 B2 D")] {
+        let state = facelets(n, scramble);
+        for out in [
+            anycube(&["solve", "--size", &n.to_string(), "--mode", mode, scramble]),
+            anycube(&["solve", "--mode", mode, "--state", &state]),
+        ] {
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+            let answer = String::from_utf8(out.stdout).unwrap();
+            let after = facelets(n, &format!("{scramble} {}", answer.trim()));
+            assert!(after.as_bytes().chunks(n * n).all(|face| face.iter().all(|&c| c == face[0])));
+        }
+    }
+}
