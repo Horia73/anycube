@@ -28,6 +28,20 @@ PLANS = {
 }
 
 
+def learned_plan(n, preset):
+    base, student = ("waves", "mix") if n == 5 else ("axes-sym", "adapt")
+    if preset == "pair":
+        return (
+            ("original", base, 1048576, 32768),
+            ("student", student, 1048576, 32768),
+        )
+    if preset == "student":
+        return (("student", student, 1048576, 32768),)
+    if preset == "student-small":
+        return (("student", student, 8192, 256),)
+    raise ValueError("unknown self-training preset")
+
+
 def combine(g, root, runs):
     """Charge the full cost even if a run fails or yields a longer word."""
     if not runs:
@@ -94,7 +108,17 @@ def main():
     parser.add_argument("--size", type=int, choices=(5, 6), required=True)
     parser.add_argument("--folder", type=Path, default=Path("."))
     parser.add_argument(
-        "--preset", choices=("standard", "wide", "all", "small"), default="standard"
+        "--preset",
+        choices=(
+            "standard",
+            "wide",
+            "all",
+            "small",
+            "pair",
+            "student",
+            "student-small",
+        ),
+        default="standard",
     )
     parser.add_argument(
         "--device",
@@ -118,6 +142,8 @@ def main():
         plan = plan[:1]
     elif args.preset == "wide":
         plan = plan[-1:]
+    elif args.preset != "all":
+        plan = learned_plan(g.n, args.preset)
     result = solve(args.folder, g, root, plan, args.device)
     print(json.dumps(result, allow_nan=False))
     if result["word"] is None:

@@ -64,6 +64,11 @@ STUDENTS = {
         "adapt-waves": ("waves", "ut", 1.0),
     },
 }
+DUAL = {
+    n: {"dual-" + k: k for k in (base, *STUDENTS[n])}
+    for n, base in ((5, "waves"), (6, "axes-sym"))
+}
+MEET = {n: {"meet-" + k: k for k in (*DUAL[n].values(), *DUAL[n])} for n in (5, 6)}
 MODES = {
     5: (
         "base",
@@ -77,8 +82,20 @@ MODES = {
         "mobile-noz",
         *OPENING,
         *STUDENTS[5],
+        *DUAL[5],
+        *MEET[5],
     ),
-    6: (*FRONTS, "plain", "pool", "look", "overlap", "align", *STUDENTS[6]),
+    6: (
+        *FRONTS,
+        "plain",
+        "pool",
+        "look",
+        "overlap",
+        "align",
+        *STUDENTS[6],
+        *DUAL[6],
+        *MEET[6],
+    ),
 }
 
 
@@ -313,6 +330,20 @@ class FinalSix(Orbits):
 
 
 def build(folder, g, common, mode):
+    if mode in MEET[g.n]:
+        from six_meet import Meet
+
+        engine = build(folder, g, common, MEET[g.n][mode])
+        if g.n == 5:
+            return Meet(engine, 5)
+        return Orbits(g, Meet(engine.relay, 6), engine.front)
+    if mode in DUAL[g.n]:
+        from six_equator import Dual
+
+        engine = build(folder, g, common, DUAL[g.n][mode])
+        if g.n == 5:
+            return Dual(engine, 5)
+        return Orbits(g, Dual(engine.relay, 6), engine.front)
     if mode in STUDENTS[g.n]:
         parent, keys, blend = STUDENTS[g.n][mode]
         engine = build(folder, g, common, parent)
@@ -401,15 +432,25 @@ def build(folder, g, common, mode):
     return FinalSix(g, r, front)
 
 
-def configuration(folder, n, path, mode, width, keep, device):
+def configuration(folder, n, path, mode, width, keep, device, student=None):
     if mode not in MODES[n] or not 1 <= keep <= min(width, 65535):
         raise ValueError("bad mode or search size")
+    if mode in MEET[n]:
+        parent = MEET[n][mode]
+        cfg = configuration(folder, n, path, parent, width, keep, device, student)
+        cfg.update(mode=mode, meet_radius=7, branches=3)
+        return cfg
+    if mode in DUAL[n]:
+        parent = DUAL[n][mode]
+        cfg = configuration(folder, n, path, parent, width, keep, device, student)
+        cfg.update(mode=mode, equators=2)
+        return cfg
     if mode in STUDENTS[n]:
         parent, keys, blend = STUDENTS[n][mode]
         cfg = configuration(folder, n, path, parent, width, keep, device)
         cfg.update(mode=mode, parent=parent, keys=keys, blend=blend)
         name = f"adapted{n}.npz"
-        cfg["models"][name] = digest(folder / name)
+        cfg["models"][name] = digest(folder / name if student is None else student)
         return cfg
     names = ["geometry.json", "stages.npz", "outer.npz"]
     if n == 6:
@@ -489,7 +530,11 @@ def run(args):
     engines = [build(folder, g, base, k) for k in args.modes]
     old = args.out.read_text().splitlines() if args.out.exists() else []
     at = 0
-    for i, x in enumerate(xs):
+    indices = range(len(xs))
+    if getattr(args, "reverse", False):
+        indices = indices[::-1]
+    for i in indices:
+        x = xs[i]
         for j0 in range(len(engines)):
             j = (j0 + i) % len(engines)
             if at < len(old):
@@ -528,6 +573,11 @@ if __name__ == "__main__":
     ap.add_argument("--width", type=int, default=131072)
     ap.add_argument("--keep", type=int, default=4096)
     ap.add_argument("--count", type=int)
+    ap.add_argument(
+        "--reverse",
+        action="store_true",
+        help="Run the same cases in descending order for a second worker",
+    )
     ap.add_argument("--device", choices=("cpu", "cuda"), default="cuda")
     ap.add_argument("--modes", nargs="+", required=True)
     run(ap.parse_args())
