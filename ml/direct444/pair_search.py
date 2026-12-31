@@ -52,6 +52,7 @@ class Paths:
         hold=0,
         deadline=math.inf,
         opening=None,
+        collect=None,
     ):
         if mode not in ("paired", "late", "forward"):
             raise ValueError("invalid search mode")
@@ -61,6 +62,8 @@ class Paths:
         late = mode == "late"
         if paired and opening is not None:
             raise ValueError("the opening specialist requires a fixed target")
+        if paired and collect is not None:
+            raise ValueError("reduction collection requires a fixed target")
         root, frame = self.cube.start(state, hold)
         a = torch.tensor(root[None], device=self.device)
         b = self.rel.goal[None]
@@ -80,6 +83,7 @@ class Paths:
             # Repaint before joining. The remaining centre patterns must
             # still match exactly, even on a hit in the projected index.
             z = self.rel.repaint(a, b) if paired else a
+            done = collect(z, paths) if collect is not None else None
             hits = self.lookup(z, b, limit - depth)
             stats["checks"] += len(a)
             stats["bridges"] += len(hits)
@@ -102,6 +106,8 @@ class Paths:
             if side:
                 z = self.rel.repaint(x, y)
             valid = self.allowed[last[:, side]]
+            if done is not None:
+                valid = valid & ~done[:, None]
             if late and depth + 1 >= cut:
                 valid = valid & self.quota.mask(a, parity, left, depth + 1 == cut)
             if opening is not None and depth < opening.through:
