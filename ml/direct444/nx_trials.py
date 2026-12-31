@@ -257,10 +257,10 @@ def larger(folder, name, file, exe):
     return rows
 
 
-def mac(folder, exe):
-    trial = json.loads((folder / "logs/cpu12.json").read_text())
-    root = roots(12, 1, SEED + 12)[0]
-    g = Geometry(12)
+def mac(folder, exe, n, part):
+    trial = json.loads((folder / f"logs/cpu{n}.json").read_text())
+    root = roots(n, 1, SEED + n)[0]
+    g = Geometry(n)
     if (
         trial["device"] != "cpu"
         or trial["options"] != "broad,compact"
@@ -272,6 +272,10 @@ def mac(folder, exe):
     tokens = trial["word"].split()
     if not 0 < k < len(tokens):
         raise ValueError("bad CPU prefix")
+    line = (folder / "nx" / part / f"{n}.tsv").read_text().splitlines()[0]
+    [(prefix, _, _)] = prepare_roots(g, [root], [line])
+    if prefix.split() != tokens[:k]:
+        raise ValueError("CPU and GPU starts differ")
     item = record(
         g,
         root,
@@ -296,7 +300,8 @@ def collect(folder, exe, out, lifts_out, partial=False):
     for name in TRIALS:
         if name in files:
             rows.extend(larger(folder, name, files[name], exe))
-    rows.append(mac(folder, exe))
+    for n, part in ((12, "wide"), (20, "expand")):
+        rows.append(mac(folder, exe, n, part))
     groups = defaultdict(list)
     for row in rows:
         groups[row["n"], row["panel"], row["method"]].append(row)
