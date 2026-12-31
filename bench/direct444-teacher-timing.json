@@ -1,0 +1,189 @@
+{
+  "middle_7": {
+    "source": "fa7fdb371d4f96fadfa2f63ac8494c78f4620b88b6e4e903dda874e388fa3af9",
+    "geometry": "94194f791e78641320e54fd332645c89034fc970ae406e9f1a8db654a4c5ed92",
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "radius": 13,
+    "indexed": 66052237,
+    "total": 3528,
+    "optimal": 3457,
+    "distribution": {
+      "10": 331,
+      "13": 977,
+      "12": 1227,
+      "15": 54,
+      "11": 659,
+      "14": 128,
+      "16": 15,
+      "9": 105,
+      "17": 2,
+      "8": 27,
+      "7": 3
+    },
+    "saved": 768,
+    "read_s": 0.2815987807698548,
+    "setup_s": 0.6925033032894135,
+    "warm_s": 1.5610471107065678,
+    "total_s": 2.552697818726301,
+    "layers": [
+      {
+        "depth": 7,
+        "cases": 3528,
+        "candidates": 20,
+        "hit": 3,
+        "exact": 21,
+        "seconds": 0.00637219101190567
+      },
+      {
+        "depth": 8,
+        "cases": 3507,
+        "candidates": 30,
+        "hit": 9,
+        "exact": 109,
+        "seconds": 0.006731415167450905
+      },
+      {
+        "depth": 9,
+        "cases": 3419,
+        "candidates": 198,
+        "hit": 26,
+        "exact": 375,
+        "seconds": 0.013445000164210796
+      },
+      {
+        "depth": 10,
+        "cases": 3153,
+        "candidates": 1259,
+        "hit": 91,
+        "exact": 961,
+        "seconds": 0.026390363927930593
+      },
+      {
+        "depth": 11,
+        "cases": 2567,
+        "candidates": 2341,
+        "hit": 164,
+        "exact": 1976,
+        "seconds": 0.06946077477186918
+      },
+      {
+        "depth": 12,
+        "cases": 1552,
+        "candidates": 3892,
+        "hit": 376,
+        "exact": 3263,
+        "seconds": 0.4292324366979301
+      },
+      {
+        "depth": 13,
+        "cases": 265,
+        "candidates": 643,
+        "hit": 66,
+        "exact": 3457,
+        "seconds": 0.9668970932252705
+      }
+    ]
+  },
+  "middle_8": {
+    "source": "fa7fdb371d4f96fadfa2f63ac8494c78f4620b88b6e4e903dda874e388fa3af9",
+    "geometry": "94194f791e78641320e54fd332645c89034fc970ae406e9f1a8db654a4c5ed92",
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "radius": 16,
+    "indexed": 1053628813,
+    "total": 3528,
+    "optimal": 3528,
+    "distribution": {
+      "10": 331,
+      "13": 977,
+      "12": 1227,
+      "15": 48,
+      "11": 659,
+      "14": 147,
+      "16": 4,
+      "9": 105,
+      "8": 27,
+      "7": 3
+    },
+    "saved": 802,
+    "read_s": 0.27934454567730427,
+    "setup_s": 0.8867062190547585,
+    "warm_s": 5.735675245989114,
+    "total_s": 6.918879192788154,
+    "layers": [
+      {
+        "depth": 8,
+        "cases": 3528,
+        "candidates": 428,
+        "hit": 30,
+        "exact": 109,
+        "seconds": 0.0110450629144907
+      },
+      {
+        "depth": 9,
+        "cases": 3419,
+        "candidates": 193,
+        "hit": 26,
+        "exact": 375,
+        "seconds": 0.007766357157379389
+      },
+      {
+        "depth": 10,
+        "cases": 3153,
+        "candidates": 1312,
+        "hit": 91,
+        "exact": 961,
+        "seconds": 0.023245559073984623
+      },
+      {
+        "depth": 11,
+        "cases": 2567,
+        "candidates": 2131,
+        "hit": 164,
+        "exact": 1976,
+        "seconds": 0.037152914330363274
+      },
+      {
+        "depth": 12,
+        "cases": 1552,
+        "candidates": 3912,
+        "hit": 376,
+        "exact": 3263,
+        "seconds": 0.14485496608540416
+      },
+      {
+        "depth": 13,
+        "cases": 265,
+        "candidates": 655,
+        "hit": 66,
+        "exact": 3457,
+        "seconds": 0.17264520516619086
+      },
+      {
+        "depth": 14,
+        "cases": 71,
+        "candidates": 638,
+        "hit": 19,
+        "exact": 3511,
+        "seconds": 0.9002471100538969
+      },
+      {
+        "depth": 15,
+        "cases": 17,
+        "candidates": 210,
+        "hit": 13,
+        "exact": 3528,
+        "seconds": 4.397027608007193
+      }
+    ]
+  },
+  "full": {
+    "setup_s": 7.747749899979681,
+    "warm_s": 1.726128350943327,
+    "cases": 32,
+    "solved": 32,
+    "mean": 42.96875,
+    "solved_per_second": 18.5385982348949,
+    "full.npy": "7acbcd5503bdca59fff343e9ac1ff421b2180210ec1ba9cdb56173738c72e7b7",
+    "weights.npz": "b5f70473964078de64b9ccc492c9f2aa3c7b8d2d106340796a480c8638295a00"
+  }
+}
