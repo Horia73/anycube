@@ -85,6 +85,8 @@ def run(folder, out, exe):
                 word = " ".join(native.split()[:cut] + word.split())
                 g.verify(root, word)
                 pairs.append((root, word))
+            if mode == "full":
+                r["full_prefix"] = stage(g, root, word)[0] if word is not None else None
             r[mode] = len(word.split()) if word is not None else None
             r[mode + "_failed"] = row.get("failed")
             r[mode + "_seconds"] = round(row["seconds"], 6)
