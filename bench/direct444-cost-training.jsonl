@@ -1,0 +1,16 @@
+{"name": "small", "width": 128, "blocks": 2, "params": 489882, "step": 16, "draws": 4096, "nll": [2.0965378284454346, 1.4827364683151245], "seconds": 0.568}
+{"name": "small", "width": 128, "blocks": 2, "params": 489882, "step": 128, "draws": 32768, "nll": [1.191750407218933, 1.1904852390289307], "seconds": 1.01}
+{"name": "small", "width": 128, "blocks": 2, "params": 489882, "step": 512, "draws": 131072, "nll": [1.1599047183990479, 1.1619024276733398], "seconds": 2.427}
+{"name": "small", "width": 128, "blocks": 2, "params": 489882, "step": 1024, "draws": 262144, "nll": [1.1773695945739746, 1.1847436428070068], "seconds": 4.299}
+{"name": "small", "width": 128, "blocks": 2, "params": 489882, "step": 1536, "draws": 393216, "nll": [1.152786374092102, 1.1525765657424927], "seconds": 6.167}
+{"name": "small", "width": 128, "blocks": 2, "params": 489882, "step": 2048, "draws": 524288, "nll": [1.1539206504821777, 1.1556936502456665], "seconds": 8.04}
+{"name": "small", "width": 128, "blocks": 2, "params": 489882, "step": 2560, "draws": 655360, "nll": [1.1617168188095093, 1.1629902124404907], "seconds": 9.909}
+{"name": "small", "width": 128, "blocks": 2, "params": 489882, "step": 3072, "draws": 786432, "nll": [1.1574440002441406, 1.1572487354278564], "seconds": 11.779}
+{"name": "large", "width": 1024, "blocks": 4, "params": 51123226, "step": 16, "draws": 4096, "nll": [1.3815147876739502, 1.2957336902618408], "seconds": 1.171}
+{"name": "large", "width": 1024, "blocks": 4, "params": 51123226, "step": 128, "draws": 32768, "nll": [1.2006988525390625, 1.228020191192627], "seconds": 6.097}
+{"name": "large", "width": 1024, "blocks": 4, "params": 51123226, "step": 512, "draws": 131072, "nll": [1.1527100801467896, 1.1570241451263428], "seconds": 21.809}
+{"name": "large", "width": 1024, "blocks": 4, "params": 51123226, "step": 1024, "draws": 262144, "nll": [1.1792702674865723, 1.1785935163497925], "seconds": 42.556}
+{"name": "large", "width": 1024, "blocks": 4, "params": 51123226, "step": 1536, "draws": 393216, "nll": [1.1668559312820435, 1.1666295528411865], "seconds": 62.984}
+{"name": "large", "width": 1024, "blocks": 4, "params": 51123226, "step": 2048, "draws": 524288, "nll": [1.2050100564956665, 1.2096436023712158], "seconds": 83.414}
+{"name": "large", "width": 1024, "blocks": 4, "params": 51123226, "step": 2560, "draws": 655360, "nll": [1.2675317525863647, 1.2727203369140625], "seconds": 103.847}
+{"name": "large", "width": 1024, "blocks": 4, "params": 51123226, "step": 3072, "draws": 786432, "nll": [1.3116387128829956, 1.3227050304412842], "seconds": 124.278}
