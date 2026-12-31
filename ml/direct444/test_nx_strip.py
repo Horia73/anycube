@@ -34,6 +34,7 @@ def fixture(front, key, a, b, high):
                 18 * b + 3,
                 18 * a + 7,
                 10,
+                *(18 * depth + 3 for depth in range(b + 1, high)),
                 18 * high + 5,
                 18 * a + 10,
                 18 * a + 16,
@@ -67,6 +68,8 @@ class StripTests(unittest.TestCase):
             (15, 2, 4, 5),
             (20, 2, 6, 7),
             (20, 2, 8, 9),
+            (20, 1, 3, 9),
+            (23, 1, 3, 10),
         ):
             f = harness(n)
             g = f.g
@@ -169,6 +172,42 @@ class StripTests(unittest.TestCase):
             self.assertIs(result, first)
             self.assertEqual(len(stats["strip"]), 1)
             self.assertEqual(stats["strip"][0][:4], [key, 2, 4, 5])
+
+    @torch.inference_mode()
+    def test_history_resets_and_skips_second_paired_call(self):
+        front = harness(20)
+
+        def prior(source, key, which, width, keep, stats, cap):
+            high = which[2]
+            if high == 8:
+                return source
+            if high == 9:
+                stats.setdefault("paired", []).append([key])
+            x, paths, cost, frames = source
+            moves = torch.tensor([[18 * which[1] + 1, 18 * high + 7]])
+            return (
+                replay(x, moves, front.moves),
+                torch.cat((paths, moves), 1),
+                cost + 2,
+                frames,
+            )
+
+        front.__dict__.update(step=prior)
+        install(front, history=2)
+        source = (
+            torch.tensor(front.g.home[None]),
+            torch.empty((1, 0), dtype=torch.long),
+            torch.tensor([0]),
+            torch.tensor([0]),
+        )
+        stats: dict = {"evals": 0}
+        for key in "lu":
+            for high in (9, 8, 7, 6, 5, 4):
+                source = front.step(
+                    source, key, layers(20, 1, high, middle=high < 9), 64, 4, stats, 32
+                )
+        expected = [[8, 9], [7, 9], [6, 9], [5, 7], [4, 6]]
+        self.assertEqual([x[2:4] for x in stats["strip"]], expected * 2)
 
     def test_long_suffix_keeps_first_and_only_changes_allowed_depths(self):
         row = torch.tensor([[18, 4, 7, 54] * 80, [18, 36, 37, 90] * 80])

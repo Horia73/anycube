@@ -69,9 +69,8 @@ def assignments(suffix, a, b, trials):
 def route(path, a, b, high, pad):
     """Map all selected physical cuts, including both halves of a race."""
     depth = path // 18
-    projected = (depth >= a).long() + (depth >= b - 1).long() + (depth >= b).long()
-    if high > b:
-        projected += (depth >= high).long()
+    projected = (depth >= a).long() + (depth >= b - 1).long()
+    projected += (depth - b + 1).clamp(0, high - b + 1)
     return torch.where(path == pad, 72 + 18 * (high - b), 18 * projected + path % 18)
 
 
@@ -112,9 +111,10 @@ def alternatives(front, full, suffix, key, a, b, high, trials):
     return owner[use], choice[use], changed[use], x, parity[use], len(owner)
 
 
-def lift(front, source, result, key, a, b, high, stats, trials, copies):
+def lift(front, source, result, key, a, b, high, stats, trials, copies, start=None):
     full, paths, cost, frames = result
-    start = source[1].shape[1]
+    if start is None:
+        start = source[1].shape[1]
     suffix = paths[:, start:]
     if b <= a + 1 or not suffix.shape[1]:
         return result
@@ -176,16 +176,29 @@ def lift(front, source, result, key, a, b, high, stats, trials, copies):
     return tuple(v[order] for v in grown)
 
 
-def install(front, trials=64, copies=2, *, keys="lu"):
-    """Install after nx_axes and nx_rim. Original exits always survive."""
+def install(front, trials=64, copies=2, *, keys="lu", history=0):
+    """Install after nx_axes and nx_rim. Original exits always survive.
+
+    History reconsiders earlier segments of this same row. The previous
+    shifts of a cut reached depth b or deeper, so all earlier physical
+    depths still have a representative in the expanded projection.
+    """
     if not isinstance(front, Generic) or front.g.n < 8 or hasattr(front, "strip_lift"):
         raise ValueError("install once on a Generic front of size 8 or larger")
-    if keys not in ("l", "u", "lu") or not 1 <= trials <= 256 or copies < 1:
+    if (
+        keys not in ("l", "u", "lu")
+        or not 1 <= trials <= 256
+        or copies < 1
+        or not 0 <= history <= 3
+    ):
         raise ValueError("invalid strip trial budget or phases")
     original = front.step
+    previous = None
+    starts: list[tuple[int, int]] = []
 
     @torch.inference_mode()
     def step(source, key, which, width, keep, stats, cap):
+        nonlocal previous
         paired = len(stats.get("paired", ()))
         result = original(source, key, which, width, keep, stats, cap)
         if result is None or result is source or key not in keys:
@@ -194,6 +207,14 @@ def install(front, trials=64, copies=2, *, keys="lu"):
         # The paired wrapper performs both stages on the first call,
         # including a split winner. Its second call returns source itself.
         b = high - int(len(stats.get("paired", ())) > paired)
-        return lift(front, source, result, key, a, b, high, stats, trials, copies)
+        if previous != (key, a, high + 1):
+            starts.clear()
+        starts.append((high, source[1].shape[1]))
+        del starts[: -(history + 1)]
+        previous = (key, a, b)
+        deepest, start = starts[0]
+        return lift(
+            front, source, result, key, a, b, deepest, stats, trials, copies, start
+        )
 
     front.__dict__.update(step=step, strip_lift=True)
