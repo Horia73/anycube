@@ -152,6 +152,15 @@ def configure(front, folder):
     front.keys = "lut"
 
 
+def snapshot(net, step):
+    if step % 16384 == 0:
+        weights: dict = {}
+        net.export(weights)
+        tmp = Path("saving.npz")
+        np.savez(tmp, **weights)
+        tmp.replace(Path(f"first-{step}.npz"))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--steps", type=int, default=65536)
@@ -172,7 +181,7 @@ def main():
     archive: dict = {}
     with torch.cuda.stream(torch.cuda.Stream()):
         model = First(cube, width=args.width).cuda().train()
-        optimize(model, Walks(cube, "cuda"), "l", args, archive, 216)
+        optimize(model, Walks(cube, "cuda"), "l", args, archive, 216, snapshot)
         np.savez("first6.npz", **archive)
 
 
