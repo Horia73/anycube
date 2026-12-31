@@ -375,7 +375,7 @@ impl SolverN {
         let centres = w.moves.len();
 
         // The edges, from the middle outwards.
-        let mut pool = if as_six {
+        let pool = if as_six {
             // The innermost ring with the four middle layers, as a 6x6x6
             // whose centres are staged: its inner wings are split and its
             // inner 4x4x4 reduced by a search that also makes each pair of
@@ -433,36 +433,57 @@ impl SolverN {
             pool.iter().map(|r| (g.sub_facelets(&r.f, &layers), r.moves.len())).collect::<Vec<_>>()
         };
         let inner = Params5 { c_keep: 5000, p_entry: 1, e_keep: 48, ..Params5::embedded() };
-        for k in (2..if odd { half } else { half - 1 }).rev() {
-            let found = self.six.outer.reduce_orbits(&roots(&pool, k), &inner)?;
-            let mut next = Vec::new();
-            for (i, moves) in found {
-                let mut candidate = pool[i].clone();
-                candidate.apply(&moves, &[1, k + 1]);
-                if next.iter().all(|other: &Work| other.f != candidate.f) {
-                    next.push(candidate);
-                    if next.len() == ORBIT_WIDTH {
-                        break;
+        let outer = Params5 { p_entry: 2, e_keep: 120, deeper: vec![(12, 30), (13, 4)], ..inner.clone() };
+        let finish = |mut pool: Vec<Work<'_>>, inner: &Params5, outer: &Params5, keep| -> Result<SolutionN, String> {
+            for k in (2..if odd { half } else { half - 1 }).rev() {
+                let found = self.six.outer.reduce_orbits(&roots(&pool, k), inner)?;
+                let mut next = Vec::new();
+                for (i, moves) in found {
+                    let mut candidate = pool[i].clone();
+                    candidate.apply(&moves, &[1, k + 1]);
+                    if next.iter().all(|other: &Work| other.f != candidate.f) {
+                        next.push(candidate);
+                        if next.len() == keep {
+                            break;
+                        }
                     }
                 }
+                pool = next;
+                if trace {
+                    eprintln!("  wings of layer {}: {} moves so far, {} candidates", k + 1, pool[0].moves.len(), pool.len());
+                }
             }
-            pool = next;
+            let (i, sol) = self.six.outer.solve_any(&roots(&pool, 1), outer)?;
+            let mut w = pool.swap_remove(i);
+            let tail = sol.lens[5];
+            w.apply(&sol.moves, &[1, 2]);
             if trace {
-                eprintln!("  wings of layer {}: {} moves so far, {} candidates", k + 1, pool[0].moves.len(), pool.len());
+                eprintln!("  wings of layer 2: {} moves so far", w.moves.len());
             }
+            if !g.is_solved(&w.f) {
+                return Err("the steps did not solve the cube".to_string());
+            }
+            let total = w.moves.len();
+            Ok(SolutionN { moves: w.moves, lens: [centres, total - centres - tail, tail], long_way: !matched })
+        };
+        if width == 0 {
+            return finish(pool, &inner, &outer, ORBIT_WIDTH);
         }
-        let outer = Params5 { neural_width: width, p_entry: 2, e_keep: 120, deeper: vec![(12, 30), (13, 4)], ..inner };
-        let (i, sol) = self.six.outer.solve_any(&roots(&pool, 1), &outer)?;
-        let mut w = pool.swap_remove(i);
-        let tail = sol.lens[5];
-        w.apply(&sol.moves, &[1, 2]);
-        if trace {
-            eprintln!("  wings of layer 2: {} moves so far", w.moves.len());
+        // Keep the normal answer, then try a separate, wider chain of wing
+        // orbits on the same staged centres. Compare complete physical words.
+        let best = finish(pool.clone(), &inner, &outer, ORBIT_WIDTH)?;
+        let factor = if width > 512 { 4 } else { 2 };
+        let more = Params5 {
+            c_keep: 3750 * factor, p_entry: 2, p_keep: 600 * factor,
+            e_keep: 48 * factor, ..inner
+        };
+        let last = Params5 {
+            c_keep: more.c_keep, p_keep: more.p_keep, neural_width: width,
+            e_keep: 80 * factor, ..outer
+        };
+        match finish(pool, &more, &last, ORBIT_WIDTH * factor) {
+            Ok(alt) if alt.moves.len() < best.moves.len() => Ok(alt),
+            _ => Ok(best),
         }
-        if !g.is_solved(&w.f) {
-            return Err("the steps did not solve the cube".to_string());
-        }
-        let total = w.moves.len();
-        Ok(SolutionN { moves: w.moves, lens: [centres, total - centres - tail, tail], long_way: !matched })
     }
 }
