@@ -54,6 +54,10 @@ gives floors of 37.3128 and 36.9320 for the 15/28 and 16/29 cutoffs.
 The [two-endpoint and late-turn trial](../../bench/direct444-pair.md)
 compares direct searches against this hybrid. It also measures how
 often the beam keeps known short paths before the quota takes effect.
+The [opening experiments](../../bench/direct444-opening.md) compare
+synthetic training, up to 3,528 verified paths and two sets of solutions
+for the same starting positions. A wider direct search with the new
+guide averaged 43.8515625 turns on the 128 development positions.
 The [Mac port plan](../../bench/direct444-mac-plan.md) measures the
 outer finish with known reductions and compares it with a complete
 unassisted Mac run. It includes a per-request quality and latency check.
