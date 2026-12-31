@@ -30,6 +30,9 @@ FRONTS = {
     "both": ("axes", "deep"),
     "joint-sym": ("axes", "deep", "sym"),
     "axes-sym": ("axes", "sym"),
+    "first": ("axes", "first"),
+    "first-sym": ("axes", "first", "sym"),
+    "first-deep": ("axes", "first", "deep", "sym"),
     "deep-sym": ("deep", "sym"),
 }
 MODES = {
@@ -303,6 +306,10 @@ def build(folder, g, common, mode):
         from six_axes_joint import configure as merge_axes
 
         merge_axes(front, folder)
+    if "first" in options:
+        from six_first import configure as merge_opening
+
+        merge_opening(front, folder)
     if "deep" in options or mode in ("walk", "parity", "fixed"):
         from six_deep import configure as deeper
 
