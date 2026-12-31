@@ -19,6 +19,12 @@ from n_solve import Orbits, validate
 from six_forecast import STAGES, Forecast, Inputs
 
 SHIFT = {"shift": (4, True), "shift0": (0, True), "solo": (4, False)}
+OPENING = {
+    "open": (4, False, 0.0),
+    "open8": (8, False, 0.0),
+    "anchor": (4, True, 0.35),
+    "open0": (0, False, 0.0),
+}
 FRONTS = {
     "walk": ("walk",),
     "parity": ("parity",),
@@ -36,7 +42,17 @@ FRONTS = {
     "deep-sym": ("deep", "sym"),
 }
 MODES = {
-    5: ("base", "pool", "look", "overlap", *SHIFT, "mobile", "mobile0", "mobile-noz"),
+    5: (
+        "base",
+        "pool",
+        "look",
+        "overlap",
+        *SHIFT,
+        "mobile",
+        "mobile0",
+        "mobile-noz",
+        *OPENING,
+    ),
     6: (*FRONTS, "plain", "pool", "look", "overlap", "align"),
 }
 
@@ -273,6 +289,10 @@ class FinalSix(Orbits):
 
 def build(folder, g, common, mode):
     if g.n == 5:
+        if mode in OPENING:
+            from five_open import build as free
+
+            return free(folder, common, *OPENING[mode])
         if mode.startswith("mobile"):
             from five_mobile import build as moving
 
@@ -329,9 +349,11 @@ def configuration(folder, n, path, mode, width, keep, device):
     names = ["geometry.json", "stages.npz", "outer.npz"]
     if n == 6:
         names += ["model6.npz", "joint6.npz"]
-    else:
+    elif mode not in OPENING or OPENING[mode][2]:
         names += ["bridge-d.npz"]
-    if mode.startswith("mobile"):
+    if mode in OPENING:
+        names.append("open.npz")
+    elif mode.startswith("mobile"):
         names.append("mobile.npz")
     elif mode in SHIFT:
         names.append("shift.npz")
