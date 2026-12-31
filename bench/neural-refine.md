@@ -129,11 +129,22 @@ is 689.50. The [raw neural schedule](obtm-schedule.md) has its own floor
 of 867.32 with infeasibility counted as infinite. Neither floor estimates
 the true optimum. The second does not apply to hybrid solutions.
 
+On [six further directly sampled inputs](axis-cover.md), the first
+ordinary staging path plus a neural continuation averaged **1,688**,
+winning all six against AnyCube normal (1,748.17). A different staging
+search with one-step lookahead averaged 1,691.50 after continuation.
+Keeping the shorter of the two answers averaged **1,670** and cost
+74.52 seconds of GPU time on average, plus both prefix searches.
+This is a two-search portfolio. The three-case test above takes its
+prefix from the completed AnyCube word, so the two experiments use
+different handoffs.
+
 ## Comparisons and audit
 
 The [4×4 archive selection](direct444-refine.md) reached 38.1875 on 128
 inputs. The [5×5 portfolio](refine5.md) reached 65.09375 on the second
-set of 64. These are separate multi-search experiments. The
+set of 64. Additional [width searches](skeleton5.md) saved one more move
+on case 23, for 65.078125. The
 [retrospective library](refine-best.tsv) records the shortest verified
 position-only words available across the earlier 348 inputs and the 48
 new walks. Its case lower bounds are independently computed from the
