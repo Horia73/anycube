@@ -141,6 +141,13 @@ different handoffs.
 
 ## Comparisons and audit
 
+In a [follow-up on 6×6](palettes6.md), deferring one colour decision
+gave 105.375 on the 64 walks combined and 105.469 on another 32
+directly sampled positions. AnyCube normal scored 108.688 on those 32.
+There is a [counting obstruction](obtm-deadlines.md) to targeting
+55 on 5×5 or 80 on 6×6 while keeping the observed early deadlines
+for wide quarter turns.
+
 The [4×4 archive selection](direct444-refine.md) reached 38.1875 on 128
 inputs. The [5×5 portfolio](refine5.md) reached 65.09375 on the second
 set of 64. Additional [width searches](skeleton5.md) saved one more move

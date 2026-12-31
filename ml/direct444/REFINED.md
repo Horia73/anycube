@@ -30,6 +30,7 @@ Pe 5×5 se folosește solverul existent fără `--variant`.
 
 ```sh
 python n_cli.py --size 6 --variant axes,joint --widths 131072 --restarts 4 --device cuda --first < scrambles6.txt
+python n_cli.py --size 6 --variant axes,joint,factor --widths 131072 --restarts 4 --device cuda --first < scrambles6.txt
 python n_cli.py --size 7 --variant contacts --widths 131072 --restarts 4 --device cuda --first < scrambles7.txt
 python n_cli.py --size 8 --variant axes,delay,pool,contacts,bands,joint --widths 131072 --restarts 4 --device cuda --first < scrambles8.txt
 ```
@@ -62,7 +63,9 @@ toate pozițiile. Geometria acceptă N până la 100, testele ajung la 20.
 Din rădăcina arhivei de cercetare, cu executabilul Rust al proiectului,
 aceste comenzi verifică fișierele și reconstruiesc rapoartele. Pozițiile
 de confirmare se află în `check/`. Cele trei 20×20 generate direct din
-piese sunt în `uniform/`. Numai fișierele de culori NPY intră în
+piese sunt în `uniform/`. Alte șase poziții de 20×20, cu experimentele
+pe prima etapă, sunt în `axis/`. În `palettes/` se află cele trei variante
+de alegere a culorilor pe 6×6. Numai fișierele de culori NPY intră în
 căutarea de pe GPU. Pentru controalele hibride se adaugă la rezultat
 întregul prefix clasic care a produs starea de intrare.
 
@@ -70,6 +73,11 @@ căutarea de pe GPU. Pentru controalele hibride se adaugă la rezultat
 shasum -c SHA256SUMS
 python code/n_refine_report.py . audit --verify /cale/către/anycube
 python code/n_uniform_report.py . audit/uniform20.tsv --verify /cale/către/anycube
+python code/n_axis_staging.py axis audit/axis-staging.tsv
+python code/n_axis_staging.py axis audit/axis-full.tsv --weights . --verify /cale/către/anycube
+python code/n_palette_report.py . audit/palettes6.tsv --verify /cale/către/anycube
+python code/n_palette_uniform.py . audit/palettes6-direct.tsv --verify /cale/către/anycube
+python code/obtm_deadlines.py . audit/obtm-deadlines.tsv
 python code/n_uniform.py reproduction --size 20 --count 3 --seed 823649121
 python code/n_solve.py --inputs full6 --variant axes,joint --width 131072 --keep 4096 --restarts 4 --out replica.jsonl
 ```
