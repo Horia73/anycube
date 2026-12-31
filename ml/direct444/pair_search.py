@@ -41,7 +41,17 @@ class Paths:
 
     @torch.inference_mode()
     def solve(
-        self, state, *, mode, width, limit, cut=18, quota=3, hold=0, deadline=math.inf
+        self,
+        state,
+        *,
+        mode,
+        width,
+        limit,
+        cut=18,
+        quota=3,
+        hold=0,
+        deadline=math.inf,
+        opening=None,
     ):
         if mode not in ("paired", "late", "forward"):
             raise ValueError("invalid search mode")
@@ -49,6 +59,8 @@ class Paths:
             raise ValueError("invalid bounds")
         paired = mode == "paired"
         late = mode == "late"
+        if paired and opening is not None:
+            raise ValueError("the opening specialist requires a fixed target")
         root, frame = self.cube.start(state, hold)
         a = torch.tensor(root[None], device=self.device)
         b = self.rel.goal[None]
@@ -92,7 +104,10 @@ class Paths:
             valid = self.allowed[last[:, side]]
             if late and depth + 1 >= cut:
                 valid = valid & self.quota.mask(a, parity, left, depth + 1 == cut)
-            value, logits = self.model(z, y)
+            if opening is not None and depth < opening.through:
+                value, logits = opening(z, parity, depth, self.model, y)
+            else:
+                value, logits = self.model(z, y)
             stats["evals"] += len(x)
             logp = logits.log_softmax(1)
             undo = self.inv[last[:, side]]

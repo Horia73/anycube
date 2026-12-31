@@ -6,10 +6,13 @@ import numpy as np
 import torch
 from cube import ALLOWED, SOLVED, Cube
 from opening import Bank, Opening, Stream, objective
+from opening_bench import Guide, Observer
 from opening_data import facelets, key_orbits, packed, split
 from pair_model import PairNet
 from pair_quota import wing_parity
+from pair_search import Paths
 from test_cube import GEOMETRY
+from test_pair_search import ExactOne
 
 
 def from_solution(cube, word):
@@ -128,3 +131,44 @@ class OpeningTests(unittest.TestCase):
         first = objective((q, w, logits), q, w, m, bad)
         logits.scatter_(1, m[:, None], 1)
         self.assertLess(float(objective((q, w, logits), q, w, m, bad)), float(first))
+
+    @torch.inference_mode()
+    def test_guide_and_observer(self):
+        c = self.cube
+        model = PairNet(c, 32, 1).eval()
+        spec = Opening(32, 1).eval()
+        guide = Guide(spec, 25)
+        state = c.apply("Lw B U")
+        observe = Observer()
+        targets = torch.tensor(
+            np.stack(
+                [
+                    c.start(c.apply(step, state))[0]
+                    for step in ("U'", "U' B'", "U' B' Lw'")
+                ]
+            )
+        )
+        observe.reset(targets)
+        with self.assertRaises(ValueError):
+            Paths(c, model, observe, "cpu").solve(
+                state, mode="paired", width=1024, limit=3, opening=guide
+            )
+        probe = Paths(c, model, observe, "cpu")
+        self.assertIsNone(
+            probe.solve(state, mode="late", width=16384, limit=3, opening=guide)[0]
+        )
+        self.assertEqual(observe.depth, 4)
+        self.assertTrue(observe.matches[0])
+        for depth in (0, 15, 24):
+            q, l = guide(targets, torch.tensor([1, 1, 0]), depth, model, targets)
+            self.assertTrue(torch.isfinite(q).all() and torch.isfinite(l).all())
+        path = Paths(c, model, ExactOne(c), "cpu")
+        result, _ = path.solve(
+            state, mode="late", cut=2, quota=1, width=1024, limit=3, opening=guide
+        )
+        self.assertIsNotNone(result)
+        c.verify(state, result)
+        result, _ = path.solve(
+            state, mode="late", cut=2, quota=0, width=1024, limit=3, opening=guide
+        )
+        self.assertIsNone(result)
