@@ -185,7 +185,7 @@ def compare(rows, partial=False):
         )
         if len(ok) != len(group):
             continue
-        baselines = (
+        baselines: tuple[str, ...] = (
             ("race-direct",)
             if n == 4 and mode.endswith("-direct")
             else ("race", "native")
@@ -194,6 +194,10 @@ def compare(rows, partial=False):
             if n <= 7
             else ("compact", "native")
         )
+        if n == 4 and mode == "union":
+            baselines += ("wide",)
+        if mode == "geometry":
+            baselines += ("random",) if n in (16, 19) else ("random", "fixed")
         for baseline in baselines:
             if mode == baseline or mode == "native":
                 continue
@@ -205,7 +209,10 @@ def compare(rows, partial=False):
             if any(r["moves"] is None for r in ref.values()):
                 continue
             delta = pairs(
-                ref, group, check_prefix=baseline == "compact" and mode != "splice"
+                ref,
+                group,
+                check_prefix=baseline in ("compact", "random", "fixed")
+                and mode != "splice",
             )
             output.append(dict(n=n, baseline=baseline, method=mode, **delta))
     return output

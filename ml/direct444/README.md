@@ -4,6 +4,11 @@
 [Full FP32 ONNX models](portable/ONNX.md) ·
 [Portable solver measurements](../../bench/direct444-portable.md)
 
+The [paired 4×4 to 23×23 experiments](../../bench/epoch.md) compare a shared
+outer search across orientations, phase boundaries on 5–7 layers, and
+geometric, learned, random and fixed turn widths on larger cubes.
+[Replay the archived solutions on CPU](EPOCH.md).
+
 The [matched synthetic 4×4 control](../../bench/direct444-synthetic.md)
 reaches 43.82 moves without native training trajectories. The
 [direct and staged 5×5 experiments](../../bench/direct555.md) include
