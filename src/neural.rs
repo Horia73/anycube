@@ -338,3 +338,29 @@ pub(crate) fn improve(
     }
     beam.winner
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires ANYCUBE_NEURAL and native tables"]
+    fn extra_root_must_pay_its_prefix_and_solve_its_own_cube() {
+        let t = T3::new();
+        let two = Two3::load(&t);
+        let x = t.moves[0].mul(&t.moves[3]);
+        let native = [vec![inv_move(3), inv_move(0)]];
+        let mut roots = [(10, x), (11, C3::identity())];
+        assert_eq!(improve(&t, &two, &roots, &native, 0), None);
+        for width in [256, 2048] {
+            assert_eq!(improve(&t, &two, &roots, &native, width), Some((1, vec![])));
+        }
+        roots[1].0 = 12;
+        assert_eq!(improve(&t, &two, &roots, &native, 256), None);
+        roots[1] = (8, x);
+        let (i, answer) = improve(&t, &two, &roots, &native, 256).unwrap();
+        assert_eq!(i, 1);
+        assert!(roots[i].0 + answer.len() < 12);
+        assert!(answer.iter().fold(x, |c, &m| c.mul(&t.moves[m as usize])) == C3::identity());
+    }
+}
