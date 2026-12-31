@@ -358,8 +358,8 @@ def four(folder, bench, exe, out):
                     "method": key,
                     "moves": moves,
                     "found": r["word"] is not None,
-                    "seconds": r["seconds"],
                     "word": r["word"],
+                    "seconds": r["seconds"],
                 }
             )
     rust_states(exe, g, pairs)
