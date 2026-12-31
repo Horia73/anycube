@@ -4,6 +4,10 @@
 [Full FP32 ONNX models](portable/ONNX.md) ·
 [Portable solver measurements](../../bench/direct444-portable.md)
 
+The [5×5×5 transfer pilot](../../bench/hybrid555.md) combines the frozen
+4×4×4 finish network with exact distances to intermediate subgroups and
+compares it with equal-sized searches on the same reduction endpoints.
+
 This opt-in experiment searches the full sticker state in OBTM. The
 portable worker enables an optional eight-turn filter. The regular
 Anycube build keeps the seven-turn table. The two searches can run
