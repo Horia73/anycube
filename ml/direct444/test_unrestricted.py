@@ -1,12 +1,15 @@
 import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
 
 import numpy as np
 import torch
 from cube import ALLOWED, SOLVED, Cube
+from cuda444.quota_sweep import PLAN, eligible, partitions, sweep
 from deferred_opening import Deferred
 from pair_quota import Q, Quota, wing_parity
 from test_cube import GEOMETRY
-from unrestricted import FreeGuide, Profile
+from unrestricted import FreeGuide, Profile, Switch
 
 
 class OpeningStub:
@@ -31,6 +34,58 @@ class FreeTests(unittest.TestCase):
         torch.set_num_threads(1)
         cls.cube = Cube(GEOMETRY)
         cls.bounds = Quota(cls.cube, "cpu")
+
+    def test_partition_schedule_and_limit(self):
+        for plan in PLAN.values():
+            self.assertAlmostEqual(sum(fraction for _, fraction in plan), 1)
+            for at, _ in plan:
+                front, part = next(partitions(at, True))
+                self.assertEqual(len(front), at - 16)
+                self.assertIn(part, range(567))
+        prefix = "Uw " * 18
+        self.assertTrue(eligible(prefix + "Rw Dw Fw' Lw2 Bw2", 23))
+        self.assertFalse(eligible(prefix + "Rw Dw Fw' Lw", 30))
+        self.assertFalse(eligible(prefix + "Rw Dw Fw'", 20))
+
+    def test_sweep_charges_front_moves(self):
+        c = self.cube
+        state = c.apply("F U'")
+
+        def collect(x, groups, deadline, **kw):
+            np.testing.assert_array_equal(x, c.apply("F"))
+            return {27: (np.zeros(1), None)}
+
+        def improve(position, entries, best, target, deadline):
+            self.assertEqual(target, 37)
+            return "F'"
+
+        engine = SimpleNamespace(
+            cube=c,
+            stage=SimpleNamespace(joint=lambda *args, **kwargs: {}),
+            twin=SimpleNamespace(collect=collect),
+            improve=improve,
+        )
+        gate = SimpleNamespace(reset=lambda x: None, counts=[])
+        with patch(
+            "cuda444.quota_sweep.partitions", return_value=[((c.names.index("U"),), 42)]
+        ):
+            word, _, logs = sweep(engine, gate, state, 10, "retry", lambda: 0)
+        self.assertEqual(word, "U F'")
+        self.assertEqual(logs[0]["hit"], [1, 28, 2])
+
+    def test_switch(self):
+        left = OpeningStub()
+
+        def right(*args):
+            v, l = left(*args)
+            return v + 4, l + 8
+
+        m = Switch(left, right, 8, 0.5)
+        for depth, added in ((7, 2), (8, 0)):
+            x = torch.tensor(SOLVED[None])
+            v, l = m(x, None, depth, None, None)
+            self.assertEqual(v.item(), added)
+            self.assertEqual(l[0, 0].item(), 2 * added)
 
     def test_schedule(self):
         n = 64

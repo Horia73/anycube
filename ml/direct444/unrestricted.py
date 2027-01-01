@@ -16,7 +16,28 @@ from pair_model import PairNet
 from pair_quota import inspect_word
 from pair_search import Paths
 
-MODES = ("quota", "free", "hint", "soft", "expert")
+SWITCH = {"early": (8, 1.0), "middle": (12, 1.0), "blend": (16, 0.5), "tilt": (16, 0.8)}
+MODES = ("quota", "free", "hint", "soft", "expert", *SWITCH)
+
+
+class Switch:
+    """Keep opening models on the same board. Hand off before the quota cut."""
+
+    def __init__(self, base, delayed, until, weight):
+        self.base = base
+        self.delayed = delayed
+        self.until = until
+        self.weight = weight
+        self.through = base.through
+
+    def __call__(self, x, parity, depth, other, goal):
+        if depth >= self.until:
+            return self.base(x, parity, depth, other, goal)
+        v, l = self.delayed(x, parity, depth, other, goal)
+        if self.weight == 1:
+            return v, l
+        a, b = self.base(x, parity, depth, other, goal)
+        return torch.lerp(a, v, self.weight), torch.lerp(b, l, self.weight)
 
 
 class FreeGuide:
@@ -95,6 +116,10 @@ def run(args, states, cfg):
     search = Paths(cube, PairNet.load(cube, Path("mixed.npz"), "cuda"), lookup, "cuda")
     check(search)
     first = guide(args.opening + ".npz")
+    alternate = None
+    if set(args.modes) & SWITCH.keys():
+        alternate = MiddleGuide(guide("deferred.npz"), None, args.through)
+
     middle = guide("middle.npz") if "expert" in args.modes else None
     outer = (
         Net.load(Path("outer.npz"), "cuda", cube) if "outer" in cfg["weights"] else None
@@ -106,7 +131,11 @@ def run(args, states, cfg):
         outer.eye = outer.eye.bfloat16()
     guides = {}
     for mode in args.modes:
-        base = MiddleGuide(first, middle if mode == "expert" else None, args.through)
+        base: MiddleGuide | Switch = MiddleGuide(
+            first, middle if mode == "expert" else None, args.through
+        )
+        if mode in SWITCH:
+            base = Switch(base, alternate, *SWITCH[mode])
         use_outer = mode in ("hint", "expert")
         guides[mode] = FreeGuide(
             base,
@@ -121,7 +150,7 @@ def run(args, states, cfg):
         start = sync()
         word, stats = search.solve(
             state,
-            mode="late" if name == "quota" else "forward",
+            mode="late" if name == "quota" or name in SWITCH else "forward",
             opening=guides[name],
             width=min(8192, args.width) if warm else args.width,
             hold=args.hold,
@@ -136,7 +165,9 @@ def run(args, states, cfg):
         if word is not None:
             cube.verify(state, word)
             _, used = inspect_word(cube, state, word, 18)
-            if stats["late"] != used or (name == "quota" and used > 3):
+            if stats["late"] != used or (
+                (name == "quota" or name in SWITCH) and used > 3
+            ):
                 raise ValueError("invalid late turn count")
         return dict(
             word=word,
@@ -204,6 +235,10 @@ def main():
     ):
         parser.error("invalid panel or search settings")
     names = [args.opening, "mixed"]
+    if set(args.modes) & SWITCH.keys():
+        if args.opening != "full":
+            parser.error("combined guides require the original opening")
+        names.append("deferred")
     if "expert" in args.modes:
         names.append("middle")
     if set(args.modes) & {"expert", "hint"}:
