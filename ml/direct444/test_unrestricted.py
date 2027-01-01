@@ -15,7 +15,7 @@ from pair_model import PairNet
 from pair_quota import Q, Quota, wing_parity
 from pair_search import Paths
 from quota_recovery import CUTS, Shift, examples, trace_inputs
-from quota_report import checked, direct
+from quota_report import checked, combined, direct
 from test_cube import GEOMETRY
 from unrestricted import FreeGuide, Profile, Switch
 
@@ -161,6 +161,24 @@ class FreeTests(unittest.TestCase):
         self.assertEqual(table.seen, [1] + 8 * [16] + [8, 8])
         with self.assertRaises(ValueError):
             solver.solve(x, mode="late", width=8, opening_width=7, limit=10)
+
+    def test_retry_charges_misses(self):
+        r = {
+            "case": 4,
+            "id": "x",
+            "panel": "zuko",
+            "reference": 40,
+            "hybrid_seconds": 2,
+            "hybrid_moves": 39,
+            "hybrid_solution": "R " * 39,
+        }
+        miss = {"id": "x", "seconds": 5, "solution": None, "moves": None}
+        self.assertEqual(combined([r], [miss])[0]["seconds"], 7)
+        self.assertEqual(combined([r], [miss])[0]["moves"], 39)
+        hit = {**miss, "moves": 37, "solution": "F " * 37}
+        self.assertEqual(combined([r], [hit])[0]["moves"], 37)
+        with self.assertRaises(ValueError):
+            combined([r], [])
 
     def test_schedule(self):
         n = 64

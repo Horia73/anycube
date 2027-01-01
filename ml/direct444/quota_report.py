@@ -325,6 +325,38 @@ def retries(cube, inputs, logs, checks, plan):
     return sorted(out, key=lambda r: r["case"])
 
 
+def combined(comparison, extra):
+    """Charge all attempted continuations and retain the shorter verified word."""
+    by_id = {r["id"]: r for r in extra}
+    out = []
+    for r in comparison:
+        if r["panel"] != "zuko":
+            continue
+        more = by_id.pop(r["id"], None)
+        if (more is None) != (r["hybrid_moves"] <= 38):
+            raise ValueError("the follow-up must cover all first passes above 38")
+        cost = r["hybrid_seconds"]
+        word = r["hybrid_solution"]
+        if more:
+            cost += more["seconds"]
+            if more["solution"] is not None and more["moves"] < r["hybrid_moves"]:
+                word = more["solution"]
+        out.append(
+            {
+                "case": r["case"],
+                "id": r["id"],
+                "zuko": r["reference"],
+                "first": r["hybrid_moves"],
+                "moves": len(word.split()),
+                "seconds": cost,
+                "solution": word,
+            }
+        )
+    if by_id:
+        raise ValueError("extra follow-ups")
+    return out
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bench", type=Path, default=Path("bench"))
@@ -358,6 +390,7 @@ def main():
     if args.followup:
         extra = hard_cases(cases, results["paired"], "new")
         results["followup"] = retries(cube, extra, args.followup, checks, "new")
+        results["final"] = combined(results["paired"], results["followup"])
     rust(cube, args.exe, checks)
     args.out.mkdir(parents=True, exist_ok=True)
     for name, rows in results.items():
