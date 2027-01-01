@@ -1,4 +1,7 @@
+import json
+import tempfile
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -7,7 +10,10 @@ import torch
 from cube import ALLOWED, SOLVED, Cube
 from cuda444.quota_sweep import PLAN, eligible, partitions, sweep
 from deferred_opening import Deferred
+from opening_bench import digest
 from pair_quota import Q, Quota, wing_parity
+from quota_recovery import CUTS, Shift, examples, trace_inputs
+from quota_report import checked, direct
 from test_cube import GEOMETRY
 from unrestricted import FreeGuide, Profile, Switch
 
@@ -86,6 +92,53 @@ class FreeTests(unittest.TestCase):
             v, l = m(x, None, depth, None, None)
             self.assertEqual(v.item(), added)
             self.assertEqual(l[0, 0].item(), 2 * added)
+
+    def test_assisted_inputs(self):
+        c = self.cube
+        solution = " ".join(("U", "F", "R") * 9)
+        scramble = " ".join(("R'", "F'", "U'") * 9)
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "test.tsv"
+            p.write_text(
+                f"case\tscramble\tsolution\tmoves\n1\t{scramble}\t{solution}\t27\n"
+            )
+            rows = list(examples(c, p))
+            xs, trace = trace_inputs(c, p)
+        np.testing.assert_array_equal(xs[0], c.apply(scramble))
+        self.assertEqual(len(rows), len(CUTS))
+        for (_, d, x, t, prefix), cut in zip(rows, CUTS, strict=True):
+            self.assertEqual((d, t), (cut, 27 - cut))
+            np.testing.assert_array_equal(x, c.apply(prefix, xs[0]))
+            if d <= 15:
+                np.testing.assert_array_equal(c.start(x)[0], trace[0, d - 1])
+        shift = Shift(OpeningStub(), 18)
+        self.assertEqual(shift.through, 11)
+
+    def test_reject_bad_answers_and_mismatched_cases(self):
+        x = self.cube.apply("Rw")
+        entry = {"overflows": 0, "word": "Rw'", "seconds": 0.2, "moves": 1, "late": 0}
+        row = {"id": digest(x), "case": 1, "settings": {}, "free": entry}
+        checks: list[tuple[np.ndarray, str]] = []
+        direct(self.cube, x, row, "free", checks)
+        self.assertEqual(len(checks), 1)
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "log"
+            p.write_text(json.dumps(row) + "\n")
+            self.assertEqual(checked(p, [x]), [row])
+            with self.assertRaises(ValueError):
+                checked(p, [SOLVED])
+            with self.assertRaises(ValueError):
+                checked(p, [x, x])
+        for bad in (
+            {"word": "R'"},
+            {"late": 2},
+            {"moves": 2},
+            {"overflows": 1},
+            {"seconds": float("nan")},
+        ):
+            with self.assertRaises(ValueError):
+                direct(self.cube, x, {"free": {**entry, **bad}}, "free", checks)
+        self.assertEqual(len(checks), 1)
 
     def test_schedule(self):
         n = 64

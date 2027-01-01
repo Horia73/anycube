@@ -27,6 +27,7 @@ CONFIG = {
     "shorter": ("shorter.npz", 15, "late"),
     "longer": ("longer.npz", 15, "late"),
     "full": ("full.npz", 15, "late"),
+    "deferred": ("deferred.npz", 15, "late"),
     "extended": ("full.npz", 25, "late"),
     "repeat": ("full.npz", 25, "late"),
     "wide": ("full.npz", 25, "late"),
