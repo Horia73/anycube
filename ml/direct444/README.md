@@ -1,5 +1,7 @@
 # Direct 4×4×4 search
 
+[CPU pairing index and new 4×4 hybrid](../../bench/direct444-early.md) · [Local launcher and protocol](EARLY.md)
+
 [Sibling cost models, 51M comparison and short finishes](../../bench/direct444-cost.md) ·
 [Looped Transformer pilot and complete solution audit](../../bench/direct444-loop.md) ·
 [Local desktop modes](LOCAL.md)
