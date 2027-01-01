@@ -11,7 +11,9 @@ from cube import ALLOWED, SOLVED, Cube
 from cuda444.quota_sweep import PLAN, eligible, partitions, sweep
 from deferred_opening import Deferred
 from opening_bench import digest
+from pair_model import PairNet
 from pair_quota import Q, Quota, wing_parity
+from pair_search import Paths
 from quota_recovery import CUTS, Shift, examples, trace_inputs
 from quota_report import checked, direct
 from test_cube import GEOMETRY
@@ -139,6 +141,26 @@ class FreeTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 direct(self.cube, x, {"free": {**entry, **bad}}, "free", checks)
         self.assertEqual(len(checks), 1)
+
+    def test_larger_opening_ends_at_depth_eight(self):
+        class Widths:
+            radius = 0
+
+            def __init__(self):
+                self.seen = []
+
+            def __call__(self, z, y, budget):
+                self.seen.append(len(z))
+                return []
+
+        cube = self.cube
+        table = Widths()
+        solver = Paths(cube, PairNet(cube, 32, 1), table, "cpu")
+        x = cube.apply("R2 Uw2 F D Lw R' B2 F2")
+        solver.solve(x, mode="late", width=8, opening_width=16, limit=10)
+        self.assertEqual(table.seen, [1] + 8 * [16] + [8, 8])
+        with self.assertRaises(ValueError):
+            solver.solve(x, mode="late", width=8, opening_width=7, limit=10)
 
     def test_schedule(self):
         n = 64

@@ -157,6 +157,7 @@ def run(args, states, cfg):
             limit=args.limit,
             deadline=start + args.seconds,
             diverse=args.diverse,
+            opening_width=None if warm else args.opening_width,
             collect=profile,
         )
         elapsed = sync() - start
@@ -210,6 +211,7 @@ def main():
     parser.add_argument("--count", type=int)
     parser.add_argument("--opening", choices=("full", "deferred"), default="full")
     parser.add_argument("--width", type=int, default=131072)
+    parser.add_argument("--opening-width", type=int)
     parser.add_argument("--limit", type=int, default=68)
     parser.add_argument("--through", type=int, default=29)
     parser.add_argument("--hold", type=int, choices=range(24), default=0)
@@ -228,6 +230,7 @@ def main():
         or (args.count is not None and len(states) != args.count)
         or len(set(args.modes)) != len(args.modes)
         or args.width < 1
+        or (args.opening_width is not None and args.opening_width < args.width)
         or not 1 <= args.limit <= 99
         or not 15 <= args.through <= 99
         or not 0 <= args.bias <= 100

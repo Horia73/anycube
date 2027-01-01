@@ -90,6 +90,7 @@ class Paths:
         lanes=False,
         minimum=0,
         diverse=False,
+        opening_width=None,
     ):
         if mode not in ("paired", "late", "forward"):
             raise ValueError("invalid search mode")
@@ -113,13 +114,20 @@ class Paths:
         left = torch.full_like(parity, quota)
         debt = torch.zeros(1, device=self.device)
         paths = torch.empty((1, 0), device=self.device, dtype=torch.uint8)
-        slots = 1 << (width * 64 - 1).bit_length()
+        # A larger frontier through move eight can preserve alternatives
+        # before the opening guide has enough information to rank them.
+        steady = width
+        early = steady if opening_width is None else opening_width
+        if early < steady:
+            raise ValueError("opening width must be at least the steady width")
+        slots = 1 << (early * 64 - 1).bit_length()
         visited = torch.zeros(slots, device=self.device, dtype=torch.long)
         stats = {"evals": 0, "checks": 0, "bridges": 0, "rejected": 0, "depth": 0}
         for depth in range(limit + 1):
             if time.perf_counter() >= deadline:
                 stats["timeout"] = True
                 break
+            width = early if depth < 8 else steady
             stats["depth"] = depth
             # Repaint before joining. The remaining centre patterns must
             # still match exactly, even on a hit in the projected index.

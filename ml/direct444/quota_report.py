@@ -32,7 +32,8 @@ def write_tsv(path, rows):
             out, fieldnames=rows[0].keys(), delimiter="\t", lineterminator="\n"
         )
         writer.writeheader()
-        writer.writerows(rows)
+        for row in rows:
+            writer.writerow({k: v if v is not None else "NA" for k, v in row.items()})
 
 
 def checked(path, states):
@@ -179,6 +180,24 @@ def paired(cube, cases, log, hybrid, checks):
     return out
 
 
+def wider(cube, cases, log, checks):
+    inputs = [x for panel, _, x, _ in cases if panel == "archive"]
+    rows = checked(log, inputs)
+    out = []
+    for r, x in zip(rows, inputs, strict=True):
+        cfg = r["settings"]
+        if (
+            cfg["width"] != 131072
+            or cfg["opening_width"] != 524288
+            or cfg["modes"] != ["quota"]
+        ):
+            raise ValueError("unexpected beam sizes")
+        out.append(
+            {"case": r["case"], "id": r["id"], **direct(cube, x, r, "quota", checks)}
+        )
+    return out
+
+
 def pilots(cube, bench, logs, checks):
     xs = [
         facelets(r["facelets"]) for r in read_tsv(bench / "direct444-branches.tsv")[:16]
@@ -316,6 +335,7 @@ def main():
     parser.add_argument("--pilots", type=Path, nargs=3)
     parser.add_argument("--recovery", type=Path)
     parser.add_argument("--trace", type=Path)
+    parser.add_argument("--wider", type=Path)
     parser.add_argument("--retry", type=Path, nargs="+")
     parser.add_argument("--followup", type=Path, nargs="+")
     parser.add_argument("--out", type=Path, required=True)
@@ -326,6 +346,8 @@ def main():
     results = {"paired": paired(cube, cases, args.paired, args.hybrid, checks)}
     if args.pilots:
         results["pilot"] = pilots(cube, args.bench, args.pilots, checks)
+    if args.wider:
+        results["wider"] = wider(cube, cases, args.wider, checks)
     if args.trace:
         results["trace"] = trace_rows(cube, args.bench, args.trace)
     if args.recovery:
