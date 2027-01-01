@@ -156,6 +156,15 @@ impl<'a> Opt3<'a> {
     /// Shortest solution with `min_len..=max_len` moves, assuming none is shorter than `min_len`.
     /// `budget` is a shared node allowance; the search aborts when it is used up.
     pub fn solve(&self, root: &Root, min_len: usize, max_len: usize, budget: &AtomicI64) -> Outcome {
+        self.solve_before(root, min_len, max_len, budget, None)
+    }
+
+    /// The deadline is checked between roots and every batch of nodes. A
+    /// timeout is an interruption and never a certificate of a lower bound.
+    pub(crate) fn solve_before(&self, root: &Root, min_len: usize, max_len: usize, budget: &AtomicI64, deadline: Option<Instant>) -> Outcome {
+        if deadline.is_some_and(|d| Instant::now() >= d) {
+            return Outcome::Aborted;
+        }
         if root.cube == C3::identity() {
             return Outcome::Solved(Vec::new());
         }
@@ -167,7 +176,7 @@ impl<'a> Opt3<'a> {
             budget,
             aborted: false,
             stop: None,
-            deadline: None,
+            deadline,
         };
         for len in root.lower_bound().max(min_len).max(1)..=max_len.min(31) {
             if ctx.dfs(&root.st, &root.d, len, 255, 0) {

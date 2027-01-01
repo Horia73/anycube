@@ -17,7 +17,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if labels.len() % 136 != 0 {
                 return Err("truncated rows".into());
             }
-            for row in labels.chunks_exact(136) {
+            for row in labels.as_chunks::<136>().0 {
                 let f =
                     std::array::from_fn(|i| u16::from_le_bytes([row[8 + 2 * i], row[9 + 2 * i]]));
                 for v in ranker.logits(&f) {
@@ -29,10 +29,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     let mut s = Solver::new();
-    if args
-        .first()
-        .is_some_and(|x| matches!(x.as_str(), "index" | "indexed" | "solve" | "compare"))
-    {
+    if args.first().is_some_and(|x| {
+        matches!(
+            x.as_str(),
+            "index" | "indexed" | "guarded" | "solve" | "compare"
+        )
+    }) {
         let then = Instant::now();
         s.index_pairing();
         eprintln!(
@@ -44,10 +46,31 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     if args.first().is_some_and(|x| x == "solve") {
+        let choice = args.get(1).map(String::as_str).unwrap_or("quality");
+        if args.len() > 2 || !matches!(choice, "normal" | "rapid" | "quality") {
+            return Err("use solve [normal|rapid|quality]".into());
+        }
         for line in io::stdin().lock().lines() {
-            let cube = Cube::from_moves(&parse_moves(&line?)?);
+            let start = line?;
+            let scramble = match parse_moves(&start) {
+                Ok(word) => word,
+                Err(e) if std::io::IsTerminal::is_terminal(&io::stdin()) => {
+                    eprintln!("Amestecare invalidă. {e}");
+                    continue;
+                }
+                Err(e) => return Err(e.into()),
+            };
+            let cube = Cube::from_moves(&scramble);
             let now = Instant::now();
-            let word = early::solve_word(&s, &cube)?;
+            let word = if choice == "quality" || cube.is_solved() {
+                early::solve_word(&s, &cube)?
+            } else {
+                let p = Params {
+                    neural_width: if choice == "rapid" { 256 } else { 0 },
+                    ..Params::default()
+                };
+                s.solve(&cube, &p)?.moves
+            };
             writeln!(out, "{}", format_moves(&word))?;
             out.flush()?;
             eprintln!("{} OBTM {:.3}s", word.len(), now.elapsed().as_secs_f64());
@@ -90,7 +113,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let [mode, model, nodes, stage, pair, finish, limit, price, methods] = args.as_slice() else {
         return Err("use collect NODES COUNT, predict NET DATA or bench NET NODES STAGE_MS PAIR_MS FINISH_MS CAP PRICE METHODS".into());
     };
-    if mode != "bench" && mode != "indexed" {
+    if !matches!(mode.as_str(), "bench" | "indexed" | "guarded") {
         return Err("unknown command".into());
     }
     let ranker = if methods.split(',').any(|m| m == "early") {
@@ -100,6 +123,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let budget = Budget {
         nodes: nodes.parse()?,
+        interruptible: mode == "guarded",
         staging_ms: stage.parse()?,
         pairing_ms: pair.parse()?,
         finish_ms: finish.parse()?,
@@ -114,12 +138,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         for &arm in &arms {
             let now = Instant::now();
             let (word, first, paid, stats) = match arm {
-                "normal" | "rapid" => {
+                "normal" | "rapid" | "normal_ix" | "rapid_ix" => {
                     let p = Params {
-                        neural_width: if arm == "rapid" { 256 } else { 0 },
+                        neural_width: if arm.starts_with("rapid") { 256 } else { 0 },
                         ..Params::default()
                     };
-                    let sol = early::without_index(&mut s, |x| x.solve(&cube, &p))?;
+                    let sol = if arm.ends_with("_ix") {
+                        if mode == "bench" {
+                            return Err("indexed method requires index".into());
+                        }
+                        s.solve(&cube, &p)?
+                    } else {
+                        early::without_index(&mut s, |x| x.solve(&cube, &p))?
+                    };
                     let first = sol.lens[0] + sol.lens[1];
                     (
                         sol.moves,

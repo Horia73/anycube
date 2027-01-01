@@ -266,9 +266,15 @@ impl Two3 {
     }
 
     /// Continue a bounded six-orientation search from the first untried depth.
-    pub(crate) fn solve_layer(&self, t: &T3, cube: &C3, first: usize, depth: usize, room: usize) -> Option<Vec<u8>> {
+    pub(crate) fn solve_layer(
+        &self, t: &T3, cube: &C3, first: usize, depth: usize, room: usize, deadline: Option<Instant>,
+    ) -> Option<Vec<u8>> {
+        if deadline.is_some_and(|d| Instant::now() >= d) {
+            return None;
+        }
         let effort = Effort { depth: depth.min(room), variants: 6 };
-        self.search(t, cube, effort, Some(room), first, None, None).0
+        let halt = deadline.map(|until| Halt { until, stop: AtomicBool::new(false) });
+        self.search(t, cube, effort, Some(room), first, None, halt.as_ref()).0
     }
 
     /// Many short solutions instead of one: for a robot, whose time for a

@@ -227,8 +227,10 @@ impl Ranker {
             return Err("invalid early network".into());
         }
         let data: Vec<_> = bytes[4..]
-            .chunks_exact(4)
-            .map(|p| f32::from_le_bytes(p.try_into().unwrap()))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|&p| f32::from_le_bytes(p))
             .collect();
         if data.iter().any(|v| !v.is_finite()) {
             return Err("invalid early parameter".into());
@@ -272,6 +274,8 @@ pub struct Budget {
     pub staging_ms: u64,
     pub pairing_ms: u64,
     pub finish_ms: u64,
+    /// Also interrupt individual finish searches, including a long last batch.
+    pub interruptible: bool,
     pub shortlist: usize,
     pub price: f32,
 }
@@ -283,6 +287,7 @@ impl Default for Budget {
             staging_ms: 1650,
             pairing_ms: 680,
             finish_ms: 980,
+            interruptible: true,
             shortlist: 4096,
             price: 1.9,
         }
@@ -436,15 +441,20 @@ fn finish(s: &Solver, roots: &[Root], order: &[usize], budget: Budget) -> (usize
     use std::sync::atomic::AtomicI64;
     let start = Instant::now();
     let time = Duration::from_millis(budget.finish_ms);
+    let until = if budget.interruptible {
+        start.checked_add(time)
+    } else {
+        None
+    };
     let k = order[0];
-    let word = s.two.solve(
-        &s.t3,
-        &roots[k].end,
-        Effort {
-            depth: 10,
-            variants: 6,
-        },
-    );
+    let effort = Effort {
+        depth: 10,
+        variants: 6,
+    };
+    let word = match until {
+        None => s.two.solve(&s.t3, &roots[k].end, effort),
+        Some(end) => s.two.solve_until(&s.t3, &roots[k].end, effort, end).0,
+    };
     let mut best = (roots[k].paid + word.len(), k, word);
     let mut checked = 1;
     let mut done = vec![0; roots.len()];
@@ -479,7 +489,9 @@ fn finish(s: &Solver, roots: &[Root], order: &[usize], budget: Budget) -> (usize
                     if done[i] > depth.min(room) {
                         return None;
                     }
-                    let tail = s.two.solve_layer(&s.t3, &r.end, done[i], depth, room)?;
+                    let tail = s
+                        .two
+                        .solve_layer(&s.t3, &r.end, done[i], depth, room, until)?;
                     Some((r.paid + tail.len(), i, tail))
                 })
                 .min_by_key(|x| (x.0, x.1));
@@ -518,7 +530,7 @@ fn finish(s: &Solver, roots: &[Root], order: &[usize], budget: Budget) -> (usize
                     let r = &roots[i];
                     let room = best.0.checked_sub(r.paid + 1)?.min(14);
                     let x = opt.prepare(&r.end);
-                    if let Outcome::Solved(w) = opt.solve(&x, 0, room, &budget) {
+                    if let Outcome::Solved(w) = opt.solve_before(&x, 0, room, &budget, until) {
                         Some((r.paid + w.len(), i, w))
                     } else {
                         None
@@ -569,7 +581,20 @@ pub fn solve(
     let ranking = Instant::now();
     let order = order(s, &roots, budget.shortlist)?;
     let outer = Instant::now();
-    let (idx, tail, checked) = finish(s, &roots, &order, budget);
+    let mut remaining = budget;
+    if budget.interruptible && budget.staging_ms > 0 {
+        // Account for a slow batch during generation or sorting. Always
+        // seed a full word even if the remaining allowance is zero.
+        let total = budget
+            .staging_ms
+            .saturating_add(budget.pairing_ms)
+            .saturating_add(budget.finish_ms)
+            .saturating_add(170);
+        remaining.finish_ms = budget
+            .finish_ms
+            .min(total.saturating_sub(start.elapsed().as_millis() as u64));
+    }
+    let (idx, tail, checked) = finish(s, &roots, &order, remaining);
     let r = &roots[idx];
     let row = &st.rows[r.idx];
     let frame = st.variants[row.variant].frame;
@@ -606,6 +631,7 @@ pub fn solve(
         times,
     })
 }
+
 /// Portable one-word interface. Use the existing solver if the thirteenth
 /// pairing layer has no reduction or if the outer model is unavailable.
 pub fn solve_word(s: &Solver, cube: &Cube) -> Result<Vec<u8>, String> {
@@ -711,5 +737,22 @@ mod tests {
         assert!(trial.paid <= trial.moves.len());
         assert!(trial.prefix <= trial.paid);
         assert!(solve_word(&s, &Cube::solved()).unwrap().is_empty());
+        // Expiry must not turn a partial scan into a proof of absence.
+        let opt = crate::opt3::Opt3::new(&s.t3, &s.big2);
+        let x = s.t3.moves[0];
+        let budget = std::sync::atomic::AtomicI64::new(i64::MAX);
+        assert!(matches!(
+            opt.solve_before(&opt.prepare(&x), 0, 3, &budget, Some(Instant::now())),
+            crate::opt3::Outcome::Aborted
+        ));
+        assert!(s
+            .two
+            .solve_layer(&s.t3, &x, 0, 10, 4, Some(Instant::now()))
+            .is_none());
+        let direct = s.two.solve_within(&s.t3, &x, Effort::FAST, 4).unwrap();
+        assert_eq!(
+            s.two.solve_layer(&s.t3, &x, 0, 12, 4, None).unwrap(),
+            direct
+        );
     }
 }

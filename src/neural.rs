@@ -81,7 +81,7 @@ pub(crate) fn rank_reductions(
     for block in candidates.chunks(512) {
         let cubes: Vec<_> = block.iter().flat_map(|&(_, x, _)| [x, x.inverse()]).collect();
         let scores = net.score(&cubes, &mut work);
-        for (&(paid, _, d), rows) in block.iter().zip(scores.chunks_exact(38)) {
+        for (&(paid, _, d), rows) in block.iter().zip(scores.as_chunks::<38>().0) {
             out.push(finish_score(paid, rows, d));
         }
     }
@@ -141,7 +141,7 @@ impl Beam<'_> {
                 .collect();
             let scores = self.net.score(&cubes, &mut self.work);
             self.evals += cubes.len();
-            for (&i, rows) in group.iter().zip(scores.chunks_exact(38)) {
+            for (&i, rows) in group.iter().zip(scores.as_chunks::<38>().0) {
                 let (paid, x) = self.roots[i];
                 let d = two.domino_distance(self.t, &x, 10).unwrap_or(11);
                 ranked.push((finish_score(paid, rows, d), i));
