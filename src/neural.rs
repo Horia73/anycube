@@ -67,6 +67,27 @@ struct Proposal {
     history: f32,
 }
 
+fn finish_score(paid: usize, rows: &[f32], d: u8) -> f32 {
+    paid as f32 + 0.5 * (rows[0] + rows[19]) + 0.25 * f32::from(d)
+}
+
+/// Evaluate both directions after a phase-three search has supplied the roots.
+pub(crate) fn rank_reductions(
+    candidates: &[(usize, C3, u8)],
+) -> Result<Vec<f32>, &'static str> {
+    let net = model()?;
+    let mut work = Workspace::default();
+    let mut out = Vec::with_capacity(candidates.len());
+    for block in candidates.chunks(512) {
+        let cubes: Vec<_> = block.iter().flat_map(|&(_, x, _)| [x, x.inverse()]).collect();
+        let scores = net.score(&cubes, &mut work);
+        for (&(paid, _, d), rows) in block.iter().zip(scores.chunks_exact(38)) {
+            out.push(finish_score(paid, rows, d));
+        }
+    }
+    Ok(out)
+}
+
 struct Beam<'a> {
     t: &'a T3,
     net: &'a Net,
@@ -123,8 +144,7 @@ impl Beam<'_> {
             for (&i, rows) in group.iter().zip(scores.chunks_exact(38)) {
                 let (paid, x) = self.roots[i];
                 let d = two.domino_distance(self.t, &x, 10).unwrap_or(11);
-                let score = paid as f32 + 0.5 * (rows[0] + rows[19]) + 0.25 * f32::from(d);
-                ranked.push((score, i));
+                ranked.push((finish_score(paid, rows, d), i));
             }
         }
         ranked.sort_by(|a, b| a.0.total_cmp(&b.0));

@@ -5,6 +5,7 @@
 //! axis) pair is a "variant": the same physical cube re-expressed so that the
 //! fixed phase definitions apply. Solutions are mapped back at the end.
 
+pub mod early;
 mod links;
 mod tail;
 use crate::big2::Big2;

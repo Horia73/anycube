@@ -265,6 +265,12 @@ impl Two3 {
         self.search(t, cube, effort, Some(max_len), 0, None, None).0
     }
 
+    /// Continue a bounded six-orientation search from the first untried depth.
+    pub(crate) fn solve_layer(&self, t: &T3, cube: &C3, first: usize, depth: usize, room: usize) -> Option<Vec<u8>> {
+        let effort = Effort { depth: depth.min(room), variants: 6 };
+        self.search(t, cube, effort, Some(room), first, None, None).0
+    }
+
     /// Many short solutions instead of one: for a robot, whose time for a
     /// solution is not its length, to choose among. Every way into the
     /// domino subgroup is followed on the three axes, for the cube and its
