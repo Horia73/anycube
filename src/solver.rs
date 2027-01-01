@@ -5,6 +5,7 @@
 //! axis) pair is a "variant": the same physical cube re-expressed so that the
 //! fixed phase definitions apply. Solutions are mapped back at the end.
 
+mod links;
 mod tail;
 use crate::big2::Big2;
 use crate::ctab::{Ctab, Near};
@@ -132,6 +133,7 @@ pub struct Solution {
 
 pub struct Solver {
     tail: std::sync::OnceLock<tail::Tail>,
+    links: Option<links::Links>,
     pub tabs: Tabs,
     pub t3: T3,
     pub big2: Big2,
@@ -197,7 +199,7 @@ impl Solver {
             *ok = pat.count_ones() == 4 && tabs.p2[tabs.p2_index(0x00FF | (pat as u32) << 16, 0)] == 0;
         }
         let near = Near::new(&tabs.bp);
-        Solver { tail: std::sync::OnceLock::new(), tabs, t3, big2, two, ctab, near, rl_ok, frames, classes }
+        Solver { tail: std::sync::OnceLock::new(), links: None, tabs, t3, big2, two, ctab, near, rl_ok, frames, classes }
     }
 
     /// The 18 variants of a cube: (re-expressed cube, frame rotation).
@@ -804,11 +806,19 @@ impl Solver {
         // A 6x6x6 also loads Solver for its coordinates. Build the joint
         // filter only for a search that actually needs it.
         let tail = (rem == tail::DEPTH + 1).then(|| self.tail.get_or_init(|| tail::Tail::load(tabs)));
+        let links = self.links.as_ref().filter(|_| (9..=11).contains(&rem));
+        let allowed = links.map_or(u32::MAX, |index| index.allowed(sigma_rank(sg), rem));
+        if allowed == 0 {
+            return false;
+        }
         // Ask for the independent sigma bounds in a batch. For seven
         // moves left, only survivors of the joint test need that read.
         let mut kids = [(0u8, [0; 12], 0u32, 0u8, 0usize); P3_MOVES.len()];
         let mut count = 0;
         for (k, &m) in P3_MOVES.iter().enumerate() {
+            if allowed >> k & 1 == 0 {
+                continue;
+            }
             // At a phase boundary, commuting a move into the preceding
             // phase may put its prefix outside the pool we retained.
             if last != 255 && skip_move(last, m) && (depth != 0 || last / 3 == m / 3) {
@@ -828,12 +838,19 @@ impl Solver {
             if tail.is_some_and(|t| !t.contains(rank, x, q)) {
                 continue;
             }
-            crate::search::fetch(&tabs.sigma, rank);
+            if links.is_none() {
+                crate::search::fetch(&tabs.sigma, rank);
+            }
+            if (10..=12).contains(&rem) {
+                if let Some(index) = &self.links {
+                    index.prefetch(rank);
+                }
+            }
             kids[count] = (m, s, x, q, rank);
             count += 1;
         }
         for &(m, s, x, q, rank) in &kids[..count] {
-            if tabs.sigma[rank] as usize >= rem {
+            if links.is_none() && tabs.sigma[rank] as usize >= rem {
                 continue;
             }
             path[depth] = m;
