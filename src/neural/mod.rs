@@ -4,14 +4,17 @@
 
 pub mod beam;
 pub mod both;
+pub mod chain;
 pub mod cpu;
 pub mod five;
 pub mod four;
 mod maps;
 pub mod merge;
+pub mod middle;
 pub mod net;
 pub mod opencl;
 pub mod puzzle;
+pub mod strips;
 #[cfg(target_os = "macos")]
 pub mod metal;
 
