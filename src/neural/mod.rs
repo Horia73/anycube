@@ -5,6 +5,8 @@
 pub mod beam;
 pub mod both;
 pub mod cpu;
+pub mod five;
+pub mod four;
 mod maps;
 pub mod merge;
 pub mod net;
