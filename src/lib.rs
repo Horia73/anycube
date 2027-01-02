@@ -17,6 +17,8 @@ pub mod cache;
 pub mod ctab;
 pub mod cube;
 pub mod cuben;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod direct;
 pub mod edges5;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod far3;
