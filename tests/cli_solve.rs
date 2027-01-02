@@ -53,6 +53,12 @@ const UR3: (usize, usize) = (5, 10);
 const URF3: [usize; 3] = [8, 9, 20];
 
 #[test]
+fn a_flag_that_does_not_exist_is_refused() {
+    let out = anycube(&["solve", "--size", "3", "--mod", "fast", "R"]);
+    assert!(!out.status.success() && String::from_utf8_lossy(&out.stderr).contains("there is no flag --mod"));
+}
+
+#[test]
 fn a_3x3_with_one_edge_flipped_is_refused() {
     refused(&swapped(&solved(3), &[UF3]), "flipped");
     let scrambled = facelets(3, "R U R' F2 D L");
@@ -93,10 +99,10 @@ fn a_real_2x2_is_solved_and_the_solution_checked() {
 }
 
 #[test]
-fn shorter_accepts_stickers_and_replays_the_printed_solution() {
+fn lift_accepts_stickers_and_replays_the_printed_solution() {
     let scramble = "Rw U Fw2";
     let state = facelets(4, scramble);
-    let out = anycube(&["solve", "--state", &state, "--mode", "shorter"]);
+    let out = anycube(&["solve", "--state", &state, "--lift"]);
     let details = String::from_utf8_lossy(&out.stderr);
     assert!(out.status.success() && details.contains("projected 3x3x3"), "{details}");
     let solution = String::from_utf8(out.stdout).unwrap();

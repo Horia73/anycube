@@ -92,7 +92,7 @@ const robot = mockServer({
 });
 
 const TYPES = { ".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png", ".wasm": "application/wasm" };
-const CONFIG = { max_size: 5, browser_sizes: [2, 3], modes: ["fast", "normal", "shorter"], queue: 0, time_cap_s: 0, max_scramble_moves: 5000, repo_url: null, local: true, top_colour: "white", scan_orientation: "capture", version: "0.0.0-mock", robots: true };
+const CONFIG = { max_size: 5, browser_sizes: [2, 3], modes: ["fast", "normal", "deep"], engines: ["classic", "neural"], neural_sizes: [4, 5], queue: 0, time_cap_s: 0, max_scramble_moves: 5000, repo_url: null, local: true, top_colour: "white", scan_orientation: "capture", version: "0.0.0-mock", robots: true };
 
 const send = (res, status, type, body) => {
   res.writeHead(status, { "content-type": type, "cache-control": "no-store" });

@@ -71,10 +71,10 @@ export class WasmSolver {
     return this.#call((p, n) => this.x.check_cube(size, kind === "moves" ? 0 : 1, p, n), input);
   }
 
-  /** Solves a 2x2x2 or 3x3x3. `mode` is "fast" or "normal". */
+  /** Solves a 2x2x2 or 3x3x3. `mode` is "fast", "normal" or "deep". */
   solve(size, kind, mode, input) {
     return this.#call(
-      (p, n) => this.x.solve_cube(size, kind === "moves" ? 0 : 1, mode === "fast" ? 0 : 1, p, n),
+      (p, n) => this.x.solve_cube(size, kind === "moves" ? 0 : 1, { fast: 0, deep: 2 }[mode] ?? 1, p, n),
       input,
     );
   }

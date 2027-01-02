@@ -437,9 +437,8 @@ impl Session {
     }
 
     /// Makes the solver ready for a size in the background, and says so in a
-    /// `log` event when it is. `anycube app` asks this for the 3x3x3 when it
-    /// starts, a connect for the size of its cube.
-    pub fn preload(&self, size: usize) {
+    /// `log` event when it is. A connect asks this for the size of its cube.
+    fn preload(&self, size: usize) {
         let me = self.clone();
         std::thread::spawn(move || {
             let t = Instant::now();
@@ -454,8 +453,8 @@ impl Session {
     /// (`fastest::warm`). Whoever calls while that is going on waits for it.
     fn warm(&self, size: usize) {
         // Loading may take long (a table that must be built): not while holding the robot.
-        crate::api::solve::load(size);
         let opts = &self.inner.config.search;
+        crate::api::solve::load_for(size, crate::api::Engine::Classic, opts.mode);
         // Costed with the robot's own times if it is free to say them, else by the number of moves.
         let cost = self.inner.robot.try_lock().ok().and_then(|guard| guard.as_ref().map(|robot| robot.estimator()));
         match cost {

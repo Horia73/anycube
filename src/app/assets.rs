@@ -32,6 +32,7 @@ pub const ASSETS: &[Asset] = &[
     Asset { path: "js/dropdown.js", mime: JS, bytes: include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/app/js/dropdown.js")) },
     Asset { path: "js/main.js", mime: JS, bytes: include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/app/js/main.js")) },
     Asset { path: "js/markup.js", mime: JS, bytes: include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/app/js/markup.js")) },
+    Asset { path: "js/measured.js", mime: JS, bytes: include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/app/js/measured.js")) },
     Asset { path: "js/paint.js", mime: JS, bytes: include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/app/js/paint.js")) },
     Asset { path: "js/player.js", mime: JS, bytes: include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/app/js/player.js")) },
     Asset { path: "js/robot.js", mime: JS, bytes: include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/app/js/robot.js")) },

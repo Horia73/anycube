@@ -98,13 +98,17 @@ pub unsafe extern "C" fn check_cube(size: usize, kind: u32, input: *const u8, le
     })
 }
 
-/// Solves a 2x2x2 or a 3x3x3. `mode` is 0 for fast and 1 for normal.
+/// Solves a 2x2x2 or a 3x3x3. `mode` is 0 for fast, 1 for normal and 2 for deep.
 ///
 /// # Safety
 /// `input` points to `len` bytes.
 #[no_mangle]
 pub unsafe extern "C" fn solve_cube(size: usize, kind: u32, mode: u32, input: *const u8, len: usize) -> *mut u8 {
-    let mode = if mode == 0 { Mode::Fast } else { Mode::Normal };
+    let mode = match mode {
+        0 => Mode::Fast,
+        2 => Mode::Deep,
+        _ => Mode::Normal,
+    };
     give(match checked(size, kind, text(input, len)).and_then(|c| solve(&c, mode).map(|s| (c, s))) {
         Ok((c, s)) => format!("ok\n{}\n{}\n{}", s.solution, facelets(&c), s.optimal as u8),
         Err(e) => error(e),

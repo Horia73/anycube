@@ -180,11 +180,17 @@ export const APP_HTML = `
     <p class="valid" id="valid" role="status" aria-live="polite"></p>
 
     <div class="go">
-      <div class="modes" id="mode-field" role="radiogroup" aria-label="Search">
-        <button type="button" role="radio" aria-checked="false" data-mode="fast" title="A fraction of the time, about a move longer">Fast</button>
-        <button type="button" role="radio" aria-checked="true" data-mode="normal" title="The solver's defaults">Normal</button>
-        <button type="button" role="radio" aria-checked="false" data-mode="shorter" title="Try other turn widths for a shorter solution" hidden>Shorter</button>
+      <div class="modes" id="engine-field" role="radiogroup" aria-label="Engine" hidden>
+        <button type="button" role="radio" aria-checked="false" data-engine="classic">Classic<i class="about" aria-hidden="true">i</i></button>
+        <button type="button" role="radio" aria-checked="true" data-engine="neural">Neural<i class="about" aria-hidden="true">i</i></button>
       </div>
+      <div class="modes" id="mode-field" role="radiogroup" aria-label="Search">
+        <button type="button" role="radio" aria-checked="true" data-mode="fast">Fast<i class="about" aria-hidden="true">i</i></button>
+        <button type="button" role="radio" aria-checked="false" data-mode="normal">Normal<i class="about" aria-hidden="true">i</i></button>
+        <button type="button" role="radio" aria-checked="false" data-mode="deep">Deep<i class="about" aria-hidden="true">i</i></button>
+      </div>
+      <!-- What the "i" of an engine or a speed tells: it lies over the panel, and nothing moves for it. -->
+      <div class="help choice" id="choice-text" role="tooltip" hidden></div>
       <button type="button" class="button primary large" id="solve">Solve</button>
     </div>
   </section>

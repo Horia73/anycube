@@ -114,15 +114,14 @@ fn a_starved_choice_still_solves_every_3x3x3() {
     assert!(longest <= 26, "a solution of {} moves", longest);
 }
 
-/// The answer /api/solve gives is always among the candidates when the plain search is let run
-/// to its end, so the chosen solution is never slower on the robot than it; and longer
-/// solutions that are quicker do exist.
+/// When the plain search is let run to its end, its answer is the one the classic engine gives (from the normal mode on one of the
+/// same length: a cube has several shortest solutions and any core may find the first) and always among the candidates, so the chosen
+/// solution is never slower on the robot than it; and longer solutions that are quicker do exist.
 #[test]
 fn the_chosen_solution_is_never_slower_than_the_plain_solvers() {
     tables();
     let timing = TimeModel::for_size(3);
     let space = Space::new(3, &timing);
-    let cost = |m: &[Turn]| space.cost(AFTER_SCAN, m);
     let mut rng = Rng(0x18f21);
     let (mut longer_and_quicker, mut cubes) = (0, 0);
     for (mode, count) in [(Mode::Fast, 60), (Mode::Normal, 6)] {
@@ -131,9 +130,10 @@ fn the_chosen_solution_is_never_slower_than_the_plain_solvers() {
             let opts = Options { plain_ms: 1e9, search_ms: 20.0, total_ms: 30.0, mode, ..Options::default() };
             let choice = chosen(&c, &space, &timing, &opts);
             let plain: Vec<Turn> = anycube::api::solve(&c, mode).unwrap().moves.iter().map(|&m| Turn::from_index(m)).collect();
-            assert!(choice.plain.complete && choice.plain.moves == plain, "the plain answer is /api/solve's");
-            assert!(choice.est_ms <= cost(&plain) + 1e-9);
-            longer_and_quicker += (choice.moves.len() > plain.len() && choice.est_ms < cost(&plain)) as usize;
+            assert!(choice.plain.complete && choice.plain.moves.len() == plain.len(), "the plain answer is as short as the solver's");
+            assert!(mode == Mode::Normal || choice.plain.moves == plain, "the plain answer is the solver's");
+            assert!(choice.est_ms <= choice.plain.est_ms);
+            longer_and_quicker += (choice.moves.len() > plain.len() && choice.est_ms < choice.plain.est_ms) as usize;
             cubes += 1;
         }
     }

@@ -1,3 +1,4 @@
+use anycube::api::{Engine, Mode};
 use anycube::cube::{format_moves, parse_moves, Cube};
 use anycube::solver::{Params, Solver};
 use rayon::prelude::*;
@@ -6,7 +7,7 @@ use std::time::Instant;
 
 fn usage() -> ! {
     eprintln!(
-        "usage:\n  anycube app   open the interface: a cube to scramble, paint, show to a camera, turn and solve (anycube app --help)\n  anycube solve --size N <moves...> [search flags]   solve a scramble given as moves, for a cube of any size from 2 up\n  anycube solve --state <facelets> [search flags]   solve a cube given as 6*N*N facelets in URFDLB order; the size is read from their number\n  anycube facelets --size N <moves...>   print the facelets of a scrambled cube\n  anycube scrambles --size N [--count C] [--length L] [--seed S]   random-move scrambles, one per line\n  anycube verify --size N <file>   check solutions; each line is scramble<TAB>solution\n  anycube bench <scrambles.txt> [--out results.tsv] [--tpr tpr-results.tsv] [--limit N] [--parallel] [search flags]   4x4x4 scrambles\n  anycube widths --size 4|5 --state <facelets> --word <face-turns>   recover widths for a supplied projected word\n  anycube bench-widths <scrambles.txt> --size 4|5 --length L   measure width recovery with the projected word supplied\n  anycube bench-late <scrambles.txt> --size 4|5 [--span 1..10] [--seeds 1..8] [--slack N] [--out results.tsv]\n  anycube bench-lift <scrambles.txt> --size 4|5 [--holds 1..6] [--last-face|--shell4] [--out results.tsv]   try projected 3x3x3 words with narrow and wide turns\n  anycube known --walk K [--count N] [--seed S] [--base reduced|solved] [--out results.tsv] [search flags]   4x4x4 cubes K moves away from a reduced (or the solved) cube: what the solver finds against what is known to exist\n  anycube bench5 <scrambles.txt> [--out results.tsv] [--limit N] [--audit-c N] [search flags]   5x5x5 scrambles\n  anycube known5 --walk K [--moves all|h|g] [--count N] [--seed S] [--base reduced|solved|split] [search flags]   5x5x5 cubes K moves away from a reduced (or the solved) cube, the walk made of all moves, of those that keep the centres staged (h) or of those that keep the wing halves apart (g)\n  anycube bench6 <scrambles.txt> [--out results.tsv] [--limit N] [--mode fast|normal|full]   6x6x6 scrambles\n  anycube bench7 <scrambles.txt> [--out results.tsv] [--limit N] [--mode fast|normal]   7x7x7 scrambles\n  anycube benchn <scrambles.txt> --size N [--out results.tsv] [--limit N]   scrambles of size 8 and up\n  anycube row <scrambles.txt> --size N [--limit N] [--mode M]   any size from 2 up in one mode: a line of size, cubes, mean moves, mean and longest seconds per cube\n\n4x4x4 and 5x5x5 also accept --mode shorter to search alternative turn widths, or --late-turns to search across the final wide turn.\nsearch flags start with --mode fast|normal|full; see README.md for the rest"
+        "usage:\n  anycube app   open the interface: a cube to scramble, paint, show to a camera, turn and solve (anycube app --help)\n  anycube solve --size N [--engine classic|neural] [--mode fast|normal|deep] <moves...>   solve a scramble given as moves, for a cube of any size from 2 to 64\n  anycube solve [--engine classic|neural] [--mode fast|normal|deep] --state <facelets>   solve a cube given as 6*N*N facelets in URFDLB order; the size is read from their number\n  anycube facelets --size N <moves...>   print the facelets of a scrambled cube\n  anycube scrambles --size N [--count C] [--length L] [--seed S]   random-move scrambles, one per line\n  anycube verify --size N <file>   check solutions; each line is scramble<TAB>solution\n  anycube bench <scrambles.txt> [--out results.tsv] [--tpr tpr-results.tsv] [--limit N] [--parallel] [search flags]   4x4x4 scrambles\n  anycube widths --size 4|5 --state <facelets> --word <face-turns>   recover widths for a supplied projected word\n  anycube bench-widths <scrambles.txt> --size 4|5 --length L   measure width recovery with the projected word supplied\n  anycube bench-late <scrambles.txt> --size 4|5 [--span 1..10] [--seeds 1..8] [--slack N] [--out results.tsv]\n  anycube bench-lift <scrambles.txt> --size 4|5 [--holds 1..6] [--last-face|--shell4] [--out results.tsv]   try projected 3x3x3 words with narrow and wide turns\n  anycube known --walk K [--count N] [--seed S] [--base reduced|solved] [--out results.tsv] [search flags]   4x4x4 cubes K moves away from a reduced (or the solved) cube: what the solver finds against what is known to exist\n  anycube bench5 <scrambles.txt> [--out results.tsv] [--limit N] [--audit-c N] [search flags]   5x5x5 scrambles\n  anycube known5 --walk K [--moves all|h|g] [--count N] [--seed S] [--base reduced|solved|split] [search flags]   5x5x5 cubes K moves away from a reduced (or the solved) cube, the walk made of all moves, of those that keep the centres staged (h) or of those that keep the wing halves apart (g)\n  anycube bench6 <scrambles.txt> [--out results.tsv] [--limit N] [--mode fast|normal|full]   6x6x6 scrambles\n  anycube bench7 <scrambles.txt> [--out results.tsv] [--limit N] [--mode fast|normal]   7x7x7 scrambles\n  anycube benchn <scrambles.txt> --size N [--out results.tsv] [--limit N]   scrambles of size 8 and up\n  anycube row <scrambles.txt> --size N [--skip N] [--limit N] [--engine E] [--mode M] [--out results.tsv]   any size with one engine in one mode: a line of size, cubes, mean moves, mean and longest seconds per cube\n\nthe neural engine is led by networks that have learned which turn leads back; a size without them is solved by the classic one.\n4x4x4 and 5x5x5 also accept --lift to search alternative turn widths, or --late-turns to search across the final wide turn.\nthe flags of the classic engine's searches are in docs/search-flags.md"
     );
     std::process::exit(2)
 }
@@ -80,7 +81,7 @@ fn solve(args: &[String]) {
         (None, Some(294)) => 7,
         (None, Some(_)) => 4,
         // A scramble says nothing about the size of the cube it was made for.
-        (None, None) => fail("give the size of the cube with --size N (any size from 2 up)"),
+        (None, None) => fail("give the size of the cube with --size N (from 2 to 64)"),
     };
     // Any other length that is six squares is a larger cube.
     let size = match (opt(args, "--size"), state.map(|s| s.trim().len())) {
@@ -111,9 +112,12 @@ fn solve(args: &[String]) {
         });
         return;
     }
-    if opt(args, "--mode") == Some("shorter") || args.iter().any(|a| matches!(a.as_str(), "--lift" | "--shell4" | "--last-face")) {
+    if args.iter().any(|a| matches!(a.as_str(), "--lift" | "--shell4" | "--last-face")) {
         if !matches!(size, 4 | 5) { fail("--lift is available on the 4x4x4 and 5x5x5"); }
         return solve_lift(size, state, args);
+    }
+    if let Some((engine, mode)) = asked(size, args) {
+        return solve_by(size, state, args, engine, mode);
     }
     if size >= 8 {
         return solven(size, state, args);
@@ -144,6 +148,63 @@ fn solve(args: &[String]) {
         4 => solve4(&cube, state, args),
         _ => fail("supported sizes: 2 to 7"),
     }
+}
+
+/// The engine and the mode to solve with: those asked for, or the usual ones of the size. None where there is a flag of the
+/// classic engine's own searches, which read their flags themselves.
+fn asked(size: usize, args: &[String]) -> Option<(Engine, Mode)> {
+    let engine = opt(args, "--engine").map(|e| Engine::parse(e).unwrap_or_else(|| fail("the engines are classic and neural")));
+    const COMMON: [&str; 7] = ["--size", "--state", "--engine", "--mode", "--limit", "--skip", "--out"];
+    // What those searches read, of any size.
+    const SEARCHES: &str = "--a-budget --axes --b-choices --b-insert --beam --budget --c-keep --deep-room --deeper --depth --e-keep --exact --exact-cap \
+        --extra --extra3 --fan --far-g --far-k --finals --first --frames --holds --inner-c --inner-e --inner-labellings --inner-p --inner-p-entry --joint \
+        --joint-nodes --k1 --k3 --labellings --many --match-beam --match-more --matchings --merged --more --n1 --n2 --n3 --p-entry --p-keep --pool \
+        --reductions --rest --restarts --split --splits --staged --time --tries --variants --ways --width";
+    if let Some(flag) = args.iter().find(|a| a.starts_with("--") && !COMMON.contains(&a.as_str())) {
+        if !SEARCHES.split_whitespace().any(|f| f == flag) {
+            fail(&format!("there is no flag {flag}"));
+        }
+        if engine == Some(Engine::Neural) {
+            fail(&format!("{flag} belongs to the searches of the classic engine"));
+        }
+        return None;
+    }
+    let engine = engine.unwrap_or_else(|| Engine::usual(size));
+    let mode = match opt(args, "--mode") {
+        Some(m) => Mode::parse(m).unwrap_or_else(|| fail("the modes are fast, normal and deep")),
+        // That of the engine that will do the work.
+        None => if engine.knows(size) { engine } else { Engine::Classic }.speed(),
+    };
+    Some((engine, mode))
+}
+
+fn solve_by(size: usize, state: Option<&str>, args: &[String], engine: Engine, mode: Mode) {
+    use anycube::api::{self, Input};
+    let text = move_text(args);
+    let cube = api::check(size, state.map_or(Input::Moves(&text), Input::Facelets), size).unwrap_or_else(|e| fail(&e.message));
+    if already_solved(anycube::cuben::Geometry::new(size).is_solved(&cube.facelets)) {
+        return;
+    }
+    let t0 = Instant::now();
+    let near = api::solve::near(&cube, engine, mode);
+    let t1 = Instant::now();
+    if near.is_none() {
+        api::solve::load_for(size, engine, mode);
+    }
+    let tables = t1.elapsed();
+    let s = near.map_or_else(|| api::solve::far(&cube, engine, mode), Ok).unwrap_or_else(|e| fail(&e.message));
+    let search = t0.elapsed() - tables;
+    println!("{}", s.solution);
+    let parts: Vec<String> = s.parts.iter().map(|(name, moves)| format!("{name} {moves}")).collect();
+    eprintln!(
+        "{} moves{}{}, {} engine, tables {:.0} ms, search {:.0} ms",
+        s.moves.len(),
+        if parts.is_empty() { String::new() } else { format!(" ({})", parts.join(", ")) },
+        if s.optimal { ", nothing shorter exists" } else { "" },
+        s.engine.name(),
+        tables.as_secs_f64() * 1e3,
+        search.as_secs_f64() * 1e3
+    );
 }
 
 /// The cube given on the command line, as stickers or as the moves that scrambled it,
@@ -313,7 +374,7 @@ fn late_options(size: usize, args: &[String]) -> anycube::lift::late::Options {
     if !matches!(size, 4 | 5) {
         fail("late turns require a 4x4x4 or 5x5x5");
     }
-    if opt(args, "--mode") == Some("shorter")
+    if matches!(opt(args, "--mode"), Some("deep" | "shorter"))
         || args.iter().any(|a| matches!(a.as_str(), "--lift" | "--holds" | "--shell4" | "--last-face" | "--time"))
     {
         fail("late turns require one ordinary search without a time limit");
@@ -495,7 +556,7 @@ fn params6(args: &[String]) -> anycube::solver6::Params6 {
     let num = |name: &str, default: usize| opt(args, name).and_then(|s| s.parse().ok()).unwrap_or(default);
     let d = match opt(args, "--mode") {
         Some("fast") => Params6::fast(),
-        Some("full") => Params6::full(),
+        Some("full" | "deep") => Params6::full(),
         Some("normal") | None => Params6::normal(),
         Some(_) => usage(),
     };
@@ -657,7 +718,7 @@ fn rowtest(args: &[String]) {
 
 /// Shared centre search options for solve, benchn and stagen.
 fn staging(args: &[String]) -> anycube::staging::Staging {
-    let d = anycube::staging::Staging::normal();
+    let d = anycube::staging::Staging::free();
     let positive = |name: &str, default| match numeric_option(args, name, default) {
         0 => fail(&format!("{name} must be positive")),
         n => n,
@@ -672,6 +733,7 @@ fn staging(args: &[String]) -> anycube::staging::Staging {
             _ => fail("--axes must be 0 or 1"),
         },
         more: numeric_option(args, "--more", d.more),
+        ..d
     }
 }
 
@@ -794,13 +856,15 @@ fn row(args: &[String]) {
     // From the scramble as written and the scrambled stickers to a solution.
     type Solve = Box<dyn Fn(&Geometry, &str, &[u8]) -> Result<Vec<usize>, String>>;
     let solve: Solve = match size {
-        n if opt(args, "--mode") == Some("shorter") => {
-            use anycube::api::{self, Input, Mode};
-            if !Mode::Shorter.supports(n) { fail("shorter mode needs a 4x4x4 or 5x5x5"); }
-            api::solve::load(n);
+        n if asked(size, args).is_some() => {
+            use anycube::api::{self, Input};
+            let (engine, mode) = asked(size, args).unwrap();
+            api::solve::load_for(n, engine, mode);
             Box::new(move |_, scr, _| {
                 let cube = api::check(n, Input::Moves(scr), n).map_err(|e| e.message)?;
-                Ok(api::solve(&cube, Mode::Shorter).map_err(|e| e.message)?.moves)
+                let s = api::solve_with(&cube, engine, mode).map_err(|e| e.message)?;
+                if s.engine != engine { eprint!("{} engine  ", s.engine.name()); }
+                Ok(s.moves)
             })
         }
         2 => {
@@ -843,8 +907,8 @@ fn row(args: &[String]) {
             Box::new(move |g, _, f| s.solve(g, f).map(|sol| sol.moves))
         }
     };
-    let (mut moves, mut times) = (0usize, Vec::new());
-    for (n, scr) in text.lines().map(str::trim).filter(|l| !l.is_empty()).take(limit).enumerate() {
+    let (mut moves, mut times, mut lines) = (0usize, Vec::new(), String::new());
+    for (n, scr) in text.lines().map(str::trim).filter(|l| !l.is_empty()).skip(num("--skip", 0)).take(limit).enumerate() {
         let scramble = g.parse_moves(scr).unwrap_or_else(|e| fail(&e));
         let mut f = g.solved();
         g.apply_seq(&mut f, &scramble);
@@ -856,6 +920,11 @@ fn row(args: &[String]) {
             fail(&format!("cube {}: the solution does not solve the cube", n));
         }
         eprintln!("cube {:3}: {} moves, {:.2} s", n, sol.len(), secs);
+        if let Some(out) = opt(args, "--out") {
+            let names: Vec<String> = sol.iter().map(|&m| g.move_name(m)).collect();
+            lines += &format!("{}\t{:.3}\t{}\t{}\n", sol.len(), secs, scr, names.join(" "));
+            std::fs::write(out, &lines).unwrap_or_else(|e| fail(&format!("{out}: {e}")));
+        }
         moves += sol.len();
         times.push(secs);
     }
@@ -911,7 +980,7 @@ fn params5(args: &[String]) -> anycube::solver5::Params5 {
     use anycube::solver5::Params5;
     let d = match opt(args, "--mode") {
         Some("fast") => Params5::fast(),
-        Some("full") => Params5::full(),
+        Some("full" | "deep") => Params5::full(),
         Some("normal") | None => Params5::normal(),
         Some(_) => usage(),
     };
@@ -958,7 +1027,7 @@ fn solve2(cube: &Cube, state: Option<&str>, args: &[String]) {
 fn effort3(args: &[String]) -> anycube::two3::Effort {
     use anycube::two3::Effort;
     let of_mode = match opt(args, "--mode") {
-        None | Some("normal") | Some("full") => Effort::NORMAL,
+        None | Some("normal" | "full" | "deep") => Effort::NORMAL,
         Some("fast") => Effort::FAST,
         Some(_) => usage(),
     };
@@ -971,7 +1040,7 @@ fn effort3(args: &[String]) -> anycube::two3::Effort {
 
 fn solve3(cube: &Cube, state: Option<&str>, args: &[String]) {
     use anycube::c3::{C3, T3};
-    use anycube::two3::{Effort, Two3};
+    use anycube::two3::Two3;
     let c3 = cube
         .with_home_centres()
         .and_then(|c| C3::from_cube(&c))
@@ -981,30 +1050,16 @@ fn solve3(cube: &Cube, state: Option<&str>, args: &[String]) {
     let t = T3::new();
     let two = Two3::load(&t);
     let mut sol = two.solve(&t, &c3, effort);
-    let mut note = "two-phase search".to_string();
-    if opt(args, "--mode") == Some("full") {
-        // Exact search on all cores; falls back to the two-phase solution at the time limit.
-        let secs = opt(args, "--time").and_then(|s| s.parse::<u64>().ok()).unwrap_or(120_000);
-        let deadline = Instant::now() + std::time::Duration::from_millis(secs);
-        // Few cubes need more than 18 moves, and proving that there is nothing shorter than a
-        // solution in hand takes a fraction of the time of finding one: a deeper two-phase
-        // search first, if the first one is not there yet.
-        if sol.len() > 18 && effort.depth < Effort::DEEP.depth {
-            if let Some(shorter) = two.solve_within(&t, &c3, Effort::DEEP, 18) {
-                sol = shorter;
-            }
-        }
-        let big = anycube::big2::Big2::load(&t);
-        let o = anycube::opt3::Opt3::new(&t, &big);
-        let res = o.solve_optimal(&o.prepare(&c3), deadline, sol.len());
-        note = match res.solution {
-            Some(s) => {
-                sol = s;
-                "optimal".to_string()
-            }
-            None if res.proven_lower_bound >= sol.len() => "optimal".to_string(),
-            None => format!("not proven optimal: no solution shorter than {} moves", res.proven_lower_bound),
-        };
+    let mut note = "two-phase search";
+    if matches!(opt(args, "--mode"), Some("full" | "deep")) {
+        // Exact search on all cores; falls back to the best solution so far at the time limit.
+        let ms = opt(args, "--time").and_then(|s| s.parse::<u64>().ok()).unwrap_or(120_000);
+        let far = anycube::far3::Far3::load(&t, anycube::far3::usual());
+        let deadline = Instant::now() + std::time::Duration::from_millis(ms);
+        let finish = anycube::finish3::Finish3 { t3: &t, far: &far, two: Some(&two) };
+        let (best, proven) = finish.optimal(&c3, Some(deadline)).expect("the two-phase solver always has a solution");
+        if best.len() <= sol.len() { sol = best; }
+        note = if proven { "optimal" } else { "not proven optimal" };
     }
     check_solution(3, state, args, &format_moves(&sol));
     println!("{}", format_moves(&sol));
@@ -1044,7 +1099,7 @@ fn params(args: &[String]) -> Params {
     let mut p = match opt(args, "--mode") {
         None | Some("normal") => Params::default(),
         Some("fast") => Params::fast(),
-        Some("full") => Params::full(),
+        Some("full" | "deep") => Params::full(),
         Some(_) => usage(),
     };
     let num = |name: &str| opt(args, name).map(|s| s.parse::<usize>().unwrap_or_else(|_| usage()));
@@ -2665,7 +2720,7 @@ fn split5_hybrid(args: &[String]) {
     let (width, depth, keep) = (num("--width", 10_000), num("--depth", 6), num("--keep", 64));
     let params = match opt(args, "--mode") {
         Some("fast") => Params5::fast(),
-        Some("full") => Params5::full(),
+        Some("full" | "deep") => Params5::full(),
         Some("normal") | None => Params5::normal(),
         _ => usage(),
     };

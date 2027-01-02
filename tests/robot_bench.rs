@@ -42,7 +42,7 @@ fn robot_time_against_plain_solutions() {
         .filter_map(|v| v.trim().parse().ok())
         .collect();
     let t = Instant::now();
-    anycube::api::solve::load(3);
+    anycube::api::solve::load_for(3, anycube::api::Engine::Classic, Mode::Normal);
     eprintln!("tables loaded in {} ms", t.elapsed().as_millis());
     let timing = TimeModel::for_size(3);
     for n in [3usize, 4, 5] {
@@ -135,7 +135,8 @@ fn robot_time_against_plain_solutions() {
             // Never slower than the plain answer it was given.
             assert!(ch.est_ms <= ch.plain.est_ms);
             if ch.plain.complete && opts.mode == Mode::Normal {
-                assert!((ch.plain.est_ms - plain_opt_ms[k]).abs() < 1e-6, "a plain search that ran to its end gives /api/solve's answer");
+                // Of several shortest solutions another run may give another one.
+                assert_eq!(ch.plain.moves.len() as f64, plain_len[k], "a plain search that ran to its end is as short as /api/solve's answer");
             }
             if table {
                 eprintln!(

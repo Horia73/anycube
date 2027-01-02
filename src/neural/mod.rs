@@ -14,6 +14,7 @@ pub mod middle;
 pub mod net;
 pub mod opencl;
 pub mod puzzle;
+pub mod solve;
 pub mod strips;
 #[cfg(target_os = "macos")]
 pub mod metal;

@@ -55,7 +55,7 @@ try {
   const network = window.fetch;
   const requests = [];
   window.fetch = async (url, init) => {
-    if (url === "/api/config") return json(200, { local:true, robots:true, max_size:7, browser_sizes:[], modes:["normal"], max_scramble_moves:5000 });
+    if (url === "/api/config") return json(200, { local:true, robots:true, max_size:7, browser_sizes:[], modes:["fast", "normal", "deep"], max_scramble_moves:5000 });
     if (url === "/api/check") return json(200, { ok:true });
     if (url.startsWith("/api/robot")) {
       if (url === "/api/robot/scan") check(JSON.parse(init.body).detect_size, "guessed a size before positioning");

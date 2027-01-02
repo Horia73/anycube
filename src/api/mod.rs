@@ -18,7 +18,7 @@ pub mod solve;
 
 pub use check::{check, ApiError, Checked, Input};
 pub use scramble::random_state;
-pub use solve::{solve, Mode, Solved};
+pub use solve::{solve, solve_with, Engine, Mode, Solved};
 
 /// Sizes that are solved without tables on disk, in a browser too.
 pub const BROWSER_SIZES: [usize; 2] = [2, 3];

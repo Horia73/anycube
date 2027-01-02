@@ -16,6 +16,7 @@ import { BLACK_STICKER, named, oppositeCentres, STICKERS } from "./colour.js";
 import { CubeModel, FACE_LETTERS, scrambleLength, ScrambleError } from "./cube-model.js";
 import { BLANK, CubeView } from "./cube-view.js";
 import { APP_HTML } from "./markup.js";
+import { MEASURED } from "./measured.js";
 import { FACE_NAMES, PaintEditor } from "./paint.js";
 import { MAX_SPEED, MIN_SPEED, Player } from "./player.js";
 // (`arrange` here is the page's own layout; the scan's is `placed`.)
@@ -73,6 +74,15 @@ const CAMERA_PROBLEMS = {
   NotSupportedError: "This browser does not give pages a camera. Paint the cube instead.",
 };
 
+// What the engines and the speeds are, for their "i".
+const CHOICES = {
+  classic: ["Classic engine", "Searches written by hand, over tables of exact distances. It runs on the processor."],
+  neural: ["Neural engine", "Networks that taught themselves which turn leads back steer the search, and exact tables end it. Shorter solutions; it runs on the graphics card and the processor together where it can."],
+  fast: ["Fast", "The shortest wait."],
+  normal: ["Normal", "Looks at several times as many ways, for fewer moves."],
+  deep: ["Deep", "Takes its time for the fewest moves it can find: up to minutes on a hard cube."],
+};
+
 const FAILURES = {
   queue_full: "The server is busy",
   rate_limited: "Too many solves in a short time",
@@ -114,7 +124,8 @@ export async function mount(root, options = {}) {
     model: new CubeModel(3),
     tab: "scramble", // the tab in view
     input: "scramble", // where the cube comes from: "scramble", "paint" or "camera"
-    mode: "normal",
+    mode: null, // the speed and the engine that were chosen: none, and the solver's own choice for the size holds
+    engine: null,
     scramble: { moves: [], problem: null },
     scramblePlayback: false,
     painted: new Map(), // size -> { facelets, palette, review? }
@@ -149,6 +160,7 @@ export async function mount(root, options = {}) {
       input: state.input,
       tab: state.tab,
       mode: state.mode,
+      engine: state.engine,
       speed: player.speed,
       scramble: $("scramble").value,
       scramblePlayback: state.scramblePlayback,
@@ -452,7 +464,7 @@ export async function mount(root, options = {}) {
   async function judge(cube, solveScan = false) {
     const mine = ++checking;
     const { size } = state;
-    const where = solver.where(size);
+    const where = solver.where(size, choice().mode);
     const good = (what) => [el("b", { text: "Valid" }), ` · ${what} · ${where}`];
     if (cube.problem) {
       setValid("bad", cube.problem);
@@ -566,15 +578,8 @@ export async function mount(root, options = {}) {
     custom.classList.toggle("on", !onButton);
     custom.value = onButton ? "" : String(n);
     $("stage-size").textContent = name(n);
-    const here = solver.inBrowser(n);
-    // The 2x2x2 has one answer, the shortest; a cube too large to solve has none.
-    const shorter = (n === 4 || n === 5) && solver.config.modes.includes("shorter") && solvable(n);
-    if (state.mode === "shorter" && !shorter) state.mode = "normal";
-    for (const b of $("mode-field").children) {
-      b.hidden = b.dataset.mode === "shorter" && !shorter;
-      b.disabled = b.hidden || n === 2 || !solvable(n);
-      b.setAttribute("aria-checked", String(b.dataset.mode === state.mode));
-    }
+    const here = solver.hasRandomState(n);
+    drawChoices();
     const half = Math.floor(n / 2);
     const wide = half === 1 ? "" : half === 2 ? ", wide turns as <code>Rw</code>" : `, wide turns as <code>Rw</code> to <code>${half}Rw</code>`;
     $("notation").innerHTML =
@@ -770,13 +775,17 @@ export async function mount(root, options = {}) {
     const box = $("help-text");
     $("help").setAttribute("aria-expanded", String(open));
     box.hidden = !open;
-    if (!open) return;
+    if (open) lay(box, $("help"));
+  }
+
+  // Puts a card under a row of buttons where there is room on the screen, over it where there is not.
+  function lay(box, buttons) {
     const panel = root.querySelector(".panel").getBoundingClientRect();
-    const row = $("help").getBoundingClientRect();
-    // Under the buttons where there is room on the screen, over them where there is not.
+    const row = buttons.getBoundingClientRect();
     const under = row.bottom + 6 + box.offsetHeight <= window.innerHeight - 6;
     box.style.top = `${Math.round((under ? row.bottom + 6 : row.top - 6 - box.offsetHeight) - panel.top)}px`;
   }
+
   $("help").addEventListener("click", (e) => {
     e.stopPropagation();
     setHelp($("help-text").hidden);
@@ -785,7 +794,10 @@ export async function mount(root, options = {}) {
     if (!$("help-text").hidden && !e.target.closest?.("#help-text")) setHelp(false);
   });
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") setHelp(false);
+    if (e.key === "Escape") {
+      setHelp(false);
+      tell(null);
+    }
   });
   $("clear").addEventListener("click", () => setScramble([]));
   $("undo").addEventListener("click", () => setScramble(state.scramble.moves.slice(0, -1)));
@@ -1069,7 +1081,7 @@ export async function mount(root, options = {}) {
 
   function setBusy(busy) {
     const button = $("solve");
-    const cancellable = busy && !solver.inBrowser(state.size);
+    const cancellable = busy && !solver.inBrowser(state.size, choice().mode);
     const waitingForScramble = scrambleInProgress();
     button.textContent = cancellable ? "Cancel" : "Solve";
     button.classList.toggle("primary", !cancellable);
@@ -1090,7 +1102,8 @@ export async function mount(root, options = {}) {
     if (!state.valid || !solvable() || scrambleInProgress()) return;
     let cube = entered();
     if (!cube.kind) return;
-    const { size, mode, model } = state;
+    const { size, model } = state;
+    const { engine, mode } = choice();
     const shown = player.facelets;
     let newScramble;
     let newPaint;
@@ -1119,13 +1132,13 @@ export async function mount(root, options = {}) {
     state.job = job;
     state.result = null;
     setBusy(true);
-    const first = solver.inBrowser(size) ? "Solving in your browser…" : solver.config.local ? "Solving…" : "Sending the cube to the server…";
+    const first = solver.inBrowser(size, mode) ? "Solving in your browser…" : solver.config.local ? "Solving…" : "Sending the cube to the server…";
     drawStatus("busy", first);
     drawWait(first);
     let result = null;
     let failure = null;
     try {
-      result = await solver.solve({ size, kind: cube.kind, input: cube.input, mode }, onJob, job.signal);
+      result = await solver.solve({ size, kind: cube.kind, input: cube.input, mode, engine }, onJob, job.signal);
     } catch (error) {
       failure = error;
     }
@@ -1165,7 +1178,10 @@ export async function mount(root, options = {}) {
       state.painted.set(size, newPaint);
       paint.set(size, newPaint.facelets, newPaint.palette);
     }
-    state.solution = { ...result, moves, label: size === 2 ? "the fewest there are" : `${mode} search` };
+    // A cube that was only a few moves from solved needs neither engine.
+    const straight = result.parts?.length === 1 && result.parts[0].name === "straight back";
+    const search = straight ? "straight back" : `${result.engine === "neural" ? "neural, " : ""}${mode} search`;
+    state.solution = { ...result, moves, label: size === 2 ? "the fewest there are" : search };
     state.scramblePlayback = false;
     state.shows = state.input === "scramble" ? "scramble" : "painted";
     renderMoves();
@@ -1350,13 +1366,84 @@ export async function mount(root, options = {}) {
   for (const b of speedButtons) b.addEventListener("click", () => setSpeed(Number(b.dataset.speed)));
   customSpeed.addEventListener("change", () => setSpeed(customSpeed.valueAsNumber));
 
-  for (const b of root.querySelectorAll(".modes button")) {
-    b.addEventListener("click", () => {
-      for (const other of root.querySelectorAll(".modes button")) other.setAttribute("aria-checked", String(other === b));
-      state.mode = b.dataset.mode;
+  // The engine and the speed that the next solve will have: what was chosen,
+  // or the solver's own choice for the size. Where there is no network the
+  // classic engine solves; the choice stays for the sizes that have one.
+  const choices = [...root.querySelectorAll(".modes button")];
+  function choice() {
+    const engine = solver.engine(state.size, state.engine);
+    return { engine, mode: solver.mode(engine, state.mode) };
+  }
+
+  // Why a button has nothing to offer for the cube on screen, if so.
+  function idle(b) {
+    const { size } = state;
+    if (!solvable(size)) return `The ${name(size)} is too large to solve here.`;
+    if (b.dataset.mode) return size === 2 ? "The 2x2x2 needs no choice: its one search finds the shortest solution at once." : "";
+    return solver.engine(size, b.dataset.engine) === b.dataset.engine ? "" : `There is no network for the ${name(size)}: the classic engine solves it.`;
+  }
+
+  function drawChoices() {
+    $("engine-field").hidden = !solver.config.engines.includes("neural");
+    const { engine, mode } = choice();
+    for (const b of choices) {
+      // Not "disabled": its "i" has to tell why.
+      b.setAttribute("aria-disabled", String(idle(b) !== ""));
+      b.setAttribute("aria-checked", String((b.dataset.engine ?? b.dataset.mode) === (b.dataset.engine ? engine : mode)));
+    }
+  }
+
+  // The "i" of an engine or a speed: what it is, and what it took on the size
+  // on screen. A mouse or the keyboard gets it by resting on the button, a
+  // finger by a tap on the "i".
+  let telling = 0;
+  let told = 0;
+  function tell(b) {
+    clearTimeout(telling);
+    const box = $("choice-text");
+    if (!box.hidden) told = performance.now();
+    box.hidden = !b;
+    for (const other of choices) other.removeAttribute("aria-describedby");
+    if (!b) return;
+    const { engine, mode } = { ...choice(), ...b.dataset };
+    const [title, text] = CHOICES[b.dataset.engine ?? b.dataset.mode];
+    const [moves, seconds] = MEASURED[`${engine} ${mode}`]?.[state.size] ?? [];
+    const numbers = moves ? `The ${name(state.size)}: ${moves} moves in ${seconds} s on average, ${engine} and ${mode} on an Apple M1 Pro.` : "";
+    const lines = [title, text, idle(b) || numbers].filter(Boolean).map((line) => Object.assign(document.createElement("p"), { textContent: line }));
+    box.replaceChildren(...lines);
+    b.setAttribute("aria-describedby", box.id);
+    lay(box, b.closest(".go"));
+  }
+  for (const b of choices) {
+    let mouse = true;
+    b.addEventListener("pointerdown", (e) => (mouse = e.pointerType === "mouse"));
+    b.addEventListener("pointerenter", (e) => {
+      if (e.pointerType !== "mouse") return;
+      // At once from one button to the next.
+      telling = setTimeout(tell, performance.now() - told < 300 ? 0 : 300, b);
+    });
+    b.addEventListener("pointerleave", (e) => e.pointerType === "mouse" && tell(null));
+    b.addEventListener("focus", () => b.matches(":focus-visible") && tell(b));
+    b.addEventListener("blur", () => tell(null));
+    b.addEventListener("click", (e) => {
+      if (!mouse && e.target.closest(".about")) {
+        e.stopPropagation();
+        tell(b.hasAttribute("aria-describedby") ? null : b);
+        return;
+      }
+      if (idle(b)) return;
+      if (b.dataset.mode) state.mode = b.dataset.mode;
+      else state.engine = b.dataset.engine;
+      drawChoices();
+      // A 3x3x3 may now be solved somewhere else.
+      if (state.size === 3) judge(entered());
+      if (!$("choice-text").hidden) tell(b);
       keepLater();
     });
   }
+  document.addEventListener("click", (e) => {
+    if (!e.target.closest?.(".modes")) tell(null);
+  });
 
   // The arrows for the next move: on unless switched off, and remembered on this device.
   function setArrows(on, remember = true) {
@@ -1502,11 +1589,10 @@ export async function mount(root, options = {}) {
       if (note && !note.includes("ringed")) $("paint-note").textContent = note;
     }
     state.carried = typeof was.carried === "string" ? was.carried : null;
-    for (const b of root.querySelectorAll(".modes button")) {
-      if (b.dataset.mode !== was.mode || b.disabled) continue;
-      for (const other of root.querySelectorAll(".modes button")) other.setAttribute("aria-checked", String(other === b));
-      state.mode = was.mode;
-    }
+    // A page of a release with one engine kept its speed whether it was chosen or not.
+    if ("engine" in was && solver.config.modes.includes(was.mode)) state.mode = was.mode;
+    if (solver.config.engines.includes(was.engine)) state.engine = was.engine;
+    drawChoices();
     setSpeed(was.speed);
     state.input = was.input;
     showTab(was.tab === "moves" && narrow.matches ? "moves" : was.input);

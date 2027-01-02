@@ -11,7 +11,7 @@ export class SolveError extends Error {
   }
 }
 
-const DEFAULTS = { max_size: 3, browser_sizes: [2, 3], modes: ["fast", "normal"], queue: 0, time_cap_s: 60, repo_url: null, offline: true };
+const DEFAULTS = { max_size: 3, browser_sizes: [2, 3], modes: ["fast", "normal", "deep"], engines: ["classic"], neural_sizes: [], queue: 0, time_cap_s: 60, repo_url: null, offline: true };
 
 export class Solver {
   constructor() {
@@ -85,7 +85,7 @@ export class Solver {
    * sizes the browser solves. Resolves to null where that cannot be done.
    */
   async randomState(size) {
-    if (!this.config.browser_sizes.includes(size)) return null;
+    if (!this.hasRandomState(size)) return null;
     try {
       if (await this.startBrowser()) {
         const seed = [...crypto.getRandomValues(new Uint32Array(2))];
@@ -101,13 +101,33 @@ export class Solver {
     }
   }
 
-  // Where a size is solved, in words.
-  where(size) {
-    return this.inBrowser(size) ? "solved in your browser" : this.config.local ? "solved on this computer" : "solved on the server";
+  hasRandomState(size) {
+    return this.config.browser_sizes.includes(size) && (this.browser !== false || this.config.local);
   }
 
-  inBrowser(size) {
-    return this.browser !== false && this.config.browser_sizes.includes(size);
+  // Where a size is solved, in words.
+  where(size, mode = "normal") {
+    return this.inBrowser(size, mode) ? "solved in your browser" : this.config.local ? "solved on this computer" : "solved on the server";
+  }
+
+  // The browser has one core and no room for large tables. Where there is a
+  // solver on this computer, it finds the shortest solution of a 3x3x3; only
+  // a fast one is as good from here.
+  inBrowser(size, mode = "normal") {
+    return this.browser !== false && this.config.browser_sizes.includes(size) && !(mode !== "fast" && size > 2 && this.config.local);
+  }
+
+  // The engine that solves a size when `wanted` is asked for: there are not
+  // networks for all of them. Nothing asked for: the neural one where it can.
+  engine(size, wanted = null) {
+    const neural = this.config.engines.includes("neural") && this.config.neural_sizes.includes(size);
+    return neural && wanted !== "classic" ? "neural" : "classic";
+  }
+
+  // The speed of an engine when none was asked for. The neural one is
+  // shorter than the other already when it is quick.
+  mode(engine, wanted = null) {
+    return wanted ?? (engine === "neural" ? "fast" : "normal");
   }
 
   /**
@@ -138,16 +158,16 @@ export class Solver {
   /**
    * Solves a cube. `onStatus` hears where a server job stands (`queued` with
    * its position, `running` with its phase); `signal` cancels it.
-   * Resolves to `{ solution, length, parts, optimal, ms, where }`.
+   * Resolves to `{ solution, length, parts, optimal, engine, ms, where }`.
    */
-  async solve({ size, kind, input, mode }, onStatus = () => {}, signal = undefined) {
-    if (this.config.browser_sizes.includes(size) && (await this.startBrowser())) {
+  async solve({ size, kind, input, mode, engine = "classic" }, onStatus = () => {}, signal = undefined) {
+    if (this.inBrowser(size, mode) && (await this.startBrowser())) {
       onStatus({ status: "browser" });
       try {
         const r = await this.#call({ op: "solve", size, kind, input, mode });
         if (!r.ok) throw new SolveError(r);
         const length = r.solution ? r.solution.split(" ").length : 0;
-        return { solution: r.solution, length, parts: [], optimal: r.optimal, ms: r.ms, where: "browser" };
+        return { solution: r.solution, length, parts: [], optimal: r.optimal, engine: "classic", ms: r.ms, where: "browser" };
       } catch (error) {
         if (error instanceof SolveError) throw error;
         // The module broke: from here on these sizes go to the server too.
@@ -160,17 +180,17 @@ export class Solver {
         message: "This page has no solver behind it, and the browser's own solver could not start.",
       });
     }
-    return this.#server({ size, kind, input, mode }, onStatus, signal);
+    return this.#server({ size, kind, input, mode, engine }, onStatus, signal);
   }
 
-  async #server({ size, kind, input, mode }, onStatus, signal) {
+  async #server({ size, kind, input, mode, engine }, onStatus, signal) {
     const unreachable = () => new SolveError({ code: "network", message: "The server could not be reached. Check the connection and try again." });
     let job;
     try {
       const response = await fetch("/api/solve", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ size, mode, [kind]: input }),
+        body: JSON.stringify({ size, mode, engine, [kind]: input }),
         signal,
       });
       const body = await response.json().catch(() => null);
@@ -191,7 +211,7 @@ export class Solver {
       for (;;) {
         onStatus(job);
         if (job.status === "done") {
-          return { solution: job.solution, length: job.length, parts: job.parts, optimal: job.optimal, ms: job.time_ms, where: this.config.local ? "computer" : "server" };
+          return { solution: job.solution, length: job.length, parts: job.parts, optimal: job.optimal, engine: job.engine ?? "classic", ms: job.time_ms, where: this.config.local ? "computer" : "server" };
         }
         if (job.status === "failed") throw new SolveError(job.error);
         try {

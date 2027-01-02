@@ -9,15 +9,15 @@
 //! length is taken, and on which axis it works, changes the robot's time a
 //! lot.
 //!
-//! The plain solver's answer (what /api/solve gives for the cube, in the
-//! mode of `Options`) is always the first candidate, costed like every
+//! The plain solver's answer (what the classic engine gives for the cube, in
+//! the mode of `Options`) is always the first candidate, costed like every
 //! other, so the solution taken is never slower on the robot than it; and
 //! since it is always there, a cube that passed the check always gets a
 //! solution, whatever becomes of the search for more.
 //!
-//! 3x3x3: first the plain two-phase search, for the shortest solution
-//! (`plain_ms` at most: past that it gives the shortest it has, which
-//! `Choice::plain_complete` says). Then the search again, this time keeping
+//! 3x3x3: first the plain search, which from the normal mode on is for a
+//! shortest solution (`plain_ms` at most: past that it gives the shortest it
+//! has, which `Plain::complete` says). Then a two-phase search that keeps
 //! every solution it meets of at most `slack` moves more than that one (all
 //! ways into the domino subgroup on the three axes, for the cube and its
 //! inverse, shortest first), for `search_ms`. Each also counts in the
@@ -41,8 +41,8 @@ use std::time::Instant;
 #[derive(Clone, Debug)]
 pub struct Options {
     /// 3x3x3: the longest the plain search for the shortest solution may
-    /// take (ms). Within it the answer is /api/solve's own; past it, the
-    /// shortest found by then.
+    /// take (ms). Within it the answer is as short as /api/solve's; past it,
+    /// the shortest found by then.
     pub plain_ms: f64,
     /// 3x3x3: how long the search for more candidates may run after that (ms).
     pub search_ms: f64,
@@ -85,7 +85,7 @@ pub struct Plain {
     pub moves: Vec<Turn>,
     /// The robot's time (ms) for it as the solver gave it, by the same planner.
     pub est_ms: f64,
-    /// The search for it ran to its end: it is /api/solve's own answer.
+    /// The search for it ran to its end: /api/solve's own answer is no shorter.
     pub complete: bool,
     /// What finding it took (ms).
     pub compute_ms: f64,
@@ -260,10 +260,8 @@ pub fn choose(c: &Checked, cost: &Cost, opts: &Options) -> Result<Choice, ApiErr
     };
     let plain;
     if let Some(c3) = c3 {
-        let (two3, t3) = (crate::api::solve::two3(), crate::api::solve::t3());
         // The plain search: the first candidate, whatever the time.
-        let effort = if opts.mode == Mode::Fast { crate::two3::Effort::FAST } else { crate::two3::Effort::NORMAL };
-        let (sol, complete) = two3.solve_until(t3, &c3, effort, after(t0, opts.plain_ms));
+        let (sol, complete) = crate::api::solve::solve3_until(&c3, opts.mode, after(t0, opts.plain_ms));
         let seq: Vec<usize> = sol.iter().map(|&m| m as usize).collect();
         if !verify(&g, &c.facelets, &seq) {
             return Err(ApiError::new("solver_failed", "the solver's answer does not solve the cube; this is a bug in the solver"));
@@ -273,8 +271,8 @@ pub fn choose(c: &Checked, cost: &Cost, opts: &Options) -> Result<Choice, ApiErr
         offer(&seq, &mut best);
         // More candidates, none more than the slack longer than that one.
         let t1 = Instant::now();
-        let found = two3.candidates(
-            t3,
+        let found = crate::api::solve::two3().candidates(
+            crate::api::solve::t3(),
             &c3,
             crate::two3::Candidates {
                 depth: opts.depth,
@@ -349,7 +347,7 @@ pub fn warm(size: usize, cost: &Cost, opts: &Options) -> bool {
     if done.contains(&size) {
         return false;
     }
-    crate::api::solve::warm(size);
+    crate::api::solve::warm(size, opts.mode);
     if size == 3 {
         // Cubes mixed by thirty moves each, the same ones every time.
         let mut seed = 0x3a57_e57_u64;

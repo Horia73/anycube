@@ -5,7 +5,7 @@
 //! number of solves beyond one search at a time.
 //!
 //! ```text
-//! POST   /api/solve        {"size": 4, "moves": "Rw U2 F'", "mode": "fast"}   -> {"id": ..., "status": ...}
+//! POST   /api/solve        {"size": 4, "moves": "Rw U2 F'", "mode": "fast", "engine": "neural"}   -> {"id": ..., "status": ...}
 //! GET    /api/solve/{id}   where the solve stands; `?since=<epoch>&wait=10` holds the answer until something changes
 //! DELETE /api/solve/{id}   stop it
 //! POST   /api/check        {"size": 3, "facelets": "..."}                     -> {"ok": true} or what is wrong
@@ -25,7 +25,7 @@
 //! silent screen.
 
 use super::{assets, update::Update};
-use crate::api::{self, check, solve, Input, Mode};
+use crate::api::{self, check, Engine, Input, Mode};
 use serde_json::{json, Map, Value};
 use std::collections::{HashMap, VecDeque};
 use std::fs;
@@ -100,8 +100,11 @@ fn failed(code: &str, message: &str) -> Value {
 /// Checks and solves one request in this process.
 fn solve_here(request: &Value, max_size: usize, started: impl FnOnce()) -> Value {
     let size = request["size"].as_u64().unwrap_or(0) as usize;
-    let Some(mode) = Mode::parse(request["mode"].as_str().unwrap_or("normal")) else {
+    let Some(mode) = request["mode"].as_str().and_then(Mode::parse) else {
         return failed("bad_mode", "unknown search mode");
+    };
+    let Some(engine) = request["engine"].as_str().and_then(Engine::parse) else {
+        return failed("bad_engine", "unknown engine");
     };
     let text = request["input"].as_str().unwrap_or("");
     let input = if request["kind"] == "moves" { Input::Moves(text) } else { Input::Facelets(text) };
@@ -109,17 +112,23 @@ fn solve_here(request: &Value, max_size: usize, started: impl FnOnce()) -> Value
         Ok(c) => c,
         Err(e) => return failed(e.code, &e.message),
     };
-    api::solve::load(size);
+    let t = Instant::now();
+    let near = api::solve::near(&cube, engine, mode);
+    let looked = t.elapsed();
+    if near.is_none() {
+        api::solve::load_for(size, engine, mode);
+    }
     started();
     let t = Instant::now();
-    match solve(&cube, mode) {
+    match near.map_or_else(|| api::solve::far(&cube, engine, mode), Ok) {
         Ok(s) => json!({
             "result": "solved",
             "solution": s.solution,
             "length": s.moves.len(),
             "parts": s.parts.iter().map(|&(name, moves)| json!({"name": name, "moves": moves})).collect::<Vec<_>>(),
             "optimal": s.optimal,
-            "search_ms": t.elapsed().as_millis() as u64,
+            "engine": s.engine.name(),
+            "search_ms": (looked + t.elapsed()).as_millis() as u64,
         }),
         Err(e) => failed(e.code, &e.message),
     }
@@ -265,6 +274,8 @@ fn view(board: &Board, id: &str) -> Option<Value> {
             "length": outcome["length"],
             "parts": outcome["parts"],
             "optimal": outcome["optimal"],
+            // What solved it: the classic engine also where the neural one had nothing for the size.
+            "engine": outcome["engine"],
             "time_ms": outcome["search_ms"],
             "waited_ms": waited_ms,
         }),
@@ -446,7 +457,10 @@ fn handle(shared: &Arc<Shared>, port: u16, mut request: Request) {
             respond_json(request, 200, json!({
                 "max_size": shared.max_size,
                 "browser_sizes": api::BROWSER_SIZES,
-                "modes": ["fast", "normal", "shorter"],
+                "modes": Mode::ALL.map(Mode::name),
+                "engines": Engine::ALL.map(Engine::name),
+                // The sizes that the neural engine has networks for.
+                "neural_sizes": (2..=shared.max_size).filter(|&n| Engine::Neural.knows(n)).collect::<Vec<_>>(),
                 "queue": 0,
                 "time_cap_s": 0,
                 "max_scramble_moves": api::MAX_SCRAMBLE_MOVES,
@@ -526,12 +540,16 @@ fn handle(shared: &Arc<Shared>, port: u16, mut request: Request) {
         (Method::Post, "/api/solve") => {
             let job = parsed().and_then(|b| {
                 let (size, kind, input) = cube_of(&b)?;
-                let mode = b["mode"].as_str().unwrap_or("normal").to_string();
-                if !Mode::parse(&mode).is_some_and(|m| m.supports(size)) {
-                    return Err(error("bad_mode", "unsupported search mode for this size", false));
-                }
+                let engine = match b["engine"].as_str() {
+                    Some(name) => Engine::parse(name).ok_or_else(|| error("bad_engine", "unknown engine", false))?,
+                    None => Engine::usual(size),
+                };
+                let mode = match b["mode"].as_str() {
+                    Some(name) => Mode::parse(name).ok_or_else(|| error("bad_mode", "unknown search mode", false))?,
+                    None => engine.speed(),
+                };
                 checked(size, kind, &input, shared.max_size)?;
-                Ok(json!({"size": size, "kind": kind, "input": input, "mode": mode}))
+                Ok(json!({"size": size, "kind": kind, "input": input, "mode": mode.name(), "engine": engine.name()}))
             });
             match job {
                 Err(e) => respond_json(request, 400, e),
@@ -645,9 +663,9 @@ pub(super) fn start_session(port: u16, max_size: usize, robots: crate::robot::se
         update: update.clone(),
         robots: crate::robot::session::Session::new(robots),
     });
-    // The 3x3x3's solver tables now, in the background, so that a robot's first solve finds
-    // them in memory (190 MB; a larger cube's are loaded when a robot is connected for it).
-    shared.robots.preload(3);
+    // The two-phase tables of the 3x3x3 now, in the background, so that a robot finds them in
+    // memory (190 MB). The rest is loaded when one is connected, for the size of its cube.
+    std::thread::spawn(|| crate::api::solve::warm(3, crate::api::Mode::Fast));
     let jobs = shared.clone();
     std::thread::spawn(move || run_jobs(jobs));
     std::thread::spawn(move || {
