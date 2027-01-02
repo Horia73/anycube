@@ -486,16 +486,33 @@ impl Stage6 {
                 .find(|found| !found.is_empty()).unwrap_or_default()
         };
         if pass == 0 {
-            let roots: Vec<_> = cubes.iter().map(|(f, late)| {
+            let roots: Vec<_> = cubes.par_iter().with_min_len(64).map(|(f, late)| {
                 ([X_IN, OBL_A, OBL_B].map(|o| self.mask(o, f, 1)), *late)
             }).collect();
             let problem = PairRl { s: self, moves: std::array::from_fn(|i| i as u8) };
             let score = |n: &[u32; 3]| self.in_rl[n[0] as usize] as u32 + self.unpaired[(n[1] ^ n[2]) as usize] as u32;
             retry(&|width, salt| crate::search::beam_roots(&problem, &roots, score, width, cap, 40, salt, &|_| true, more))
         } else {
-            let roots: Vec<_> = cubes.iter().map(|(f, late)| (self.pair_root(f), *late)).collect();
+            let roots: Vec<_> = cubes.par_iter().with_min_len(64).map(|(f, late)| (self.pair_root(f), *late)).collect();
             let score = |n: &Node34| self.in_ud[n.x as usize * 2 + n.odd as usize] as u32 + self.obl_ud[n.a as usize * N_UD + n.b as usize] as u32;
             retry(&|width, salt| crate::search::beam_roots(&PairUd { s: self }, &roots, score, width, cap, 40, salt, &|_| true, more))
+        }
+    }
+
+    /// How near a cube looks to the end of `rows`, in sixty-fourths of a
+    /// move, by the patterns of the two oblique orbits; everything else is
+    /// as it is in the cube given.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn guess<'a>(&'a self, pass: usize, f: &[u8]) -> impl Fn(&[u32; 3]) -> u32 + 'a {
+        let inner = match pass {
+            0 => self.in_rl[self.mask(X_IN, f, 1) as usize],
+            _ => { let n = self.pair_root(f); self.in_ud[n.x as usize * 2 + n.odd as usize] }
+        };
+        let rank = |x: u32| self.ranks.rank16[x as usize] as usize;
+        move |x| match pass {
+            0 => 64 * (inner as u32 + self.unpaired[(x[0] ^ x[1]) as usize] as u32),
+            // Not quite two of its points to a move.
+            _ => 36 * (inner as u32 + self.obl_ud[rank(x[0]) * N_UD + rank(x[1])] as u32),
         }
     }
 

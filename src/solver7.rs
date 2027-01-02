@@ -29,7 +29,8 @@
 use crate::c3::C3;
 use crate::c5::{tables5, Cube5};
 use crate::edges5::{is_reduced, Found, Limits, Start};
-use crate::solver5::{Params5, Solver5};
+use crate::views::{shortest, views};
+use crate::solver5::{Params5, Solver5, EXACT};
 use crate::search::{beam_roots, Problem};
 use crate::stage7::{from_inner, moves_where, Stage7, Wide, INNER5, OBL_A, OBL_B, OUTER5, T_IN, T_OUT, X_IN, X_OUT};
 use rayon::prelude::*;
@@ -360,13 +361,22 @@ impl<'a> Chain<'a> {
             })
             .collect();
         let s5 = &self.s.s5;
-        let found = s5.two.finish(&s5.edges.t3, &left, crate::solver5::QUICK, &p.steps(), None);
-        let k = (0..reduced.len()).min_by_key(|&k| (left[k].0 + found[k].len(), k))?;
-        let best = (left[k].0 + found[k].len(), &reduced[k], found[k].clone());
-        let to_orig = &self.s.frames[best.1.frame].to_orig;
-        Some((best.1, best.2.iter().map(|&m| to_orig[m as usize]).collect()))
+        #[cfg(not(target_arch = "wasm32"))]
+        let exactly = if p.deep_room == EXACT { s5.least(&left) } else { None };
+        #[cfg(target_arch = "wasm32")]
+        let exactly = None;
+        let (k, moves) = exactly.or_else(|| {
+            let found = s5.two.finish(&s5.edges.t3, &left, crate::solver5::QUICK, &p.steps(), None);
+            let k = (0..reduced.len()).min_by_key(|&k| (left[k].0 + found[k].len(), k))?;
+            Some((k, found[k].clone()))
+        })?;
+        let to_orig = &self.s.frames[reduced[k].frame].to_orig;
+        Some((&reduced[k], moves.iter().map(|&m| to_orig[m as usize]).collect()))
     }
 }
+
+/// The deep speed solves a cube in so many ways of holding it.
+const VIEWS: usize = 8;
 
 /// How wide the search goes.
 #[derive(Clone, Debug)]
@@ -540,6 +550,24 @@ impl Solver7 {
             })
         });
         triples && inner && edges
+    }
+
+    /// Loads what the deep speed needs besides.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn load_deep(&self) {
+        self.s5.load_deep();
+    }
+
+    /// The deep speed: the cube solved in several ways of holding it, each
+    /// with the exact finish of the outer cube.
+    pub fn solve_deep(&self, facelets: &[u8]) -> Result<Solution7, String> {
+        let normal = Params7::normal();
+        let p = Params7 { outer: Params5 { deep_room: EXACT, ..normal.outer }, ..normal };
+        shortest(&views(&self.s7.g, facelets, VIEWS), 1, |v| {
+            let mut s = self.solve(&v.facelets, &p)?;
+            s.moves.iter_mut().for_each(|m| *m = v.moves[*m as usize] as u8);
+            Ok((s.moves.len(), s))
+        })
     }
 
     /// Solves a cube given as 294 facelets (faces U R F D L B, row by row).

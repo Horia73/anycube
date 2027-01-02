@@ -77,3 +77,33 @@ pub fn cpu_ms() -> f64 {
 pub fn cpu_ms() -> f64 {
     0.0
 }
+
+/// Lets other threads go before the one that calls: for work that is to take only what they leave.
+pub fn give_way() {
+    #[cfg(target_os = "macos")]
+    {
+        extern "C" {
+            fn pthread_set_qos_class_self_np(class: u32, below: i32) -> i32;
+        }
+        // The class "utility": not for what someone waits for.
+        unsafe { pthread_set_qos_class_self_np(0x11, 0) };
+    }
+    #[cfg(target_os = "linux")]
+    {
+        extern "C" {
+            fn setpriority(which: i32, who: u32, nice: i32) -> i32;
+        }
+        // On Linux "this process" (0) is the thread that calls.
+        unsafe { setpriority(0, 0, 10) };
+    }
+    #[cfg(windows)]
+    {
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn GetCurrentThread() -> *mut std::ffi::c_void;
+            fn SetThreadPriority(thread: *mut std::ffi::c_void, priority: i32) -> i32;
+        }
+        // THREAD_PRIORITY_BELOW_NORMAL
+        unsafe { SetThreadPriority(GetCurrentThread(), -1) };
+    }
+}

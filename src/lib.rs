@@ -37,6 +37,8 @@ pub mod levels5;
 pub mod nnn;
 pub mod opt3;
 pub mod orbits;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod pair4;
 pub mod rings;
 #[cfg(all(feature = "robots", not(target_arch = "wasm32")))]
 pub mod robot;
@@ -51,6 +53,8 @@ pub mod split5;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod solver6;
 pub mod solver7;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod stage4;
 pub mod stage5;
 pub mod stage6;
 pub mod stage7;
@@ -59,3 +63,4 @@ pub mod staging;
 pub mod sym;
 pub mod tables;
 pub mod two3;
+pub mod views;

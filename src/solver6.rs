@@ -35,8 +35,9 @@
 use crate::cube::{tables as cube_tables, Cube};
 use crate::cuben::Geometry;
 use crate::edges5::MaskRank;
+use crate::views::{shortest, views};
 use crate::solver::Solver;
-use crate::solver5::{Params5, Solver5};
+use crate::solver5::{Params5, Solver5, EXACT};
 use crate::stage6::{skip54, Stage6, OBL_A, OBL_B, X_IN};
 use crate::tables::{ct3_mask, ct3_parity, edges_pairable, sigma_move, sigma_of, sigma_rank, BitPerm, P3_MOVES};
 use rayon::prelude::*;
@@ -924,6 +925,9 @@ impl Run3<'_> {
     }
 }
 
+/// The deep speed solves a cube in so many ways of holding it.
+const VIEWS: usize = 6;
+
 /// How wide the search goes.
 #[derive(Clone, Debug)]
 pub struct Params6 {
@@ -1177,6 +1181,23 @@ impl Solver6 {
                 (moves, [staging.len(), sp.len(), red.len()], self.apply(f2, &red))
             })
             .collect()
+    }
+
+    /// Loads what the deep speed needs besides.
+    pub fn load_deep(&self) {
+        self.outer.load_deep();
+    }
+
+    /// The deep speed: the cube solved in several ways of holding it, each
+    /// with the exact finish of the outer cube.
+    pub fn solve_deep(&self, facelets: &[u8]) -> Result<Solution6, String> {
+        let normal = Params6::normal();
+        let p = Params6 { outer: Params5 { deep_room: EXACT, ..normal.outer }, ..normal };
+        shortest(&views(&self.s6.g, facelets, VIEWS), 1, |v| {
+            let mut s = self.solve(&v.facelets, &p)?;
+            s.moves.iter_mut().for_each(|m| *m = v.moves[*m as usize] as u8);
+            Ok((s.moves.len(), s))
+        })
     }
 
     /// Solves a cube given as 216 facelets (faces U R F D L B, row by row).

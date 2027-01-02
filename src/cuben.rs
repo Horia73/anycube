@@ -111,6 +111,11 @@ impl Geometry {
         &self.moves[m]
     }
 
+    /// Where a clockwise quarter turn of the whole cube about U, R or F takes its stickers from.
+    pub fn whole(&self, face: usize) -> &[u32] {
+        &self.rotations[[1, 0, 2][face]]
+    }
+
     /// Turns the whole cube by a sequence of quarter turns (0 = x, 1 = y, 2 = z)
     /// and renames the colours so that the fixed centres read URFDLB again.
     /// The result is the same puzzle seen from another side. Odd sizes only.
@@ -203,6 +208,42 @@ impl Geometry {
             faces = std::array::from_fn(|f| faces[self.rotations[t][f * nn] as usize / nn]);
         }
         (0..self.move_count()).map(|m| 18 * (m / 18) + 3 * faces[m / 3 % 6] + m % 3).collect()
+    }
+
+    /// The turns of a word in fewer moves, where some that follow each other
+    /// turn the same axis: a cube that the word solves is solved by this one
+    /// too, perhaps held differently. Where two steps of a solver meet there
+    /// is now and then a move to save.
+    pub fn joined(&self, word: &[usize]) -> Vec<usize> {
+        let (n, axis) = (self.n, |m: usize| m / 3 % 3);
+        // Turns of the whole cube that were left out, and what the moves of the word are called since.
+        let (mut whole, mut named) = (Vec::new(), self.frame_moves(&[]));
+        let mut out = Vec::with_capacity(word.len());
+        for run in word.chunk_by(|&a, &b| axis(a) == axis(b)) {
+            // How far every layer turns, as seen from the first of the two faces.
+            let mut by = vec![0; n];
+            for &m in run {
+                let (far, width, power) = (m / 3 % 6 > 2, m / 18 + 1, m % 3 + 1);
+                let (layers, power) = if far { (n - width..n, 4 - power) } else { (0..width, power) };
+                by[layers].iter_mut().for_each(|b| *b = (*b + power) % 4);
+            }
+            // A layer in the middle stays, and wherever two neighbours turn differently there is a move from the outside to there.
+            let still = if by[(n - 1) / 2] == 0 { (n - 1) / 2 } else { n / 2 };
+            let near = (0..still).map(|l| (0, l, (4 + by[l] - by[l + 1]) % 4));
+            let far = (still + 1..n).map(|l| (3, n - 1 - l, (4 + by[l - 1] - by[l]) % 4));
+            let short: Vec<usize> = near.chain(far).filter(|x| x.2 > 0).map(|(side, l, power)| 18 * l + 3 * (axis(run[0]) + side) + power - 1).collect();
+            if short.len() == run.len() {
+                out.extend(run.iter().map(|&m| named[m]));
+                continue;
+            }
+            out.extend(short.iter().map(|&m| named[m]));
+            if by[still] > 0 {
+                whole.extend(vec![[1, 0, 2][axis(run[0])]; by[still]]);
+                named = self.frame_moves(&whole);
+            }
+        }
+        // What is left may have new neighbours.
+        if out.len() < word.len() { self.joined(&out) } else { out }
     }
 
     /// The facelets of the smaller cube made of the given layers of this one
@@ -390,6 +431,42 @@ mod tests {
                     assert_eq!(here, g.turned(&original, turns), "size {n}, move {m}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn joined_words_solve_the_same_cubes() {
+        let mut seed = 5u64;
+        let mut rnd = |below: usize| {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 33) as usize % below
+        };
+        let mut saved = 0;
+        for n in 4..=9 {
+            let g = Geometry::new(n);
+            for length in 1..60 {
+                // More than half of the moves turn the axis of the one before.
+                let mut word: Vec<usize> = Vec::new();
+                while word.len() < length {
+                    let m = rnd(g.move_count());
+                    word.push(match word.last() {
+                        Some(&l) if rnd(5) < 3 => m / 9 * 9 + l / 3 % 3 * 3 + m % 3,
+                        _ => m,
+                    });
+                }
+                let mut f = g.solved();
+                word.iter().rev().for_each(|&m| g.apply(&mut f, m / 3 * 3 + 2 - m % 3));
+                let short = g.joined(&word);
+                g.apply_seq(&mut f, &short);
+                assert!(g.is_solved(&f) && short.len() <= word.len(), "size {n}: {word:?}");
+                assert_eq!(g.joined(&short), short);
+                saved += word.len() - short.len();
+            }
+        }
+        assert!(saved > 1000, "{saved}");
+        let g = Geometry::new(6);
+        for (word, short) in [("3Rw 3Lw", 1), ("3Rw 3Lw' U", 1), ("U 3Rw 3Lw' D", 2), ("U R R' U'", 0), ("Rw 3Rw Rw'", 1), ("R L Uw", 3)] {
+            assert_eq!(g.joined(&g.parse_moves(word).unwrap()).len(), short, "{word}");
         }
     }
 

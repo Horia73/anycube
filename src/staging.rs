@@ -20,10 +20,14 @@
 //!   candidate goes on with either of the other two. On the 7x7x7 this
 //!   choice, made inside the searches, was worth more than a move.
 
+mod widths;
+
 use crate::cuben::Geometry;
 use crate::nnn::SolverN;
 use crate::orbits::CentreOrbit;
 use rayon::prelude::*;
+use std::sync::Arc;
+use widths::Turn;
 
 /// How wide the staging of a large cube goes.
 #[derive(Clone, Debug)]
@@ -39,27 +43,56 @@ pub struct Staging {
     /// its results for. With none, only the cubes that reach the shortest
     /// total go on, and on some steps that is one cube of the sixteen.
     pub more: usize,
+    /// Cubes tried for the first step of a ring by choosing the widths of
+    /// turns that are free (`widths`), none for the widths as they are, and
+    /// how many of them the search of the step starts from.
+    pub free: usize,
+    pub roots: usize,
 }
 
 impl Staging {
     pub fn normal() -> Staging {
-        Staging { width: 16, fan: 8, beam: 50_000, axes: true, more: 1 }
+        Staging { width: 16, fan: 8, beam: 50_000, axes: true, more: 1, free: 0, roots: 0 }
+    }
+
+    /// With free widths and many more cubes carried along.
+    pub fn free() -> Staging {
+        Staging { width: 256, fan: 128, free: 1_000_000, roots: 30_000, ..Staging::normal() }
     }
 
     /// One cube, one axis order: the staging as it was before candidates.
     pub fn single() -> Staging {
-        Staging { width: 1, fan: 1, beam: 20_000, axes: false, more: 0 }
+        Staging { width: 1, fan: 1, beam: 20_000, axes: false, more: 0, free: 0, roots: 0 }
     }
 }
 
 /// A cube part of the way through its staging, as its frame sees it, and
-/// its moves so far in the moves of the cube the staging started from.
+/// its moves so far: up to the axis that is being staged in the moves of the
+/// cube the staging started from, and since then in those of this frame.
 #[derive(Clone)]
 struct Cand {
     f: Vec<u8>,
     moves: Vec<usize>,
+    word: Vec<Turn>,
+    /// The cube as this axis was begun.
+    base: Arc<Vec<u8>>,
     /// The move of the cube the staging started from for each move of this frame.
     to_start: Vec<usize>,
+}
+
+impl Cand {
+    fn new(f: Vec<u8>, moves: Vec<usize>, to_start: Vec<usize>) -> Cand {
+        Cand { base: Arc::new(f.clone()), f, moves, word: Vec::new(), to_start }
+    }
+
+    fn len(&self) -> usize {
+        self.moves.len() + self.word.len()
+    }
+
+    /// All the moves in those of the cube the staging started from.
+    fn whole(&self) -> Vec<usize> {
+        self.moves.iter().copied().chain(self.word.iter().map(|t| self.to_start[t.named()])).collect()
+    }
 }
 
 /// One step: a small cube made of some layers, and how deep its turns reach in ours.
@@ -70,6 +103,26 @@ enum Step {
     Rows6([usize; 6], [usize; 3]),
     /// Rows formed, as a 7x7x7.
     Rows7([usize; 7], [usize; 3]),
+}
+
+impl Step {
+    /// The ring of centres that the step works on, counted from the rim.
+    fn ring(&self) -> usize {
+        match self {
+            Step::Faces(layers, _) => layers[1],
+            Step::Rows6(layers, _) => layers[1],
+            Step::Rows7(layers, _) => layers[1],
+        }
+    }
+
+    /// The layers that the step tells apart: a turn that goes deeper than one of them is not the same as one that does not.
+    fn cuts(&self) -> [usize; 2] {
+        match self {
+            Step::Faces(layers, _) => [layers[1]; 2],
+            Step::Rows6(layers, _) => [layers[1], layers[2]],
+            Step::Rows7(layers, _) => [layers[1], layers[2]],
+        }
+    }
 }
 
 /// The cube turned as a whole (0 = x, 1 = y, 2 = z). With `own`, the
@@ -94,6 +147,16 @@ fn seen(g: &Geometry, f: &[u8], turns: &[usize], own: bool) -> Vec<u8> {
 fn mask(o: &CentreOrbit, f: &[u8], axis: u8) -> u32 {
     let col = o.colours(f);
     (0..24).fold(0u32, |m, i| m | ((col[i] % 3 == axis) as u32) << i)
+}
+
+/// Whether the centres of ring `a` of the axes that are staged by now are on their faces and no others are.
+fn on_faces(g: &Geometry, f: &[u8], a: usize, pass: usize) -> bool {
+    let (n, last) = (g.n, g.n - 1);
+    let same = |face: usize, r: usize, c: usize| {
+        let axis = f[face * n * n + r * n + c] as usize % 3;
+        axis == face % 3 || pass == 0 && axis != 1 && face % 3 != 1
+    };
+    (0..6).all(|face| (a..=last - a).all(|k| same(face, a, k) && same(face, last - a, k) && same(face, k, a) && same(face, k, last - a)))
 }
 
 /// True if on every face the centres are all of the two colours of one
@@ -144,18 +207,21 @@ impl SolverN {
             }
             steps.push(Step::Faces([0, a, mid, last - a, last], [1, a + 1]));
         }
-        let start = |turns: &[usize]| Cand { f: seen(g, f, turns, own), moves: Vec::new(), to_start: g.frame_moves(turns) };
+        let start = |turns: &[usize]| Cand::new(seen(g, f, turns, own), Vec::new(), g.frame_moves(turns));
         let mut cands = match p.axes {
             true => vec![start(&[]), start(&[1]), start(&[2])],
             false => vec![start(&[])],
         };
         for pass in 0..2 {
+            for c in cands.iter_mut().filter(|_| pass == 1) {
+                *c = Cand::new(std::mem::take(&mut c.f), c.whole(), std::mem::take(&mut c.to_start));
+            }
             if pass == 1 && p.axes {
                 // Either of the other two axes may come second.
                 let quarter = g.frame_moves(&[0]);
                 let other: Vec<Cand> = cands
                     .iter()
-                    .map(|c| Cand { f: seen(g, &c.f, &[0], own), moves: c.moves.clone(), to_start: quarter.iter().map(|&m| c.to_start[m]).collect() })
+                    .map(|c| Cand::new(seen(g, &c.f, &[0], own), c.moves.clone(), quarter.iter().map(|&m| c.to_start[m]).collect()))
                     .collect();
                 cands.extend(other);
             }
@@ -171,21 +237,22 @@ impl SolverN {
             for (number, step) in steps.iter().enumerate() {
                 cands = self.advance(g, cands, step, pass, p)?;
                 if trace {
-                    let lens: Vec<String> = cands.iter().map(|c| c.moves.len().to_string()).collect();
-                    eprintln!("  staging, axis {}, step {} of {}: {}", pass + 1, number + 1, steps.len(), lens.join(" "));
+                    let least = cands.iter().map(Cand::len).min().unwrap_or(0);
+                    let lens: Vec<String> = (least..least + 4).map(|l| cands.iter().filter(|c| c.len() == l).count().to_string()).collect();
+                    eprintln!("  staging, axis {}, step {} of {}: {least} moves; of this length and the next: {}", pass + 1, number + 1, steps.len(), lens.join(" "));
                 }
             }
         }
         if cands.is_empty() {
             return Err("no staging found".to_string());
         }
-        Ok(cands.into_iter().map(|c| c.moves).collect())
+        Ok(cands.iter().map(Cand::whole).collect())
     }
 
     /// One step for all the cubes carried: the continuations shortest in total.
     fn advance(&self, g: &Geometry, cands: Vec<Cand>, step: &Step, pass: usize, p: &Staging) -> Result<Vec<Cand>, String> {
         let stage5 = &self.six.outer.stage;
-        let least = cands.iter().map(|c| c.moves.len()).min().unwrap_or(0);
+        let least = cands.iter().map(Cand::len).min().unwrap_or(0);
         // Evenly from all the solutions of an exact search, so that they differ from the first move on.
         let thin = |mut sols: Vec<Vec<u8>>| {
             if sols.len() > p.fan {
@@ -193,6 +260,14 @@ impl SolverN {
                 sols = (0..p.fan).map(|i| std::mem::take(&mut sols[i * all / p.fan])).collect();
             }
             sols
+        };
+        // Cubes with the widths of earlier turns chosen for this step.
+        let starts = (p.free > 0).then(|| self.starts(g, &cands, step, pass, p)).flatten();
+        let begin = |layers: &[usize]| -> Vec<(Vec<u8>, usize)> {
+            match &starts {
+                Some((_, subs)) => subs.clone(),
+                None => cands.iter().map(|c| (g.sub_facelets(&c.f, layers), c.len() - least)).collect(),
+            }
         };
         // (the cube continued, moves of the small cube).
         let (found, depths): (Vec<(usize, Vec<u8>)>, &[usize]) = match step {
@@ -218,12 +293,11 @@ impl SolverN {
                 (found, &depths[..])
             }
             Step::Rows6(layers, depths) => {
-                let subs: Vec<_> = cands.iter().map(|c| (g.sub_facelets(&c.f, layers), c.moves.len() - least)).collect();
-                let found = self.six.s6.rows(pass, &subs, p.beam, p.fan * cands.len(), p.more);
+                let found = self.six.s6.rows(pass, &begin(layers), p.beam, p.fan * cands.len(), p.more);
                 (found, &depths[..])
             }
             Step::Rows7(layers, depths) => {
-                let subs: Vec<(Vec<u8>, usize)> = cands.iter().map(|c| (g.sub_facelets(&c.f, layers), c.moves.len() - least)).collect();
+                let subs = begin(layers);
                 // The wings of the third layer of the small cube end in an
                 // even permutation, which the edge steps need: fixing it
                 // there costs about ten moves an orbit, here one or two.
@@ -253,18 +327,23 @@ impl SolverN {
         let mut next: Vec<(usize, Cand)> = found
             .par_iter()
             .map(|(i, sol)| {
-                let mut c = cands[*i].clone();
-                for &m in sol {
-                    let (face, d, power) = (m as usize / 3 % 6, m as usize / 18, m as usize % 3);
-                    let ours = (face + 6 * (depths[d] - 1)) * 3 + power;
-                    g.apply(&mut c.f, ours);
-                    c.moves.push(c.to_start[ours]);
+                let (from, deeper) = starts.as_ref().map_or((*i, 0), |s| (s.0[*i].cand, s.0[*i].deeper));
+                let mut c = cands[from].clone();
+                if starts.is_some() {
+                    c.word = widths::decided(&c.word, step.cuts(), deeper);
+                    c.f = c.base.to_vec();
+                    c.word.iter().for_each(|t| g.apply(&mut c.f, t.named()));
                 }
-                (*i, c)
+                for &m in sol {
+                    let turn = Turn::new(m, step, depths, pass, on_faces(g, &c.f, step.cuts()[1], pass));
+                    g.apply(&mut c.f, turn.named());
+                    c.word.push(turn);
+                }
+                (from, c)
             })
             .collect();
         // Of the continuations of one cube the `fan` shortest stay, then the `width` shortest of all.
-        next.sort_by(|x, y| (x.0, x.1.moves.len()).cmp(&(y.0, y.1.moves.len())));
+        next.sort_by(|x, y| (x.0, x.1.len()).cmp(&(y.0, y.1.len())));
         let mut run = (usize::MAX, 0);
         next.retain(|x| {
             if x.0 != run.0 {
@@ -274,7 +353,7 @@ impl SolverN {
             run.1 <= p.fan
         });
         let mut next: Vec<Cand> = next.into_iter().map(|x| x.1).collect();
-        next.sort_by(|x, y| (x.moves.len(), &x.f).cmp(&(y.moves.len(), &y.f)));
+        next.sort_by(|x, y| (x.len(), &x.f).cmp(&(y.len(), &y.f)));
         next.dedup_by(|x, y| x.f == y.f);
         next.truncate(p.width);
         Ok(next)
@@ -289,7 +368,7 @@ mod tests {
     #[ignore = "uses the cached native 4x4 to 7x7 tables"]
     fn staged_rows_keep_both_outer_wing_permutations_even() {
         let solver = SolverN::load();
-        for n in [7, 8, 9, 10] {
+        for n in [7, 8, 9, 10, 13] {
             let g = Geometry::new(n);
             let mut f = g.solved();
             let mut seed = n as u64;
@@ -297,13 +376,19 @@ mod tests {
                 seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
                 g.apply(&mut f, (seed >> 33) as usize % g.move_count());
             }
-            let moves = solver.stage(&g, &f).unwrap();
-            g.apply_seq(&mut f, &moves);
-            assert!(is_staged(&g, &f), "size {n}");
-            for wing in [1, 2] {
-                let sub = g.sub_facelets(&f, &[0, wing, n - 1 - wing, n - 1]);
-                let cube = crate::cube::Cube::from_facelets(&g.to_string(&sub)).unwrap();
-                assert_eq!(cube.wing_parity(), 0, "size {n}, wing {wing}");
+            // The widths of turns may be left open for the steps that follow.
+            for p in [Staging::normal(), Staging::free()] {
+                let found = solver.stage_centres(&g, &f, n % 2 == 1, &p).unwrap();
+                for moves in &found {
+                    let mut f = f.clone();
+                    g.apply_seq(&mut f, moves);
+                    assert!(is_staged(&g, &f), "size {n}");
+                    for wing in [1, 2] {
+                        let sub = g.sub_facelets(&f, &[0, wing, n - 1 - wing, n - 1]);
+                        let cube = crate::cube::Cube::from_facelets(&g.to_string(&sub)).unwrap();
+                        assert_eq!(cube.wing_parity(), 0, "size {n}, wing {wing}");
+                    }
+                }
             }
         }
     }

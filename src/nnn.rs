@@ -34,9 +34,10 @@ use crate::cube::Cube;
 use crate::cuben::Geometry;
 use crate::orbits::centre_orbits;
 use crate::solver::Params;
-use crate::solver5::Params5;
+use crate::solver5::{Params5, EXACT};
 use crate::solver6::Solver6;
 use crate::stage7::Stage7;
+use crate::views::{shortest, views};
 
 /// Positions the exact search for the way home may visit before a beam
 /// search takes over. On a cube with several orbits out of place it does
@@ -231,7 +232,7 @@ impl SolverN {
         // Outer x, oblique, outer t, oblique, inner x, inner t: the obliques with the inner and with the outer ones.
         let home7 = AxisSolver::new("777", &all(&s7.orbits), 54, &[&[1, 3, 4, 5], &[1, 3, 0, 2]]);
         let home4 = Home4::new(&six.solver4.tabs);
-        SolverN { six, s7, home4, orbits5, staging: crate::staging::Staging::normal(), home5, home6, home7 }
+        SolverN { six, s7, home4, orbits5, staging: crate::staging::Staging::free(), home5, home6, home7 }
     }
 
     /// The four layers as a 4x4x4, reduced: its moves.
@@ -244,16 +245,36 @@ impl SolverN {
     /// Solves a cube of size 6 or more given as its facelets (faces U R F D
     /// L B, row by row; colours 0 to 5 in that order).
     pub fn solve(&self, g: &Geometry, facelets: &[u8]) -> Result<SolutionN, String> {
+        self.solve_by(g, facelets, false)
+    }
+
+    /// Loads what the deep speed needs besides.
+    pub fn load_deep(&self) {
+        self.six.load_deep();
+    }
+
+    /// The deep speed: the cube solved in several ways of holding it, each
+    /// with the exact finish of the last 5x5x5.
+    pub fn solve_deep(&self, g: &Geometry, facelets: &[u8]) -> Result<SolutionN, String> {
+        shortest(&views(g, facelets, if g.n < 12 { 6 } else { 3 }), 1, |v| {
+            let mut s = self.solve_by(g, &v.facelets, true)?;
+            s.moves.iter_mut().for_each(|m| *m = v.moves[*m]);
+            Ok((s.moves.len(), s))
+        })
+    }
+
+    /// `exact`: with the exact finish.
+    fn solve_by(&self, g: &Geometry, facelets: &[u8], exact: bool) -> Result<SolutionN, String> {
         if !crate::rings::Ring::supports(g) {
-            return self.attempt(g, facelets, false);
+            return self.attempt(g, facelets, false, exact);
         }
-        match self.attempt(g, facelets, true) {
+        match self.attempt(g, facelets, true, exact) {
             Ok(sol) => Ok(sol),
             Err(e) => {
                 if std::env::var_os("CUBEN_TRACE").is_some() {
                     eprintln!("  {}; the long way instead", e);
                 }
-                self.attempt(g, facelets, false)
+                self.attempt(g, facelets, false, exact)
             }
         }
     }
@@ -261,7 +282,7 @@ impl SolverN {
     /// `matched`: the centres are only made to agree with their neighbours
     /// towards the middle (`rings`), and the edge steps bring them home.
     /// Otherwise every centre is brought home first (`axes`).
-    fn attempt(&self, g: &Geometry, facelets: &[u8], matched: bool) -> Result<SolutionN, String> {
+    fn attempt(&self, g: &Geometry, facelets: &[u8], matched: bool, exact: bool) -> Result<SolutionN, String> {
         let n = g.n;
         if n < 6 {
             return Err("sizes below 6 have solvers of their own".to_string());
@@ -446,7 +467,8 @@ impl SolverN {
                 eprintln!("  wings of layer {}: {} moves so far, {} candidates", k + 1, pool[0].moves.len(), pool.len());
             }
         }
-        let outer = Params5 { p_entry: 2, e_keep: 120, deeper: vec![(12, 30), (13, 4)], ..inner };
+        let deep_room = if exact { EXACT } else { 0 };
+        let outer = Params5 { p_entry: 2, e_keep: 120, deeper: vec![(12, 30), (13, 4)], deep_room, ..inner };
         let (i, sol) = self.six.outer.solve_any(&roots(&pool, 1), &outer)?;
         let mut w = pool.swap_remove(i);
         let tail = sol.lens[5];

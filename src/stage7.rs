@@ -596,13 +596,26 @@ impl Stage7 {
         match pass {
             0 => {
                 let roots: Vec<([u32; 3], usize)> =
-                    cubes.iter().map(|(f, late)| ([self.mask(OBL_A, f, 1), self.mask(T_OUT, f, 1), self.mask(OBL_B, f, 1)], *late)).collect();
+                    cubes.par_iter().with_min_len(64).map(|(f, late)| ([self.mask(OBL_A, f, 1), self.mask(T_OUT, f, 1), self.mask(OBL_B, f, 1)], *late)).collect();
                 beam_roots(&Step2 { s: self }, &roots, |n| self.score2(n), beam, cap, 40, salt, all, more)
             }
             _ => {
-                let roots: Vec<(Node4, usize)> = cubes.iter().map(|(f, late)| (self.node4(f), *late)).collect();
+                let roots: Vec<(Node4, usize)> = cubes.par_iter().with_min_len(64).map(|(f, late)| (self.node4(f), *late)).collect();
                 beam_roots(&Step4 { s: self, s5, free }, &roots, |n| self.score4(s5, n, free), beam, cap, 40, salt, all, more)
             }
+        }
+    }
+
+    /// How near a cube looks to the end of `rows`, in sixty-fourths of a
+    /// move, by the patterns of the first oblique, outer t and second
+    /// oblique orbits; everything else is as it is in the cube given.
+    pub(crate) fn guess<'a>(&'a self, s5: &'a Stage5, pass: usize, free: bool, f: &[u8]) -> impl Fn(&[u32; 3]) -> u32 + 'a {
+        let second = (pass == 1).then(|| self.node4(f));
+        let rank = |x: u32| self.ranks.rank16[x as usize];
+        move |x| match &second {
+            None => self.score2(x),
+            // Three to four of its points to a move.
+            Some(n) => 19 * self.score4(s5, &Node4 { a: rank(x[0]), o: rank(x[1]), b: rank(x[2]), ..*n }, free),
         }
     }
 

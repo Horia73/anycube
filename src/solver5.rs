@@ -15,6 +15,8 @@ use crate::c3::C3;
 use crate::c5::{tables5, Cube5};
 use crate::centres5::{Budget, Centres5};
 use crate::edges5::{is_reduced, Edges5, Limits, Start};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::{far3::Far3, finish3::Finish3};
 use crate::stage5::{Stage5, Staged};
 use rayon::prelude::*;
 use std::sync::OnceLock;
@@ -22,6 +24,9 @@ use std::time::{Duration, Instant};
 
 /// The longest first phase of the quick 3x3x3 solve that every reduced cube gets.
 pub(crate) const QUICK: usize = 10;
+
+/// For `Params5::deep_room`.
+pub const EXACT: usize = usize::MAX;
 
 /// How wide the search goes.
 #[derive(Clone, Debug)]
@@ -58,6 +63,8 @@ pub struct Params5 {
     pub deeper: Vec<(usize, usize)>,
     /// For a limited depth-13 step, prefer short reductions with at least
     /// this much room for the 3x3x3. Zero keeps the usual total-length order.
+    /// `EXACT`: instead of all that, the least total that any of the reduced
+    /// cubes allows (`finish3`), which takes longer.
     pub deep_room: usize,
     /// Time the solve aims at, in milliseconds; 0 for no limit. Each step
     /// stops widening when its share is used up, but always finishes.
@@ -107,6 +114,17 @@ impl Params5 {
             deeper: vec![(12, 30), (13, 4)],
             deep_room: 18,
             time_ms: 0,
+        }
+    }
+
+    /// For a single cube. The shortest reductions come from centres staged in
+    /// more ways and in one more move than the shortest; with ten times as
+    /// many the rest of the search is made wide enough to take them all. Wider
+    /// still, or the cube held in other ways as well, found nothing shorter.
+    pub fn deep() -> Params5 {
+        Params5 {
+            staged: 20_000, stage_extra: 4, stage_budget: 5_000_000, labellings: 48, p_entry: 4,
+            c_keep: 200_000, p_keep: 10_000, e_keep: 3000, deep_room: EXACT, ..Self::normal()
         }
     }
 
@@ -196,6 +214,9 @@ pub struct Solver5 {
     pub edges: Edges5,
     /// The 3x3x3 search that finishes a reduced cube.
     pub two: Two3,
+    /// The bounds of the exact finish, for whoever asks first.
+    #[cfg(not(target_arch = "wasm32"))]
+    far: OnceLock<Far3>,
     frames: Vec<Frame>,
 }
 
@@ -258,12 +279,34 @@ impl Solver5 {
                 frames.push(Frame { turns, to_orig, from_orig });
             }
         }
-        Solver5 { stage, centres: OnceLock::new(), edges, two, frames }
+        Solver5 {
+            stage, centres: OnceLock::new(), edges, two, frames,
+            #[cfg(not(target_arch = "wasm32"))]
+            far: OnceLock::new(),
+        }
     }
 
     /// Solves a cube given as 150 facelets (faces U R F D L B, row by row).
     pub fn solve(&self, facelets: &[u8], p: &Params5) -> Result<Solution5, String> {
         self.solve_any(&[(facelets.to_vec(), 0)], p).map(|x| x.1)
+    }
+
+    /// Loads the sets of the exact finish, 1 GB that is shared by all who use them.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn load_deep(&self) {
+        self.far.get_or_init(|| Far3::load(&self.edges.t3, crate::far3::usual()));
+    }
+
+    /// Of reduced cubes, each with the moves spent on it, the one with the
+    /// least total: which, and the shortest solution of its 3x3x3.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn least(&self, left: &[(usize, C3)]) -> Option<(usize, Vec<u8>)> {
+        self.load_deep();
+        let first = left.iter().map(|x| x.0).min()?;
+        let list: Vec<(C3, u8)> = left.iter().map(|x| (x.1, (x.0 - first).min(200) as u8)).collect();
+        let finish = Finish3 { t3: &self.edges.t3, far: self.far.get()?, two: Some(&self.two) };
+        let best = finish.best(&list, rayon::current_num_threads(), None, &std::sync::atomic::AtomicBool::new(false))?;
+        Some((best.index, best.moves))
     }
 
     /// Solves whichever of several cubes gives the shortest total, each
@@ -483,8 +526,15 @@ impl Solver5 {
                 (cubes[x.root].1 + x.moves.len(), C3 { cp: cube.c4.cp, co: cube.c4.co, ep: cube.mid.ep, eo: cube.mid.eo })
             })
             .collect();
-        let found = self.two.finish_with_room(&self.edges.t3, &left, QUICK, &p.steps(), None, p.deep_room);
-        if trace {
+        #[cfg(not(target_arch = "wasm32"))]
+        let exactly = if p.deep_room == EXACT { self.least(&left) } else { None };
+        #[cfg(target_arch = "wasm32")]
+        let exactly: Option<(usize, Vec<u8>)> = None;
+        let found = match &exactly {
+            Some(_) => Vec::new(),
+            None => self.two.finish_with_room(&self.edges.t3, &left, QUICK, &p.steps(), None, p.deep_room),
+        };
+        if trace && exactly.is_none() {
             let mut by: std::collections::BTreeMap<(usize, usize), usize> = std::collections::BTreeMap::new();
             for (k, sol) in found.iter().enumerate() {
                 *by.entry((left[k].0, sol.len())).or_insert(0) += 1;
@@ -492,9 +542,12 @@ impl Solver5 {
             let roots: std::collections::BTreeSet<usize> = reduced.iter().map(|x| x.root).collect();
             eprintln!("  reductions from {} cubes; (moves before the 3x3x3, 3x3x3) -> count: {:?}", roots.len(), by);
         }
-        let best = (0..reduced.len())
-            .min_by_key(|&k| (left[k].0 + found[k].len(), k))
-            .map(|k| (left[k].0 + found[k].len(), &reduced[k], found[k].clone()));
+        let best = match exactly {
+            Some((k, moves)) => Some((left[k].0 + moves.len(), &reduced[k], moves)),
+            None => (0..found.len())
+                .min_by_key(|&k| (left[k].0 + found[k].len(), k))
+                .map(|k| (left[k].0 + found[k].len(), &reduced[k], found[k].clone())),
+        };
         let Some((_, x, sol3)) = best else {
             // A step cut short by the clock left the next one nothing to work with.
             return match p.time_ms {

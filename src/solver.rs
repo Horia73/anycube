@@ -5,7 +5,9 @@
 //! axis) pair is a "variant": the same physical cube re-expressed so that the
 //! fixed phase definitions apply. Solutions are mapped back at the end.
 
-mod tail;
+mod long;
+pub(crate) mod tail;
+pub use long::{Beside, Found, LongTables};
 use crate::big2::Big2;
 use crate::ctab::{Ctab, Near};
 use crate::c3::{C3, T3};
@@ -169,21 +171,33 @@ pub(crate) struct P2Cand {
     pub value: u8,
 }
 
+/// Rotation indices of the three frames and six orientation classes.
+fn views() -> ([usize; 3], [usize; 6]) {
+    let ct = cube_tables();
+    let (x, y, z) = ([21u8, 32], [18u8, 29], [24u8, 35]);
+    let c1: Vec<u8> = x.iter().chain(y.iter()).copied().collect();
+    let c2: Vec<u8> = c1.iter().chain(c1.iter()).copied().collect();
+    let [r1, r2] = [&c1, &c2].map(|c| ct.rot_index(c));
+    ([0, r1, r2], [0, ct.rot_index(&x), ct.rot_index(&y), ct.rot_index(&z), r1, r2])
+}
+
+/// The variants of a cube, six orientation classes in each of the three frames, each with its frame rotation.
+fn variants(cube: &Cube) -> Vec<(Cube, usize)> {
+    let (ct, (frames, classes)) = (cube_tables(), views());
+    let mut out = Vec::new();
+    for b in frames {
+        for l in classes {
+            let mut v = cube.after_rotation(&ct.rots[l].state);
+            v.apply_seq(&ct.rots[b].seq);
+            out.push((v, b));
+        }
+    }
+    out
+}
+
 impl Solver {
     pub fn new() -> Solver {
-        let ct = cube_tables();
-        let (x, y, z) = ([21u8, 32], [18u8, 29], [24u8, 35]);
-        let c1: Vec<u8> = x.iter().chain(y.iter()).copied().collect();
-        let c2: Vec<u8> = c1.iter().chain(c1.iter()).copied().collect();
-        let frames = [0, ct.rot_index(&c1), ct.rot_index(&c2)];
-        let classes = [
-            0,
-            ct.rot_index(&x),
-            ct.rot_index(&y),
-            ct.rot_index(&z),
-            ct.rot_index(&c1),
-            ct.rot_index(&c2),
-        ];
+        let (frames, classes) = views();
         let t3 = T3::new();
         let big2 = Big2::load(&t3);
         let two = Two3::load(&t3);
@@ -199,16 +213,7 @@ impl Solver {
 
     /// The 18 variants of a cube: (re-expressed cube, frame rotation).
     pub fn variant_cubes(&self, cube: &Cube) -> Vec<(Cube, usize)> {
-        let ct = cube_tables();
-        let mut out = Vec::new();
-        for &b in &self.frames {
-            for &l in &self.classes {
-                let mut v = cube.after_rotation(&ct.rots[l].state);
-                v.apply_seq(&ct.rots[b].seq);
-                out.push((v, b));
-            }
-        }
-        out
+        variants(cube)
     }
 
     pub fn solve(&self, cube: &Cube, p: &Params) -> Result<Solution, String> {

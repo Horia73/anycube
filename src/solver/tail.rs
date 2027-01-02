@@ -14,12 +14,12 @@ use crate::tables::{
 };
 
 const WORDS: usize = 1 << 22;
-pub(super) const DEPTH: usize = 7;
+pub(crate) const DEPTH: usize = 7;
 
-pub(super) struct Tail(Bytes);
+pub(crate) struct Tail(Bytes);
 
 impl Tail {
-    pub(super) fn load(tabs: &Tabs) -> Self {
+    pub(crate) fn load(tabs: &Tabs) -> Self {
         Self(load_or_gen(
             &table_dir().join("tail444-seven.bin"),
             WORDS * 8,
@@ -78,7 +78,7 @@ impl Tail {
     }
 
     #[inline(always)]
-    pub(super) fn contains(&self, rank: usize, mask: u32, parity: u8) -> bool {
+    pub(crate) fn contains(&self, rank: usize, mask: u32, parity: u8) -> bool {
         let (i, m) = Self::address(rank, mask, parity);
         u64::from_le_bytes(self.0[i * 8..i * 8 + 8].try_into().unwrap()) & m == m
     }
