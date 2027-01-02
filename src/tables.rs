@@ -593,6 +593,41 @@ pub(crate) fn table_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("tables"))
 }
 
+/// Memory of this machine in bytes, if the system says.
+#[cfg(windows)]
+pub(crate) fn memory() -> Option<u64> {
+    #[derive(Default)]
+    #[repr(C)]
+    struct Status {
+        length: u32,
+        load: u32,
+        /// All of it, then what is free; the same of the page file and of the address space.
+        physical: u64,
+        rest: [u64; 6],
+    }
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GlobalMemoryStatusEx(status: *mut Status) -> i32;
+    }
+
+    let mut s = Status { length: std::mem::size_of::<Status>() as u32, ..Status::default() };
+    // The structure is laid out as the system's MEMORYSTATUSEX and says its own length.
+    (unsafe { GlobalMemoryStatusEx(&mut s) } != 0).then_some(s.physical)
+}
+
+/// Memory of this machine in bytes, if the system says.
+#[cfg(not(windows))]
+pub(crate) fn memory() -> Option<u64> {
+    if cfg!(target_os = "macos") {
+        let out = std::process::Command::new("/usr/sbin/sysctl").args(["-n", "hw.memsize"]).output().ok()?;
+        return std::str::from_utf8(&out.stdout).ok()?.trim().parse().ok();
+    }
+    let info = fs::read_to_string("/proc/meminfo").ok()?;
+    let line = info.lines().find_map(|l| l.strip_prefix("MemTotal:"))?;
+    Some(line.trim().strip_suffix("kB")?.trim().parse::<u64>().ok()? * 1024)
+}
+
 pub(crate) fn load_or_gen_quiet(path: &Path, len: usize, gen: &dyn Fn() -> Vec<u8>) -> Bytes {
     load_or_gen_inner(path, len, gen, false)
 }
@@ -602,28 +637,78 @@ pub(crate) fn load_or_gen(path: &Path, len: usize, gen: impl FnOnce() -> Vec<u8>
 }
 
 fn load_or_gen_inner(path: &Path, len: usize, gen: impl FnOnce() -> Vec<u8>, announce: bool) -> Bytes {
-    if let Ok(f) = fs::File::open(path) {
-        if f.metadata().map(|m| m.len() as usize == len).unwrap_or(false) {
-            // Read-only private mapping of a file this program wrote.
-            if let Ok(m) = unsafe { Mmap::map(&f) } {
-                return Bytes::Mapped(m);
-            }
-        }
+    let saved = || {
+        let f = fs::File::open(path).ok().filter(|f| f.metadata().is_ok_and(|m| m.len() == len as u64))?;
+        // Read-only private mapping of a file this program wrote.
+        unsafe { Mmap::map(&f) }.ok().map(Bytes::Mapped)
+    };
+    if let Some(table) = saved() {
+        return table;
+    }
+    let file = NewFile::begin(path);
+    // Another program may have made it meanwhile.
+    if let Some(table) = saved() {
+        let _ = file.map(NewFile::give_up);
+        return table;
     }
     if announce {
         eprintln!("generating {} ...", path.display());
     }
     let v = gen();
     assert_eq!(v.len(), len);
-    if let Some(dir) = path.parent() {
-        let _ = fs::create_dir_all(dir);
-    }
-    let tmp = path.with_extension("tmp");
-    let written = fs::File::create(&tmp).and_then(|mut f| f.write_all(&v)).is_ok();
-    if !written || fs::rename(&tmp, path).is_err() {
+    if file.and_then(|f| f.end(&v)).is_err() {
         eprintln!("warning: could not cache {}", path.display());
+        return Bytes::Owned(v);
     }
-    Bytes::Owned(v)
+    // Mapped, the memory is the system's to take back, and another program shares it.
+    saved().unwrap_or(Bytes::Owned(v))
+}
+
+/// A file that is being made. Until it is whole it has another name, so a
+/// program that is stopped, or a full disk, never leaves half a file that
+/// looks like a whole one. It is locked as long: of two programs that need
+/// the same file the second one waits for the first.
+pub(crate) struct NewFile {
+    file: fs::File,
+    /// Its name until then.
+    part: PathBuf,
+    path: PathBuf,
+}
+
+impl NewFile {
+    pub fn begin(path: &Path) -> std::io::Result<NewFile> {
+        if let Some(dir) = path.parent() {
+            fs::create_dir_all(dir)?;
+        }
+        let mut part = path.as_os_str().to_owned();
+        part.push(".tmp");
+        let part = PathBuf::from(part);
+        loop {
+            let file = fs::File::options().write(true).create(true).truncate(false).open(&part)?;
+            // Not every file system can lock; without it two programs at once are not looked after.
+            let _ = file.lock();
+            // While this one waited, the file it opened may have become the finished one.
+            if part.exists() {
+                return Ok(NewFile { file, part, path: path.to_path_buf() });
+            }
+        }
+    }
+
+    /// There is a finished one already.
+    fn give_up(self) {
+        let _ = fs::remove_file(&self.part);
+    }
+
+    /// Writes it and gives it its name.
+    pub fn end(mut self, bytes: &[u8]) -> std::io::Result<()> {
+        self.file.set_len(0)?;
+        let written = self.file.write_all(bytes).and_then(|()| self.file.sync_all());
+        if written.is_err() {
+            let _ = self.file.set_len(0);
+            return written;
+        }
+        fs::rename(&self.part, &self.path)
+    }
 }
 
 impl Tabs {

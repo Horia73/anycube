@@ -551,7 +551,7 @@ const CENTER_FACELET: [u8; 24] = [
     fl(R, 5), fl(R, 6), fl(R, 10), fl(R, 9), fl(L, 5), fl(L, 6), fl(L, 10), fl(L, 9),
 ];
 
-const EDGE_FACELET: [[u8; 2]; 24] = [
+pub(crate) const EDGE_FACELET: [[u8; 2]; 24] = [
     [fl(U, 13), fl(F, 1)], [fl(U, 4), fl(L, 1)], [fl(U, 2), fl(B, 1)], [fl(U, 11), fl(R, 1)],
     [fl(D, 13), fl(B, 14)], [fl(D, 4), fl(L, 14)], [fl(D, 2), fl(F, 14)], [fl(D, 11), fl(R, 14)],
     [fl(L, 11), fl(F, 8)], [fl(L, 4), fl(B, 7)], [fl(R, 11), fl(B, 8)], [fl(R, 4), fl(F, 7)],
@@ -560,7 +560,7 @@ const EDGE_FACELET: [[u8; 2]; 24] = [
     [fl(F, 4), fl(L, 7)], [fl(B, 11), fl(L, 8)], [fl(B, 4), fl(R, 7)], [fl(F, 11), fl(R, 8)],
 ];
 
-const CORNER_FACELET: [[u8; 3]; 8] = [
+pub(crate) const CORNER_FACELET: [[u8; 3]; 8] = [
     [fl(U, 15), fl(R, 0), fl(F, 3)], [fl(U, 12), fl(F, 0), fl(L, 3)],
     [fl(U, 0), fl(L, 0), fl(B, 3)], [fl(U, 3), fl(B, 0), fl(R, 3)],
     [fl(D, 3), fl(F, 15), fl(R, 12)], [fl(D, 0), fl(L, 15), fl(F, 12)],

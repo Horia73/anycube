@@ -136,7 +136,7 @@ fn set(bytes: &[AtomicU8], idx: usize, v: u8) -> bool {
 }
 
 /// Spreads the 16 bits of `sub` over the positions `rl` leaves free.
-fn deposit(rl: u32, sub: u32) -> u32 {
+pub(crate) fn deposit(rl: u32, sub: u32) -> u32 {
     let (mut out, mut n) = (0u32, 0);
     for p in 0..24 {
         if (rl >> p) & 1 == 0 {

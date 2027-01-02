@@ -262,6 +262,51 @@ impl Two3 {
         self.search(t, cube, effort, Some(max_len), 0, None, None).0
     }
 
+    /// A solution of at most `max_len` moves for quick tries one after the other: a way of `first` moves into a domino subgroup, or of
+    /// more if none is so near, and then the shortest from there; with `before` above 0 so many of the whole's last moves are made
+    /// before the cube instead, and it is the rest that goes this way. Over the three axes, for the cube and its inverse.
+    pub(crate) fn solve_split(&self, t: &T3, cube: &C3, first: usize, before: usize, max_len: usize) -> Option<Vec<u8>> {
+        if before == 0 { return self.search(t, cube, Effort { depth: first, variants: 6 }, Some(max_len), first, None, None).0; }
+        let (ct, follow) = (cube_tables(), followers());
+        let mut variants = Vec::new();
+        for (r, rinv, rot) in &t.frames {
+            let conj = rinv.mul(cube).mul(rot);
+            variants.push((conj, *r, false));
+            variants.push((conj.inverse(), *r, true));
+        }
+        // The first of them is one that leaves the subgroup.
+        let mut fronts: Vec<(C3, Vec<u8>)> = vec![(C3::identity(), Vec::new())];
+        for _ in 0..before {
+            let may = |w: &[u8], m: u8| w.last().map_or(m / 3 % 3 != 0 && m % 3 != 1, |&l| !skip_move(l, m));
+            fronts = fronts.iter().flat_map(|(c, w)| (0..18u8).filter(|&m| may(w, m)).map(|m| (c.mul(&t.moves[m as usize]), [&w[..], &[m]].concat()))).collect();
+        }
+        let found: Mutex<Option<Vec<u8>>> = Mutex::new(None);
+        (0..variants.len() * fronts.len()).into_par_iter().for_each_init(|| (Vec::new(), Vec::new()), |scratch, i| {
+            if found.lock().unwrap().is_some() { return; }
+            let ((cube, axis, inverse), (front, moves)) = (&variants[i / fronts.len()], &fronts[i % fronts.len()]);
+            let start = front.mul(cube);
+            let (tw, fl, sl) = t.coords(&start);
+            if t.h1(tw, fl, sl) as usize > first { return; }
+            let d = self.first.exact(t, tw, fl, sl);
+            if d as usize > first { return; }
+            let best = AtomicU64::new(((max_len + 1 - before) as u64) << 32);
+            let out: Mutex<Option<(u64, usize, Vec<u8>)>> = Mutex::new(None);
+            let node = Node { tw: tw as u16, fl: fl as u16, sl: sl as u16, d, cp: perm_rank(&start.cp) as u16, mv: NO_MOVE, ..Node::default() };
+            let mut job = Job { e: self, t, follow: &follow, variant: 0, start, path: [0; 40], sol: [0; 40], stack: &mut scratch.0, arrivals: &mut scratch.1,
+                best: &best, out: &out, rank: 0, probes: 0, collect: None, halt: None, clock: 0 };
+            let (key, sym) = self.first.key(tw, fl, sl);
+            job.arrive(node, key, sym, first, 0);
+            while let Some(n) = job.stack.pop() { job.search(&n, first, 0); }
+            job.flush();
+            if let Some((_, _, sol)) = out.into_inner().unwrap() {
+                let sol = [&sol[..], &moves[..]].concat();
+                let sol = if *inverse { inv_seq(&sol) } else { sol };
+                found.lock().unwrap().get_or_insert(sol.into_iter().map(|m| ct.relabel[*axis][m as usize]).collect());
+            }
+        });
+        found.into_inner().unwrap()
+    }
+
     /// Many short solutions instead of one: for a robot, whose time for a
     /// solution is not its length, to choose among. Every way into the
     /// domino subgroup is followed on the three axes, for the cube and its

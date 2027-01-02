@@ -18,6 +18,10 @@ pub mod ctab;
 pub mod cube;
 pub mod cuben;
 pub mod edges5;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod far3;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod finish3;
 pub mod first3;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod lift;
@@ -37,6 +41,8 @@ pub mod rings;
 #[cfg(all(feature = "robots", not(target_arch = "wasm32")))]
 pub mod robot;
 pub mod search;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod shortest3;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod solver;
 pub mod solver5;

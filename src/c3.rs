@@ -303,6 +303,11 @@ fn bfs2<const M: usize>(
 }
 
 impl T3 {
+    /// What one of the eighteen outer moves does.
+    pub fn turn(&self, m: usize) -> &C3 {
+        &self.moves[m]
+    }
+
     /// Loads the tables from the cache, or builds and caches them.
     pub fn new() -> T3 {
         if let Some(t) = T3::from_cache() {

@@ -4,9 +4,8 @@
 //! plain integers. It is only ever read by the build that wrote it or one
 //! with the same version, on the same machine.
 
-use crate::tables::table_dir;
+use crate::tables::{table_dir, NewFile};
 use std::fs;
-use std::io::Write;
 
 /// Bump when the content of any cached table changes.
 const VERSION: u64 = 8;
@@ -29,11 +28,7 @@ impl Writer {
     }
 
     pub fn save(self, name: &str) {
-        let dir = table_dir();
-        let _ = fs::create_dir_all(&dir);
-        let tmp = dir.join(format!("{}.tmp", name));
-        let ok = fs::File::create(&tmp).and_then(|mut f| f.write_all(&self.buf)).is_ok();
-        if !ok || fs::rename(&tmp, dir.join(name)).is_err() {
+        if NewFile::begin(&table_dir().join(name)).and_then(|f| f.end(&self.buf)).is_err() {
             eprintln!("warning: could not cache {}", name);
         }
     }
