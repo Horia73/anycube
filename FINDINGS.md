@@ -413,6 +413,80 @@ detail is the last section of `bench/RESULTS.md` on that branch.
 - MIT licence file, `.DS_Store` and `.claude` ignored, crate metadata, and
   a README that starts with what the project is and one real solve.
 
+### The neural engine (2027-01-01, `claude/modes`)
+
+Every number of this section, with the cubes it stands on, is in the last
+section of `bench/RESULTS.md`; how the engine works is in
+`docs/how-it-works.md`.
+
+- **Merging phases is worth more than searching them better.** A reduction
+  of the 4x4x4 in one search instead of three, and of the 5x5x5 in two
+  instead of five, is what the networks gain. No table of exact distances
+  can hold such a phase, and a network of 0.6 million numbers leads a search
+  through it.
+- **A large cube wants a middle that grows, not rows.** Joining the layers in
+  the middle, two and then three at a time, asks for one colour in a small
+  block and in short strips, and for nothing of the layers further out. The
+  whole is shorter than the rows, rings and wings of the classic engine on
+  every size: 95 moves against 108 on the 6x6x6, 1,266 against 1,868 on the
+  21x21x21. Two steps in one (5x5x5 to 3x3x3, 6x6x6 to 4x4x4) came out
+  longer: at that distance a network no longer sees the way.
+- **What only one layer notices needs no network.** Along a word that is
+  given every further layer is a search by itself, led by a chance that is
+  worked out exactly. So two networks, for one layer between the face and the
+  middle, serve every size. What is best for one such search is not best for
+  the chain of them: numbers fitted to a single layer made a 21x21x21 longer.
+- **Two different searches beat one of twice the width.** On the 4x4x4 the
+  network and the search by tables find different reductions, and how short
+  the 3x3x3 after them is is luck. Together on one machine they take as long as
+  one and save 0.3 moves; twice the width saves 0.145. Two networks trained
+  the same way do not do this: side by side they do no better than one of them
+  twice as wide.
+- **What to learn: which turn came last.** Random walks from the goal need
+  no solver and no distances, and by Bayes' rule the answers along a path
+  multiply into how many of those walks pass through a position. That is the
+  score of the beam.
+- **Build the symmetry in.** A network whose layers hold one copy of their
+  channels for each rotation of the cube was better than a plain one, and in
+  the basis of the group's representations it is nine times cheaper to ask.
+- **The last turns by a table, the 3x3x3 exactly, and never one goal.** Every
+  search goes on after its first way home and hands over tens of thousands
+  of different cubes. The 3x3x3 that is left then takes 12 to 17 moves on
+  the large cubes, where a random one needs 18.
+- **Where the limits are.** Under a full search of the 5x5x5 reduction in
+  two steps lie about 57 moves; this one is at 61.5 and a doubling of the
+  width is worth 0.3 to 0.65. All reductions of a 4x4x4 of up to 26 turns
+  would make about 36.3; a doubling is worth 0.145 there. So the next moves
+  come from better networks and fewer steps, not from more time.
+- **Where a large cube loses, in four places.** The chain itself costs 8% at
+  the 5x5x5 and 20% at the 21x21x21 over the estimated optimum, even if every
+  step of it were as short as counting allows. The first word of a round takes
+  about 70 turns where 55 would do, at every size from 7x7x7 up. A further
+  layer pays about 5 turns more than the best filling of its word. And the word
+  is chosen before the other layers are seen, which costs as much again. No
+  one of them is most of it.
+- **What did not help**: larger networks, longer training below a loss of
+  about 1.68 on the second step of the 5x5x5, averaging or joining networks,
+  turning the cube and averaging the answers, learning the cost of what
+  comes after, telling the network how many turns are left, and walks made
+  shorter or balanced by length. On the large cubes: networks for whole rows
+  and rings (longer, and none for rows of 16 layers and more), learning from
+  solutions of its own, closing the last gaps of a layer with three-cycles,
+  and looking wider at a step that is nearly saturated.
+- **Two further layers joined at once by one network are not shorter** than one
+  after the other up to a 15x15x15 (on a 21x21x21 perhaps, by three turns a
+  round), though such a network is three turns better from positions drawn at
+  random. The search for one layer begins from tens of thousands of cubes and
+  takes the best of all, and that is worth as much. What looked like a gain on
+  eight cubes was what a second draw of the ordinary search gives as well:
+  compare with that, not with one draw.
+- **Without any reduction**: one search of a whole 4x4x4 led by a network
+  gives 41.8 moves (branch `codex/direct444`, one second on a data centre
+  card) against 38.9 here at the same width. From a random cube such a
+  network sees next to nothing: of a walk of 100 turns it names the last one
+  in 4.5% of the cases, and chance alone would in 3.7%. Larger cubes were
+  not tried without a step between.
+
 ## What holds across sizes
 
 - **Times measured today are not comparable.** Four to six benchmarks ran

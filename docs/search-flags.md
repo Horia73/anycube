@@ -1,14 +1,39 @@
 # Search flags
 
-`--mode fast`, `normal` or `full` is all most uses need; these are the flags a mode sets.
+`--engine neural` or `classic` and `--mode fast`, `normal` or `deep` are all
+most uses need. Without them a cube from 4x4x4 up is solved by the neural
+engine in the fast mode, and a 2x2x2 or 3x3x3, which have no networks, by the
+classic engine in the normal one. `--mode full` and `--mode shorter` are the
+older names of `deep`.
+
+The flags below are the limits of the classic searches. A solve with one of
+them runs the searches of `--mode fast`, `normal` or `full` in the tables
+below with that limit changed (`deep` is then the same as `full`, without
+what the next section describes); the neural engine has no such flags, its
+width follows from the speed of the machine.
+
+## The deep mode of the classic engine
+
+It is meant for one cube at a time. Without a flag:
+
+| Size | What `--mode deep` does |
+|---|---|
+| 3x3x3 | the normal mode already finds a shortest solution and proves it, for nearly every cube in less than a second; this one allows 120 seconds for it instead of 10 |
+| 4x4x4 | searches for 20 seconds, where the normal mode stops after 1.5, so the same cube can give another solution on another run: reductions of all lengths that can still matter, each finished exactly (`src/solver/long.rs`). Below 7 GB of memory both run the search that the flags below are for |
+| 5x5x5 | sixteen times as many centre stagings as the normal mode, and longer ones, wider edge phases to go with them, and the exact finish (`Params5::deep`) |
+| 6x6x6 and up | solves the cube in several ways of holding it, each with the exact finish, and keeps the shortest: 6 ways, 8 on the 7x7x7, 3 from the 12x12x12 up |
+
+The exact finish (`src/finish3.rs`) takes all reduced cubes at once and finds
+the one whose 3x3x3 makes the least total. The [tables](tables.md) it needs
+are made on first use.
 
 ## 3x3x3
 
 | Flag | fast | normal | full | Meaning |
 |---|---|---|---|---|
-| `--depth` | 12 | 14 | 14, then 15 | longest first phase of the two-phase search that is tried in full |
+| `--depth` | 12 | 14 | 14 | longest first phase of the two-phase search that is tried in full |
 | `--variants` | 6 | 6 | 6 | how many of the six variants (three axes, the cube and its inverse) are tried at that length; the shorter lengths are tried in all six |
-| `--time` | | | 120000 | milliseconds the search for the optimal solution may take; past them the two-phase solution is returned |
+| `--time` | | | 120000 | milliseconds the search for the optimal solution may take; past them the best solution so far is returned |
 
 Each move of `--depth` takes about 13 times as long. On the 100 scrambles
 of `bench/scrambles333-100.txt`:
@@ -18,8 +43,8 @@ of `bench/scrambles333-100.txt`:
 | Moves | 18.84 | 18.41 | 18.13 | 17.87 |
 | Seconds | 0.002 | 0.02 | 0.20 | 2.9 |
 
-`full` asks for 15 only when 14 has found nothing under 19 moves, and then
-only for a solution of 18 or fewer.
+Without a flag the normal mode is the optimal solver: 17.75 moves in 0.12 s.
+`full` with one of these flags asks it too, after the two-phase search.
 
 ## 5x5x5
 
@@ -75,6 +100,9 @@ sample more of each length, so the presets use smaller budgets.
 
 ## 4x4x4
 
+Without a flag the normal mode is the long search of the deep one, for a
+second and a half.
+
 | Flag | Meaning | Default |
 |---|---|---|
 | `--mode` | `fast`, `normal` or `full`; sets the flags below | normal |
@@ -122,10 +150,10 @@ the fixed first pair and the exact first step, or 2 through 6 for
 several separate holds.
 
 For `solve` from size 8 up, `benchn` and `stagen`, the centre search
-retains up to `--fan` continuations per candidate (8) and `--width`
-candidates overall (16). The row searches share `--beam` states per
-level (50000). These three counts must be positive. Use `--beam 100000`
-to try the previous search width. Set `--axes 0` for a fixed order
+retains up to `--fan` continuations per candidate (128) and `--width`
+candidates overall (256). The row searches share `--beam` states per
+level (50000). These three counts must be positive; the time goes with
+each of them. The modes have no part in this. Set `--axes 0` for a fixed order
 (default 1 chooses the order) and `--more 0` to stop after the shortest
 length (default 1 searches one extra level).
 
@@ -188,6 +216,7 @@ turns of each input scramble and supplies the projected inverse with every
 width erased. The corresponding sticker-only benchmark is `bench-lift`.
 [Measurements for both experiments](https://github.com/Horia73/anycube/blob/eee8872/bench/RESULTS.md#projected-face-turns-on-4x4x4-and-5x5x5-2026-11-17)
 
-The interface and the native CLI offer **Shorter** on 4x4x4 and 5x5x5. Use `anycube solve --size 5 --mode shorter "Rw U Fw2"`. It starts with a normal solution, tries projected face turns with different widths, and checks the shortest answer on the input stickers. A search with no improvement returns the ordinary answer. The extra search takes time even when it saves no moves.
-
-[Release-candidate measurements on short scrambles](../bench/RESULTS.md#shorter-mode-on-4x4x4-and-5x5x5) give the move savings and total solve time for the default Shorter settings.
+Up to v0.2.0 this search was the mode **Shorter** of the interface on
+4x4x4 and 5x5x5.
+[Measurements on short scrambles](../bench/RESULTS.md#shorter-mode-on-4x4x4-and-5x5x5)
+give what it saved and what it took.

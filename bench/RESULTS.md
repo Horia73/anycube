@@ -4520,3 +4520,437 @@ the same moves as the baseline in all 16 cases.
 ```sh
 python3 bench/compare-sizes.py "$old" "$new" repeat.tsv --warm-up --seed 7313900 --same-words 6:8 7:8 10:6
 ```
+
+## The neural engine (2027-01-01, branch `claude/modes`)
+
+Networks in the place of the phases (`src/neural/`), on this machine as part
+of the program. How they work is in `docs/how-it-works.md`; here is what was
+measured. Lengths are of whole solutions, each replayed on the stickers.
+`Reduced` counts turns up to a reduced cube, `expected` is the mean total
+worked out from all reduced cubes that a search found and the known lengths
+of random 3x3x3 cubes; on 32 cubes it scatters much less than the total.
+
+### 5x5x5: two searches, then the 3x3x3
+
+First every centre onto its axis and the wings into an even order, then to a
+reduced cube from the 40,000 best results of the first. Same 32 cubes
+throughout (the first ones of `scrambles555-200.txt`), on which v0.2.0 takes
+66.44 moves.
+
+| States kept, first and second search | Where | Moves | Seconds |
+|---|---|---:|---:|
+| 32,768 and 12,288 | M1 Pro | 62.34 | fast |
+| 65,536 and 65,536 | M1 Pro | 61.72 | |
+| 131,072 and 49,152 | M1 Pro | 61.53 | normal |
+| 4,096 both | RTX 5090 | 64.59 | 2.7 |
+| 16,384 both | RTX 5090 | 63.25 | |
+| 65,536 both | RTX 5090 | 61.94 | 3 |
+| 1,048,576 both | RTX 5090 | 60.84 | 20 |
+
+(The runs on the RTX 5090 used other networks and a program in Python.) A
+doubling of both widths is worth about 0.65 moves below 65,536 states and
+0.27 from there to a million: under 60 is out of reach of this chain by width
+alone.
+
+The one change to a network that paid on its own is the answer "drawn at
+random" of the second one, which ranks the 40,000 starts. Against the same
+network without it, expected totals: 61.90 to 61.49 at the normal widths,
+62.28 to 61.72 at 65,536 twice, 62.92 to 62.28 at the fast ones.
+
+### 4x4x4: one search to a reduced cube in any hold
+
+The first cubes of one list of 128; the first 16 are easier than the next.
+
+| States kept | Cubes | Expected | Whole | Where |
+|---|---:|---:|---:|---|
+| 46,336 | 32 | 39.28 | | M1 Pro, fast |
+| 131,072 | 16 | 38.78 | 39.13 | M1 Pro |
+| 185,344 | 32 | 38.93 | | M1 Pro, normal |
+| 196,608 | 60 | 38.81 | 38.95 | M1 Pro, no limit for the 3x3x3 |
+| 1,048,576 | 32 | | 38.69 | A100, 11.7 s |
+
+A doubling of the width gives 1.45 times as many reduced cubes of every
+length, and that is 0.145 moves. In the last step the 3x3x3 of tens of
+thousands of reduced cubes is searched for the shortest total, and nearly all
+of the time goes into showing that a total one smaller does not exist. With
+half a second for it the answer was the shortest total that the list allows on
+35 cubes of 40, and 0.12 moves longer on average. The time is by the clock, so
+on a busy machine this step gives up too early: the three totals left out
+above were measured beside other programs and are worth nothing.
+
+### 4x4x4: the network and the tables at the same time
+
+The network on the graphics card, the long search of the classic engine on
+eight of the ten cores, and at the end one list of all reduced cubes. The 128
+cubes are those that [rubiksolver](https://github.com/zball-bz/rubiksolver)
+published with its solutions (`bench/four-sweep.tsv` there), M1 Pro:
+
+| States kept | Tables | Moves | Seconds |
+|---|---|---:|---:|
+| 65,536 | | 39.18 | 2.1 |
+| 131,072 | | 39.05 | 3.4 |
+| | 2.5 s, ten cores | 39.13 | 2.4 |
+| 65,536 | at the same time | 38.88 | 2.7 |
+| 46,336 | (fast) | 39.23 | 1.8 |
+| 131,072 | at the same time (normal) | 38.77 | 4.4 |
+| about 740,000 | at the same time (deep), first 32 cubes | 38.38 | 22.5 |
+
+The shortest of rubiksolver's published ways takes 38.96 moves on the same
+cubes in 6.1 s (a Core Ultra 5 125H). Against it the normal speed is shorter
+on 40 cubes, as long on 71 and longer on 17; its quickest way takes 39.54 in
+0.36 s, where the classic engine's fast speed takes 40.9 in 0.2 and its long
+search 39.73 in 0.6.
+
+The solutions of the two hardly depend on each other (correlation 0.26 over
+the cubes), which a second network does not bring about: two networks trained
+apart, 65,536 states each, expect 39.02 in 3.6 s, one of them with 131,072
+states 38.98 in 3.2 s. The search by tables asks for totals of up to 38 only
+and leaves 39 for the end, where the network mostly has one already. Without
+the processor's help the card takes 13% longer; the two cores that the other
+search leaves free are worth it, with all ten busy the network's search took
+2.8 s in place of 2.0.
+
+What did not help the 4x4x4 beside that: more levels after the first reduced
+cube or more ways from it (0.03 moves for two to six times as long), several
+narrow searches from different first turns, and exact endings of up to twelve
+turns from the positions of the beam that have their centres on the axes
+already (183 reductions of 24 turns became 187).
+
+### 6x6x6 and more: the middle that grows
+
+Mean moves (seconds) in development, on cubes turned at random, before the last
+change to the searches for further layers (below). The table of the README has
+the fixed scrambles and the program as released.
+
+| Size | Cubes | Fast | Normal |
+|---|---:|---:|---:|
+| 6 | 16 | 96.4 (1.8) | 94.4 (5.6) |
+| 7 | 16 | 134.0 (1.7) | 129.8 (3.8) |
+| 8 | 8 | 179.1 (2.7) | 176.9 (6.1) |
+| 9 | 6 | 232.3 (3.4) | 226.5 (7.1) |
+| 10 | 6 | 295.2 (4.0) | 283.5 (9.0) |
+| 12 | 6 | 428.7 (6.1) | 412.5 (13.0) |
+| 15 | 4 | 679.5 (8.4) | 657.8 (17.8) |
+| 21 | 3 | 1326 (15.6) | 1285 (33.3) |
+| 30 | 1 | 2695 (27.5) | 2588 (67.1) |
+
+One 50x50x50, the largest that the interface takes, on a rented machine (RTX
+4090, 32 threads of an old Xeon): 7,432 moves in 129 s in the fast mode with
+2.5 GB of memory, and 14,023 in 732 s with the classic engine and 4.2 GB. One
+cube each of 22x22x22 (1,438 moves), 23, 24, 26, 27, 29, 31, 34, 37 and
+42x42x42 (5,188 moves in 96 s) on another, only to see that no size is left
+out.
+
+- How many words there are as against positions says what a round needs at
+  least, in turns: 21.9 for the join of a 6x6x6, 43.1 on a 7x7x7, 57.5 on a
+  9x9x9, 106.6 on a 15x15x15 and 141.7 on a 21x21x21, each after 6 to 14 for
+  the centres of the block.
+- On a 21x21x21 the words take 43% of the turns and the further layers 50%. A
+  doubling of the width of the searches for further layers saves 3.5 turns
+  there; the 7x7x7 is saturated from 16,384 states on.
+- How much more often a cheap choice is taken than a dear one, in the chances
+  that lead the searches for further layers, is best settled for every word
+  by itself: so that the random fillings of the word are 1.15 times as many,
+  as logarithms, as it takes for one of them to join the strips. That is e^-2.1
+  for a turn on 8x8x8 and 9x9x9 and e^-2.7 on a 21x21x21. What is best for one
+  layer alone (more weight on the turns spent) is 2 turns worse for all layers
+  of a 21x21x21 together. Any order of the layers does as well as another.
+- Eight searches for words side by side with 1,024 states each are as good as
+  more, since what matters is that the words differ.
+- Many searches for the first further layer find nothing at full weight (17 of
+  128 on a 9x9x9) and are repeated with less weight on the chances. Repeating
+  until more of them find something brought nothing.
+- At most chances 85% of the states take the cheapest choice. Since the places
+  are counted along with it those states stay as they are, and a search takes
+  0.62 to 0.75 of the time it took, with the same result.
+
+The searches for further layers as they were before these last two points and
+as they are, in turns for a whole round, one thread for each round, with the
+time as a share of what it was. The 32 rounds of a size also served to choose
+two of the numbers above; the 16 of the last columns served for nothing else:
+
+| Size | Fast, before | now | time | Normal, before | now | time | 16 other rounds, before | now |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 8 | 45.5 | 45.6 | 0.48 | 45.3 | 45.3 | 1.00 | 45.4 | 45.3 |
+| 9 | 96.5 | 95.4 | 0.22 | 96.1 | 94.3 | 0.63 | 94.3 | 94.1 |
+| 11 | 126.1 | 123.6 | 0.59 | 123.3 | 121.6 | 0.73 | 121.6 | 119.9 |
+| 15 | 168.2 | 166.1 | 0.91 | 164.1 | 162.3 | 0.90 | 166.4 | 164.7 |
+| 21 | 235.4 | 231.1 | 0.92 | 228.6 | 225.6 | 0.91 | 230.9 | 228.1 |
+
+The differences in the last columns have standard errors of 0.2 to 0.8. Whole
+solves on the M1 Pro, the same cubes before and after, normal speed: 177.5 and
+177.0 on the 8x8x8 (6 cubes), 224.5 and 223.1 on the 9x9x9 (8), 347.5 and 344.5
+on the 11x11x11 (6), 657.5 and 654.0 on the 15x15x15 (4), 1277.5 and 1267.5 on
+the 21x21x21 (2), in 4 to 10% more time; fast: 232.1 and 230.4 on the 9x9x9
+(8), 361.5 and 358.2 on the 11x11x11 (6), 676.8 and 675.2 on the 15x15x15 (20),
+1314.7 and 1309.1 on the 21x21x21 (12), in the same time or less. On one cube
+the two differ by 11 turns on the 15x15x15 and by 20 on the 21x21x21 (standard
+deviation), either way, so the last of these means are only signs.
+
+### An ordinary PC
+
+Measured before the two searches of the 4x4x4 ran at the same time. Ryzen 5
+5600G with an RTX 3060, Linux, the program itself, 8 cubes each, so
+half a move between two rows can be chance. Mean moves (seconds):
+
+| | Fast | Normal |
+|---|---:|---:|
+| 4x4x4, graphics card | 39.38 (1.5) | 39.00 (4.2) |
+| 4x4x4, processor alone | 39.88 (1.7) | 39.38 (4.5) |
+| 5x5x5, graphics card | 63.12 (1.9) | 61.50 (4.0) |
+| 5x5x5, processor alone | 63.88 (1.9) | 62.38 (4.1) |
+
+The tables are made in 45 s on that machine at the first start (the large
+3x3x3 table alone took 124 s before its byte shuffles were written for x86
+processors, 37 s after).
+
+A second machine, for every step of the larger cubes: RTX 3070 (8 GB) and a
+Xeon Gold 6152 with 24 threads, Linux, OpenCL, two cubes each, so this says
+that it runs, how long it takes and what memory it needs, and little about
+lengths. Mean moves (seconds), largest memory of the process:
+
+| Size | Fast | | Normal | |
+|---|---:|---:|---:|---:|
+| 4 | 38.5 (2.0) | 2.0 GB | 38.0 (3.8) | 4.3 GB |
+| 6 | 97.0 (2.9) | 2.1 GB | 94.5 (8.7) | 2.4 GB |
+| 7 | 131.5 (3.0) | 2.0 GB | 131.5 (6.6) | 2.2 GB |
+| 8 | 182.5 (4.6) | 2.4 GB | 172.0 (9.5) | 2.6 GB |
+| 9 | 228.5 (6.3) | 2.4 GB | 220.0 (11.9) | 2.6 GB |
+| 13 | 502.0 (11.4) | 2.5 GB | 495.5 (24.2) | 2.9 GB |
+| 21 | 1342.5 (26.8) | 2.5 GB | 1281.0 (68.3) | 3.1 GB |
+
+The processor alone (`ANYCUBE_ENGINE=cpu`), 12 threads of an EPYC 7502, which
+asks the network of the 5x5x5 about 244,000 states a second where an M1 Pro
+with its graphics part manages 1.1 million. 16 cubes of the sizes 4 and 5,
+then 8, 4 and from 12x12x12 on 2, at most 1.8 GB of memory (3.7 in the normal
+mode of the 4x4x4):
+
+| Size | Fast | Normal |
+|---|---:|---:|
+| 4 | 39.75 (2.0) | 39.00 (3.5) |
+| 5 | 62.88 (2.3) | 62.06 (5.0) |
+| 6 | 97.6 (2.7) | 96.3 (5.5) |
+| 7 | 139.5 (3.0) | 135.0 (4.7) |
+| 8 | 185.3 (4.7) | |
+| 9 | 237.0 (7.0) | |
+| 12 | 435.5 (13.8) | |
+| 21 | 1347.5 (36.1) | |
+
+The first runs there came out at a twentieth of that speed. The innermost loop
+went over the registers with `zip`, and a build without optimisation across
+crates (`lto`), such as a debugging profile or another project that uses this
+one as a library, left a call in it for every step. Written with counters it
+is as fast in every build. The released programs were never slow.
+
+### On the cubes of other solvers
+
+`bench/README.md` has the table for rubiksolver's published cubes, sizes 4 to
+13, 128 cubes down to 16. Its files hold scrambles, solutions and times of
+several ways to run it; for every size the way with the shortest mean was
+taken, and all its solutions and ours were replayed on the stickers. Against
+it the normal mode is 0.5% shorter on the 4x4x4, 5.3% on the 5x5x5, 7.5 to
+8.5% on 6 and 7 and 13 to 17% from 8 on, where no cube of 136 came out longer
+or as long. It takes several times as long as the other solver does, on
+another processor.
+
+eggg-solver was built from its source and run on this machine with its large
+tables (4.4 GB), 5 and 20 seconds a cube, on the first 50 of the same 4x4x4
+cubes. Against its 38.98 after 5 seconds the normal mode's 38.68 after 4.3 is
+0.30 +- 0.10 shorter: 18 cubes shorter, 28 as long, 4 longer. After 20 seconds
+it has 38.62, and on the first 32 cubes 38.66 against 38.38 for the deep mode
+after 22.5: 0.28 +- 0.13, 10 shorter, 19 as long, 3 longer.
+
+### Cubes that are nearly solved
+
+Solvers that go by steps take such a cube apart first: after seven random
+turns an 8x8x8 came back in 55 moves in the fast mode and in 62 in the normal
+one, after eleven in 142. Both engines did this, at every size from 4x4x4 up. A
+beam search for the solved cube itself, led by nothing but the number of
+neighbouring stickers of different colours (`src/direct.rs`), finds the way
+back. Random turns, never two on one axis in a row, the two searches of the
+fast mode (8 to 12 threads of a Xeon Gold 6152 and an EPYC 7502, with other
+programs running), 100 cubes for every number of turns on the 4x4x4, 60 on 5
+and 6, 40 from 7 to 10, 30 on 12 and 20 on 15 and 21. Found in so many moves
+as the scramble or fewer, in percent:
+
+| Size | Turns: found |
+|---|---|
+| 4 | 8: 100, 9: 99, 10: 98, 11: 92, 12: 84, 13: 68, 14: 55, 15: 45, 16: 21, 17: 14, 18: 6 |
+| 5 | 12: 100, 14: 95, 16: 88, 18: 60, 20: 33, 22: 15 |
+| 6 | 14: 100, 16: 83, 18: 90, 20: 78, 22: 60, 24: 35, 26: 17, 28: 5 |
+| 7 | 14: 100, 18: 98, 20: 100, 22: 88, 24: 73, 26: 75, 28: 40, 30: 28 |
+| 8 | 20: 100, 22: 88, 24: 88, 26: 78, 28: 78, 30: 50, 32: 35, 35: 18 |
+| 9 | 25: 100, 30: 90, 35: 50, 40: 23 |
+| 10 | 20: 98, 25: 90, 30: 88, 35: 78, 40: 45, 45: 23 |
+| 12 | 30: 100, 35: 93, 40: 63, 45: 57, 50: 33, 55: 3 |
+| 15 | 40: 100, 50: 90, 60: 60, 70: 30 |
+| 21 | 50: 100, 60: 95, 70: 85, 80: 80, 90: 55, 100: 20 |
+
+What is found is as long as the scramble or shorter; longer were 2 or 3 in a
+hundred on the 4x4x4 between 10 and 14 turns, and 5 of the 2,020 cubes from
+6x6x6 after 22 turns to 21x21x21 after 100. It takes up to half a second on sizes up to 10x10x10 and a second on
+a 21x21x21. The bound of four rows a turn proves that nothing shorter exists
+for nearly every cube after up to 9 turns on the 4x4x4 and up to 10 on the
+others, 57 in a hundred after 10 on the 4x4x4, and hardly ever from 14 on.
+Eight times the width finds a few more: 39 of 50 in place of 34 on a 4x4x4
+after 13 turns. At random five pairs in six differ, with little spread (120 of
+144 on a 4x4x4, standard deviation 4.5), and nothing is searched from nine
+tenths of that on, so well scrambled cubes lose no time.
+
+### 3x3x3: the shortest solution
+
+The 100 fixed cubes, 17.75 moves on average, all proven, on the M1 Pro with
+nothing else running. The set of positions within so many moves of solved
+(`src/far3.rs`) can be made smaller, and the search then asks more often for
+positions that are not in it:
+
+| Set | Mean seconds |
+|---:|---:|
+| 900 MB, as it comes | 0.118 |
+| 700 MB | 0.157 |
+| 500 MB | 0.266 |
+| 300 MB | 0.629 |
+
+The whole program needs about 0.4 GB more than the set. egg-solver, built from
+its source on the same machine and given the same cubes: 0.88 s with tables of
+486 MB, 0.51 with 973 MB and 0.25 with 1.95 GB. The superflip, which needs 20
+moves, takes 2.8 s, and the slowest of the 100 cubes 1.9. Tried and dropped: a
+further set, for eleven moves, and letting the graphics card read the sets.
+
+### The deep speed
+
+The neural engine, the program as released, on the first of the fixed
+scrambles (of rubiksolver's for the 4x4x4). So few cubes say what it takes, and
+roughly what it gives:
+
+| Size | Cubes | Moves | Seconds | Memory |
+|---|---:|---:|---:|---:|
+| 4 | 32 | 38.38 | 22.5 | |
+| 5 | 8 | 60.88 | 27.7 | 4.1 GB |
+| 6 | 6 | 93.33 | 12.0 | 2.7 GB |
+| 7 | 6 | 128.00 | 15.3 | 2.3 GB |
+| 8 | 4 | 169.75 | 24.2 | 3.1 GB |
+| 10 | 3 | 275.00 | 37.6 | 3.7 GB |
+| 15 | 2 | 627.50 | 78.7 | 4.3 GB |
+| 21 | 1 | 1227 | 149.2 | 4.0 GB |
+
+### The normal mode of the classic engine on the 4x4x4
+
+Its phases took 40.55 moves in 1.8 s in v0.2.0. The long search by tables,
+which the deep mode runs for 20 seconds, is already shorter after one: 39.73
+after 0.6 s, 39.33 after 1.2, 39.13 after 2.5, on the 128 cubes above. So it is
+the normal mode now, stopped after 1.5 seconds. The phases are left to the
+fast mode (40.92 in 0.21 s there) and to machines with less than 7 GB of
+memory.
+
+### What did not help
+
+- Larger networks, looped transformers, averaging several networks or taking
+  turns between them: at the same time for a solve none beat one small network
+  tied over the symmetries of the cube and a wider search.
+- Smaller networks for the 4x4x4: what they win in width they lose in what
+  they know.
+- Longer training once the loss stands still; steps orthogonalised as in Muon
+  reached a lower loss and no shorter solution.
+- Learned costs in place of the probabilities of the last turn; telling the
+  network how many turns are left; an extra answer for the depth on the 4x4x4.
+- Levels narrow at the beginning or at the end of a search for wider ones in
+  the middle; more starts than 40,000 for the second search.
+- For the middle layers of a 7x7x7 (128 random starts each): a network of half
+  the size and two of 1.8 and 2.4 times the cost of a question, each with the
+  width it has time for (55.8, 55.9 and 56.2 turns where the one in use needs
+  55.2); walks of 54 and 80 turns in place of 40; inputs for all pairs of the
+  three pieces of a strip; weighing a state by what its neighbours say. What a
+  state says itself about the turns left is worth 2.5 turns there, and no
+  other weight for it is better.
+- For the further layers: one wide search in place of several (the same), more
+  levels' worth of width early or late in a word, a value fitted to stored
+  ways (3 nats of 47 to win), the joint chance of all three pieces of a strip
+  (2.5 nats), a search from the end of the word, and working out the parts
+  that states share only once (the bookkeeping costs what it saves).
+- Several searches for a round of a large cube, one after the other and each
+  led a little differently, in place of one that is wider. On the 15x15x15 four
+  of them in the normal mode gave 659 turns where one gives 664, in 2.4 times
+  the time (6 cubes), and six in the deep mode 648 where one six times as wide
+  gives 637 (3 cubes).
+- On the large cubes two rounds in one (from a 5x5x5 to a 3x3x3 without its
+  first step, from a 6x6x6 to a 4x4x4), networks trained on solutions of the
+  program, closing what is left of a layer with three-cycles, joining further
+  layers to one side only. The networks for whole rows and rings that this
+  chain replaced stood at 201.6 moves on the 8x8x8 and 322.7 on the 10x10x10
+  (10 cubes each), and could not learn rows of 16 layers and more at all.
+- Rewriting windows of a finished solution, and replacing its first moves.
+- Without any intermediate goal, one search from the scrambled 4x4x4 to the
+  solved one takes 41.8 moves on average at 131,072 states (one second on an
+  A100; measured on the branch `direct444`), three more than the same width
+  spent on a reduction and an exact 3x3x3. Far from the goal a network names
+  the last turn little better than chance: 4.5% against 3.7% at 100 turns.
+
+### How much is left
+
+Counting arguments (as many words as cubes) put the mean shortest solution at
+the second column. The third is what the chain of this program could reach at
+best, the sum of the same count over its steps, each step from a cube that the
+one before it left at random. The fourth is the normal speed of v0.3.0 on the
+fixed scrambles.
+
+| Size | Shortest, estimated | The chain at its best | v0.3.0 | over the shortest |
+|---|---:|---:|---:|---:|
+| 4 | 34.9 | 36.3 | 38.8 | 1.11 |
+| 5 | 51.6 | 55.8 | 61.7 | 1.19 |
+| 6 | 75.0 | 84.3 | 94.6 | 1.26 |
+| 7 | 98.3 | 111.3 | 131.0 | 1.33 |
+| 8 | 128.0 | 146.3 | 176.9 | 1.38 |
+| 9 | 157.7 | 180.3 | 222.9 | 1.41 |
+| 10 | 193.0 | 221.7 | 282.7 | 1.46 |
+| 11 | 228.8 | 262.2 | 343.2 | 1.50 |
+| 12 | 270.0 | 315 | 410.8 | 1.52 |
+| 13 | 311.3 | 367 | 491.0 | 1.58 |
+| 15 | 405.3 | 484 | 650.6 | 1.61 |
+| 21 | 752.9 | 904 | 1265.8 | 1.68 |
+
+So at most sizes more is lost in the steps than by having steps. Where, was
+counted on stored rounds:
+
+- **The first word.** With its network one layer is joined in 69 to 77 turns
+  (the centres of the block included) where 55 would do, the same at every odd
+  size, since it is the same search.
+- **Each layer after it.** Of the 70 or so places between the turns of a word
+  only 22 to 30 leave a further layer a free choice: those at which the two
+  layers beside it go different ways. Elsewhere it has to go with both or to
+  cost a turn. Counted with that, the best filling of a given word takes 19 to
+  22 turns more for a layer on a 9x9x9 (22 to 28 are paid) and 8 to 11 on an
+  8x8x8 (8 to 13 are paid). The count is too hopeful, since the cheap choices
+  lead to the same few positions again and again: where a way of 20 turns was
+  planted the search finds one of 21 to 24, while on real layers it goes from
+  26.6 at 4,096 states only to 24.2 at 131,072, half a turn a doubling and
+  less and less. There is probably nothing much below 23.
+- **The order.** The word is settled before the other layers are looked at. The
+  first further layers pay for it: on a 21x21x21 they add 32, 28 and 25 turns,
+  the later ones 18 to 22. Over the whole solve this is worth about as much as
+  the searches of the layers lose.
+
+A search that sees several layers at once should save the last of these. So
+networks were trained for the two layers of a 9x9x9 together and the three of
+an 11x11x11. From positions drawn at random they are shorter: 84.0 turns in
+place of 87.0 on the 9x9x9 (on the 35 of 40 that the search solves at 16,384
+states), 109 in place of 117 on the 11x11x11 (7 of 8). In the place of the
+program's search next to nothing of that is left. There a search for one layer
+begins from tens of thousands of cubes and takes the best of all. Whole rounds
+on stored cubes, two layers at once and the others after them, against the mean
+of two draws of the ordinary way (one draw for half of the cubes of the
+15x15x15), at about the same arithmetic for the networks:
+
+| Round | Cubes | One after another | Two at once | Difference |
+|---|---:|---:|---:|---:|
+| 9x9x9 to 7x7x7 | 16 | 95.0 | 95.6 | +0.6 +- 1.0 |
+| 11x11x11 to 9x9x9 | 16 | 119.8 | 118.8 | -1.0 +- 0.8 |
+| 15x15x15 to 13x13x13 | 8 | 161.1 | 161.5 | +0.4 +- 1.8 |
+| 21x21x21 to 19x19x19 | 8 | 229.1 | 225.7 | -3.4 +- 1.3 |
+
+The last line may flatter: half of its cubes and a second draw were added
+after the first half had looked promising. The layers that are left take about
+twice as long on such words. Three searches for pairs on the 11x11x11 gave
+117.6, and the better of two draws of the ordinary way, for less arithmetic,
+gives 117.6 too. So there are no pairs in the program. They may be worth it for
+the first rounds of cubes well above 15x15x15.
